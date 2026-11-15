@@ -37,7 +37,7 @@ ${spec.safeZoneGuidance ? `Additional safe-zone guidance:\n${spec.safeZoneGuidan
 
 Review the image for:
 1. Readable text, letters, logos, or watermark-like marks
-2. UI-like overlays, mockup chrome, browser bars, forms, buttons, or fake app screens
+2. UI-like overlays, mockup chrome, browser bars, forms, buttons, or fake app screens. A blank gray or dark rectangle, rounded card, translucent panel, or floating backplate counts as a UI overlay even without text or controls. Reject it; it is not a safe zone.
 3. Whether purple or pink dominates the sky, fog, water, or terrain
 4. Scenic quality and overall beauty
 5. Detail level and image fidelity
@@ -70,6 +70,7 @@ Respond with ONLY valid JSON using this exact schema:
 Rules:
 - Scores are 0 to 100.
 - Set approved to false if there is any readable text, any UI overlay, purple/pink dominance, unsafe composition, scenicQualityScore below 68, detailScore below 65, contrastScore below 60, or moodMatchScore below 70.
+- Set hasUiOverlay to true and approved to false for any artificial blank card or panel covering the scenery. Natural shade and open landscape are allowed; a geometric placeholder is not.
 - Keep notes concise.
 - If approved is true, rejectionReasons must be an empty array.
 `;
