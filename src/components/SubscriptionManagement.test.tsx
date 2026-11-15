@@ -1,17 +1,27 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SubscriptionManagement } from "./SubscriptionManagement";
 
-vi.mock("@/hooks/useSubscription", () => ({
-  useSubscription: () => ({
+const subscriptionMocks = vi.hoisted(() => ({
+  state: {
     subscription: null,
+    isInTrial: false,
+    trialEndsAt: null as string | null,
     isLoading: false,
     isActive: false,
+    isVerifiedActive: false,
+    hasLifetimeAccess: false,
     nextBillingDate: null,
     planPrice: null,
     plan: null,
     isCancelled: false,
-  }),
+    error: null as Error | null,
+    refetch: vi.fn(),
+  },
+}));
+
+vi.mock("@/hooks/useSubscription", () => ({
+  useSubscription: () => subscriptionMocks.state,
 }));
 
 const appleSubscriptionMocks = vi.hoisted(() => ({
@@ -21,6 +31,7 @@ const appleSubscriptionMocks = vi.hoisted(() => ({
   handlePresentRevenueCatPaywall: vi.fn(),
   reloadProducts: vi.fn(),
   hasOfferCode: false,
+  activationRecoveryPending: false,
   activeYearlyOffer: null as null | { tier: string; price: string; priceCents: number; unitPrice: string },
 }));
 
@@ -56,6 +67,7 @@ vi.mock("@/hooks/useAppleSubscription", () => ({
     reloadProducts: appleSubscriptionMocks.reloadProducts,
     hasOfferCode: appleSubscriptionMocks.hasOfferCode,
     activeYearlyOffer: appleSubscriptionMocks.activeYearlyOffer,
+    activationRecoveryPending: appleSubscriptionMocks.activationRecoveryPending,
     handlePresentRevenueCatPaywall: appleSubscriptionMocks.handlePresentRevenueCatPaywall,
   }),
 }));
@@ -63,15 +75,20 @@ vi.mock("@/hooks/useAppleSubscription", () => ({
 describe("SubscriptionManagement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    subscriptionMocks.state.hasLifetimeAccess = false;
+    subscriptionMocks.state.isInTrial = false;
     appleSubscriptionMocks.hasOfferCode = false;
     appleSubscriptionMocks.activeYearlyOffer = null;
+    appleSubscriptionMocks.activationRecoveryPending = false;
+    subscriptionMocks.state.error = null;
+    subscriptionMocks.state.refetch.mockResolvedValue(undefined);
   });
 
   it("shows concrete subscription benefits while keeping the unlock CTA enabled on native iOS", () => {
     render(<SubscriptionManagement />);
 
-    expect(screen.getByText("Unlock unlimited companion chat, quests, and offline access")).toBeInTheDocument();
-    expect(screen.getByText("Unlimited companion chat")).toBeInTheDocument();
+    expect(screen.getByText("Unlock unlimited planning support, quests, and offline access")).toBeInTheDocument();
+    expect(screen.getByText("Unlimited planning support")).toBeInTheDocument();
     expect(screen.getByText("100 levels and 7 companion forms")).toBeInTheDocument();
     expect(screen.getByText("Unlimited Quests & Epics")).toBeInTheDocument();
     expect(screen.getByText("Offline access to downloaded content")).toBeInTheDocument();
@@ -120,4 +137,46 @@ describe("SubscriptionManagement", () => {
     expect(screen.getByText("$4.17/month for the first year")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View All Plans" })).not.toBeInTheDocument();
   });
+
+  it("offers retry and restore, not another purchase, when the subscription check fails", async () => {
+    subscriptionMocks.state.error = new Error("Status check unavailable");
+    render(<SubscriptionManagement />);
+    expect(screen.getByText("Check your subscription")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /unlock with/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check Again" }));
+    await waitFor(() => expect(subscriptionMocks.state.refetch).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Restore Purchases" }));
+    expect(appleSubscriptionMocks.handleRestore).toHaveBeenCalledWith("subscription_management");
+    expect(appleSubscriptionMocks.handlePurchase).not.toHaveBeenCalled();
+  });
+
+  it("keeps a completed but unresolved checkout on recovery even before a subscription row exists", () => {
+    appleSubscriptionMocks.activationRecoveryPending = true;
+    render(<SubscriptionManagement />);
+    expect(screen.getByText(/you don't need to buy again/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore Purchases" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /unlock with/i })).not.toBeInTheDocument();
+  });
+  it("shows lifetime access ahead of stale Apple recovery and checkout", () => {
+    subscriptionMocks.state.hasLifetimeAccess = true;
+    appleSubscriptionMocks.activationRecoveryPending = true;
+    render(<SubscriptionManagement />);
+    expect(screen.getByText("Lifetime access")).toBeInTheDocument();
+    expect(screen.getByText(/No purchase or renewal is required/)).toBeInTheDocument();
+    expect(screen.queryByText("Restore Purchases")).not.toBeInTheDocument();
+    expect(screen.queryByText("Unlock with Yearly")).not.toBeInTheDocument();
+    expect(appleSubscriptionMocks.handlePurchase).not.toHaveBeenCalled();
+  });
+
+});
+
+it('shows trial access and restore without presenting a subscription choice',()=>{
+ subscriptionMocks.state.isInTrial=true;subscriptionMocks.state.trialEndsAt='2026-11-12T21:00:00Z';
+ render(<SubscriptionManagement/>);
+ expect(screen.getByText('Your 14-day free trial')).toBeInTheDocument();
+ expect(screen.getByText(/No automatic charge/)).toBeInTheDocument();
+ expect(screen.queryByText("You're on the free plan")).not.toBeInTheDocument();
+ expect(screen.queryByText('Cosmiq Pro Monthly')).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Restore Purchases'}));
+ expect(appleSubscriptionMocks.handleRestore).toHaveBeenCalledWith('settings');
 });

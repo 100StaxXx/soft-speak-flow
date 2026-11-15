@@ -8,11 +8,13 @@ import {
 } from "./companionStatSignals";
 
 describe("companionStatSignals", () => {
-  it("prefers explicit category metadata over looser keyword heuristics", () => {
+  it("recognizes creative work within Mind while preserving ordinary learning", () => {
     expect(getCompanionBehaviorAwardIntent({
       title: "Design homepage concept",
       category: "mind",
-    })?.attribute).toBe("wisdom");
+    })?.attribute).toBe("creativity");
+    expect(getCompanionBehaviorAwardIntent({title:"Read a book",category:"mind"})?.attribute).toBe("wisdom");
+    expect(getCompanionBehaviorAwardIntent({title:"Read a book",category:"mind",epicTitle:"Painting practice"})?.attribute).toBe("wisdom");
 
     expect(getCompanionBehaviorAwardIntent({
       title: "Design homepage concept",
@@ -42,13 +44,13 @@ describe("companionStatSignals", () => {
           id: "task-1",
           title: "Write report",
           taskDate: "2026-04-17",
-          completed: false,
+          confirmedSkip: true, completed: false,
         },
         {
           id: "task-2",
           title: "Call doctor",
           taskDate: "2026-04-18",
-          completed: false,
+          confirmedSkip: true, completed: false,
         },
       ],
       reflectionSignals: [
@@ -65,10 +67,10 @@ describe("companionStatSignals", () => {
     const overloadInterpretation = classifyCompanionMissInterpretation({
       currentDate: "2026-04-19",
       recentTasks: [
-        { id: "task-1", title: "One", taskDate: "2026-04-15", completed: false },
-        { id: "task-2", title: "Two", taskDate: "2026-04-16", completed: false },
-        { id: "task-3", title: "Three", taskDate: "2026-04-17", completed: false },
-        { id: "task-4", title: "Four", taskDate: "2026-04-18", completed: false },
+        { id: "task-1", title: "One", taskDate: "2026-04-15", confirmedSkip: true, completed: false },
+        { id: "task-2", title: "Two", taskDate: "2026-04-16", confirmedSkip: true, completed: false },
+        { id: "task-3", title: "Three", taskDate: "2026-04-17", confirmedSkip: true, completed: false },
+        { id: "task-4", title: "Four", taskDate: "2026-04-18", confirmedSkip: true, completed: false },
       ],
       reflectionSignals: [],
       scheduleSummary: { selectedDateStatus: "overloaded", overloadedDates: ["2026-04-18"] },
@@ -76,6 +78,18 @@ describe("companionStatSignals", () => {
 
     expect(lowEnergyInterpretation).toBe("low_energy");
     expect(overloadInterpretation).toBe("overload");
+  });
+
+  it("does not infer avoidance or overload from incomplete tasks alone", () => {
+    expect(classifyCompanionMissInterpretation({
+      currentDate: "2026-04-19",
+      recentTasks: Array.from({ length: 8 }, (_, i) => ({
+        id: `task-${i}`, title: "A hard task", taskDate: "2026-04-18",
+        difficulty: "hard" as const, completed: false,
+      })),
+      reflectionSignals: [],
+      scheduleSummary: null,
+    })).toBe("normal_variance");
   });
 
   it("derives momentum and stat needs without punitive stat drops", () => {

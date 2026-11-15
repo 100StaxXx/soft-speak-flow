@@ -1,3 +1,4 @@
+vi.mock('@/components/Paywall',()=>({Paywall:()=>null}));
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -102,6 +103,7 @@ vi.mock("@/services/accountDeletion", () => ({
 vi.mock("@/utils/logger", () => ({
   logger: {
     error: mocks.loggerError,
+    scope: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: mocks.loggerError }),
   },
 }));
 

@@ -110,6 +110,14 @@ describe('PracticeRoundWrapper', () => {
     expect(screen.getByTestId('practice-inline-chip')).toHaveTextContent('Practice');
     expect(game).toHaveAttribute('data-compact', 'true');
     expect(game).toHaveAttribute('data-is-practice', 'true');
-    expect(game).toHaveAttribute('data-max-timer', '12');
+    expect(game).toHaveAttribute('data-max-timer', '30');
   });
+});
+
+
+it('keeps rhythm practice in the bounded fullscreen flow', async () => {
+  render(<PracticeRoundWrapper gameType="eclipse_timing" companionStats={{ mind: 50, body: 50, soul: 50 }} onPracticeComplete={vi.fn()} onSkipPractice={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Start Practice' }));
+  await screen.findByTestId('eclipse-timing-game');
+  expect(screen.getByTestId('practice-fullscreen-shell')).toBeInTheDocument();
 });

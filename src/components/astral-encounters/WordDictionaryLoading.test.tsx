@@ -1,0 +1,28 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { WordConnectGame } from './WordGames';
+const library = vi.hoisted(() => ({ load: vi.fn(), ready: false }));
+vi.mock('./wordDictionary', () => ({ isDictionaryReady: () => library.ready, loadWordDictionary: library.load, isDictionaryWord: () => false }));
+vi.mock('./useEncounterMusic', () => ({ useEncounterMusic: vi.fn() }));
+beforeEach(() => { vi.useFakeTimers(); library.ready = false; library.load.mockReset(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+it('does not spend round time loading and can retry an unavailable library', async () => {
+  let resolve!: () => void;
+  library.load.mockRejectedValueOnce(new Error('unavailable')).mockImplementationOnce(() => new Promise<void>(done => { resolve = done; }));
+  const onComplete = vi.fn();
+  render(<WordConnectGame companionStats={{mind:30,body:30,soul:30}} onComplete={onComplete}/>);
+  await act(async () => {});
+  expect(screen.getByRole('alert')).toHaveTextContent('Your round has not started');
+  act(() => vi.advanceTimersByTime(120000));
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(screen.getByRole('timer')).toHaveTextContent('3:00');
+  fireEvent.click(screen.getByRole('button', {name:'Retry word library'}));
+  expect(screen.getByRole('status')).toHaveTextContent('Preparing');
+  await act(async () => { library.ready = true; resolve(); });
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getByRole('timer')).toHaveTextContent('3:00');
+  act(() => vi.advanceTimersByTime(179000));
+  expect(onComplete).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(1000));
+  expect(onComplete).toHaveBeenCalledTimes(1);
+});

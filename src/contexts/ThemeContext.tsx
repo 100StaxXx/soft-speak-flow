@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useMemo } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, ReactNode, useMemo } from "react";
+import { getPersonalAccentStyle } from "@/lib/personalAccent";
 import { supabase } from "@/integrations/supabase/client";
 
 interface MentorTheme {
@@ -30,11 +31,20 @@ export const useTheme = () => useContext(ThemeContext);
 interface ThemeProviderProps {
   children: ReactNode;
   mentorId?: string | null;
+  favoriteColor?: string | null;
 }
 
-export const ThemeProvider = ({ children, mentorId }: ThemeProviderProps) => {
+export const ThemeProvider = ({ children, mentorId, favoriteColor }: ThemeProviderProps) => {
   const [currentTheme, setCurrentTheme] = useState<MentorTheme | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
+
+  useLayoutEffect(() => {
+    const style = document.documentElement.style;
+    const entries = Object.entries(getPersonalAccentStyle(favoriteColor));
+    const previous = entries.map(([key]) => [key, style.getPropertyValue(key)]);
+    entries.forEach(([key, value]) => style.setProperty(key, value));
+    return () => previous.forEach(([key, value]) => value ? style.setProperty(key, value) : style.removeProperty(key));
+  }, [favoriteColor]);
 
   useEffect(() => {
     let isMounted = true;
@@ -101,28 +111,19 @@ export const ThemeProvider = ({ children, mentorId }: ThemeProviderProps) => {
     const root = document.documentElement;
     
     // Apply colors
-    root.style.setProperty("--primary", theme.primary);
     root.style.setProperty("--secondary", theme.secondary);
-    root.style.setProperty("--accent", theme.accent);
     root.style.setProperty("--background", theme.background);
     root.style.setProperty("--foreground", theme.foreground);
     root.style.setProperty("--card", theme.card);
     root.style.setProperty("--card-foreground", theme.foreground);
     root.style.setProperty("--popover", theme.card);
     root.style.setProperty("--popover-foreground", theme.foreground);
-    root.style.setProperty("--primary-foreground", theme.foreground);
     root.style.setProperty("--secondary-foreground", theme.foreground);
-    root.style.setProperty("--accent-foreground", theme.foreground);
     
     // Apply border radius
     root.style.setProperty("--radius", theme.border_radius);
     
-    // Apply glow effect
-    if (theme.glow_effect) {
-      root.style.setProperty("--shadow-glow", `0 0 24px hsl(${theme.primary} / 0.5)`);
-    } else {
-      root.style.setProperty("--shadow-glow", "0 0 0 transparent");
-    }
+    // Interface accents and glows belong to the saved onboarding color.
     
     // Apply border style class
     if (theme.border_style === "sharp") {
@@ -145,14 +146,11 @@ export const ThemeProvider = ({ children, mentorId }: ThemeProviderProps) => {
     const root = document.documentElement;
     
     // Reset to default values from index.css
-    root.style.setProperty("--primary", "270 60% 50%");
     root.style.setProperty("--secondary", "240 6% 20%");
-    root.style.setProperty("--accent", "270 50% 35%");
     root.style.setProperty("--background", "0 0% 7%");
     root.style.setProperty("--foreground", "0 0% 100%");
     root.style.setProperty("--card", "240 6% 15%");
     root.style.setProperty("--radius", "1.25rem");
-    root.style.setProperty("--shadow-glow", "0 0 24px hsl(270 60% 50% / 0.5)");
     
     root.classList.remove("sharp-borders");
   };

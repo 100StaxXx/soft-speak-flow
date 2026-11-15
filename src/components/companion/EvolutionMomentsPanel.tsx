@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Share2, Sparkles } from "lucide-react";
 import {
@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/dialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { usePresentedVideoFrame } from "@/hooks/usePresentedVideoFrame";
+import { CompanionHabitat } from "./CompanionHabitat";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/sonner";
 import {
@@ -104,7 +106,7 @@ export const EvolutionMomentsPanel = ({
 
       const { data, error } = await supabase
         .from("user_companion")
-        .select("id")
+        .select("id, core_element")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -114,6 +116,7 @@ export const EvolutionMomentsPanel = ({
       return typeof data?.id === "string"
         ? {
             companionId: data.id,
+            element: data.core_element,
           }
         : null;
     },
@@ -331,6 +334,7 @@ export const EvolutionMomentsPanel = ({
         <EvolutionMomentsGrid
           isDesktop={isDesktop}
           moments={evolutionMoments}
+          element={momentSource?.element}
         />
       ) : (
         <Card className="p-8 text-center">
@@ -360,14 +364,18 @@ const EvolutionMomentsHeader = ({ count }: { count: number }) => (
 const EvolutionMomentsGrid = ({
   isDesktop,
   moments,
+  element,
 }: {
   isDesktop: boolean;
   moments: EvolutionMoment[];
+  element?: string | null;
 }) => {
   const [selectedMoment, setSelectedMoment] = useState<EvolutionMoment | null>(
     null,
   );
   const [videoFailed, setVideoFailed] = useState(false);
+  const replayVideoRef = useRef<HTMLVideoElement>(null);
+  const { presented: videoLoaded, attach: attachReplayVideo } = usePresentedVideoFrame(replayVideoRef, selectedMoment?.animation_video_url, Boolean(selectedMoment) && !videoFailed);
   const [sharingMomentId, setSharingMomentId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -420,6 +428,7 @@ const EvolutionMomentsGrid = ({
           <EvolutionMomentCard
             key={moment.id}
             moment={moment}
+            element={element}
             onSelect={setSelectedMoment}
             onShare={handleShareMoment}
             isSharing={sharingMomentId === moment.id}
@@ -446,31 +455,27 @@ const EvolutionMomentsGrid = ({
           </DialogHeader>
 
           {selectedMoment && (
-            <div className="overflow-hidden rounded-xl border border-border/70 bg-black">
+            <div className="relative aspect-[3/2] overflow-hidden rounded-xl border border-border/70 bg-black" data-testid="evolution-moment-stage">
+              {selectedMoment.image_url && (!videoLoaded || videoFailed) && (
+                <img src={selectedMoment.image_url} alt={`Evolution still after stage ${selectedMoment.stage}`}
+                  className="relative h-full w-full object-contain" decoding="async"
+                  data-testid="evolution-moment-fallback-image" />
+              )}
               {selectedMoment.animation_video_url && !videoFailed ? (
-                <video
-                  src={selectedMoment.animation_video_url}
-                  className="max-h-[70vh] w-full bg-black object-contain"
-                  autoPlay
-                  muted
-                  playsInline
-                  poster={selectedMoment.image_url ?? undefined}
+                <video ref={attachReplayVideo} src={selectedMoment.animation_video_url}
+                  className="absolute inset-0 h-full w-full bg-black object-contain transition-opacity duration-300 motion-reduce:transition-none"
+                  style={{ opacity: videoLoaded ? 1 : 0 }}
+                  autoPlay muted playsInline controls preload="auto"
                   data-testid="evolution-moment-video"
-                  onError={() => setVideoFailed(true)}
-                />
-              ) : selectedMoment.image_url ? (
-                <img
-                  src={selectedMoment.image_url}
-                  alt={`Evolution still after stage ${selectedMoment.stage}`}
-                  className="max-h-[70vh] w-full bg-black object-contain"
-                  loading="lazy"
-                  decoding="async"
-                  data-testid="evolution-moment-fallback-image"
-                />
-              ) : (
-                <div className="flex aspect-[4/3] items-center justify-center text-sm text-muted-foreground">
-                  Evolution unavailable
-                </div>
+                  onError={() => setVideoFailed(true)} />
+              ) : !selectedMoment.image_url ? (
+                <div className="relative flex h-full items-center justify-center text-sm text-muted-foreground">Evolution unavailable</div>
+              ) : null}
+              {selectedMoment.animation_video_url && !videoLoaded && !videoFailed && (
+                <Button type="button" variant="secondary" className="absolute bottom-3 left-1/2 -translate-x-1/2"
+                  onClick={() => { void replayVideoRef.current?.play()?.catch(() => {}); }}>
+                  Play evolution
+                </Button>
               )}
             </div>
           )}
@@ -500,11 +505,13 @@ const EvolutionMomentsGrid = ({
 
 const EvolutionMomentCard = ({
   moment,
+  element,
   onSelect,
   onShare,
   isSharing,
 }: {
   moment: EvolutionMoment;
+  element?: string | null;
   onSelect: (moment: EvolutionMoment) => void;
   onShare: (moment: EvolutionMoment) => void;
   isSharing: boolean;
@@ -539,12 +546,13 @@ const EvolutionMomentCard = ({
             usesContainedSceneImage ? "bg-black" : "bg-secondary/40",
           )}
         >
+          <CompanionHabitat element={element} stage={moment.stage} />
           {moment.image_url ? (
             <img
               src={moment.image_url}
               alt=""
               className={cn(
-                "h-full w-full",
+                "relative h-full w-full",
                 usesContainedSceneImage ? "object-contain" : "object-cover",
               )}
               data-companion-image-fit={usesContainedSceneImage ? "contain" : "cover"}

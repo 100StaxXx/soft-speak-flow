@@ -5,14 +5,10 @@ import {
 } from "./companionChatOpeners";
 
 describe("companion chat openers", () => {
-  it("contains the companion chat opener bucket", () => {
-    expect(COMPANION_CHAT_OPENING_LINES).toHaveLength(73);
-    expect(COMPANION_CHAT_OPENING_LINES).toContain("what's gucci fam");
-    expect(COMPANION_CHAT_OPENING_LINES).toContain("yo, talk to me");
-    expect(COMPANION_CHAT_OPENING_LINES).toContain(
-      "what's the overall vibe rn",
-    );
-    expect(COMPANION_CHAT_OPENING_LINES).toContain("How are you feeling");
+  it("contains neutral planning openings without pet roleplay", () => {
+    expect(COMPANION_CHAT_OPENING_LINES).toHaveLength(6);
+    expect(COMPANION_CHAT_OPENING_LINES).toContain("What would you like to plan?");
+    for (const line of COMPANION_CHAT_OPENING_LINES) expect(line).not.toMatch(/\b(I|me|my|we|our)\b/i);
   });
 
   it("selects a stable bucket entry from a random fraction", () => {

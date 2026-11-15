@@ -1,3 +1,6 @@
+import { projectQuest } from '@/utils/zonedQuest';
+import { materializeQuests } from '@/services/materializeQuests';
+import { shiftCommitmentDate } from '../../supabase/functions/_shared/commitmentSchedule';
 import { useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,7 +14,7 @@ import {
   startOfMonth,
   startOfWeek,
 } from "date-fns";
-import type { DailyTask } from "@/services/dailyTasksRemote";
+import { selectWithAgendaCredit, type DailyTask } from "@/services/dailyTasksRemote";
 import {
   PLANNER_SYNC_EVENT,
   canSyncPlannerFromRemote,
@@ -65,7 +68,7 @@ const sortCalendarTasks = (tasks: DailyTask[]) =>
 
 const filterTasksToRange = (tasks: DailyTask[], startDate: string, endDate: string) =>
   sortCalendarTasks(
-    tasks.filter((task) => task.task_date && task.task_date >= startDate && task.task_date <= endDate),
+    tasks.map(task => projectQuest(task)).filter((task) => !task.excluded_from_planner_at && task.task_date && task.task_date >= startDate && task.task_date <= endDate),
   );
 
 const warnRemoteRefreshFailure = (error: unknown) => {
@@ -157,14 +160,15 @@ export const useCalendarTasks = (
           return;
         }
 
-        const { data, error } = await supabase
+        await materializeQuests(startDate,endDate);
+        const { data, error } = await selectWithAgendaCredit("*, epics(title)", columns => supabase
           .from("daily_tasks")
-          .select("*, epics(title)")
+          .select(columns)
           .eq("user_id", user.id)
-          .gte("task_date", startDate)
-          .lte("task_date", endDate)
+          .gte("task_date", shiftCommitmentDate(startDate,-1))
+          .lte("task_date", shiftCommitmentDate(endDate,1))
           .order("scheduled_time", { ascending: true, nullsFirst: false })
-          .order("created_at", { ascending: false });
+          .order("created_at", { ascending: false }));
 
         if (error) throw error;
         if (!(await canSyncPlannerFromRemote(user.id))) {
@@ -173,7 +177,7 @@ export const useCalendarTasks = (
 
         const tasksByDate = new Map<string, DailyTask[]>();
         (data ?? []).forEach((task) => {
-          const normalizedTask = normalizeRemoteCalendarTask(task as RemoteCalendarTask);
+          const normalizedTask = normalizeRemoteCalendarTask(task as unknown as RemoteCalendarTask);
           if (!normalizedTask.task_date) return;
           if (!tasksByDate.has(normalizedTask.task_date)) {
             tasksByDate.set(normalizedTask.task_date, []);
@@ -182,7 +186,7 @@ export const useCalendarTasks = (
         });
 
         await withPlannerRemoteSnapshotApply(user.id, syncEpoch, async () => {
-          for (const date of datesInRange) {
+          for (const date of [shiftCommitmentDate(startDate,-1),...datesInRange,shiftCommitmentDate(endDate,1)]) {
             if (disposed) {
               return;
             }

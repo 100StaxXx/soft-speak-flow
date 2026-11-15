@@ -109,6 +109,7 @@ const queueSelectResponse = (
 describe("useAdversaryImage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.cachedRows = [];
     mocks.cacheError = null;
     mocks.selectResponses = {};

@@ -49,6 +49,7 @@ export interface CompanionStatEventInput {
 }
 
 export interface CompanionStatTaskInput {
+  confirmedSkip?: boolean;
   id: string;
   title: string;
   taskDate: string | null;
@@ -423,6 +424,7 @@ export const getCompanionBehaviorAwardIntent = (
   }
 
   if (category === "mind") {
+    if (includesAny(title, CREATIVITY_KEYWORDS)) return COMPANION_ATTRIBUTE_EVENT_CONFIG.creative_block_complete;
     return COMPANION_ATTRIBUTE_EVENT_CONFIG.habit_complete_learning;
   }
 
@@ -522,7 +524,7 @@ const getRecentMissedTasks = (
       return false;
     }
 
-    return task.completed !== true && task.taskDate < currentDate;
+    return task.confirmedSkip === true && task.completed !== true && task.taskDate < currentDate;
   });
 
 export const classifyCompanionMissInterpretation = ({
@@ -538,14 +540,6 @@ export const classifyCompanionMissInterpretation = ({
   const missedTasks = getRecentMissedTasks(recentTasks ?? [], resolvedDate);
   if (missedTasks.length <= 1) return "normal_variance";
 
-  const normalizedReflections = (reflectionSignals ?? [])
-    .slice(0, 5)
-    .map((signal) => normalizeText([
-      signal.mood,
-      signal.wins,
-      signal.tomorrowAdjustment,
-    ].filter(Boolean).join(" ")));
-
   const lowEnergySignals = (reflectionSignals ?? []).filter((signal) =>
     signal.energy === "low"
       || LOW_ENERGY_HINTS.some((hint) => normalizeText(signal.mood).includes(hint))
@@ -555,28 +549,15 @@ export const classifyCompanionMissInterpretation = ({
   ).length;
 
   const overdueVolume = missedTasks.length;
-  const hardMisses = missedTasks.filter((task) =>
-    task.difficulty === "hard" || task.priority === "high" || task.priority === "urgent"
-  ).length;
-
   if (
     scheduleSummary?.selectedDateStatus === "overloaded"
     || (scheduleSummary?.overloadedDates?.length ?? 0) >= 2
-    || overdueVolume >= 4
   ) {
     return "overload";
   }
 
   if (lowEnergySignals > 0) {
     return "low_energy";
-  }
-
-  if (hardMisses >= 2 || normalizedReflections.some((value) => value.includes("avoid"))) {
-    return "avoidance";
-  }
-
-  if (overdueVolume >= 2) {
-    return "interruption";
   }
 
   return "normal_variance";
@@ -676,7 +657,7 @@ export const deriveCompanionStatNeeds = ({
     const expression = recentExpression[attribute];
 
     if (score < 340) {
-      pushNeedReason(needs, attribute, "high", `${COMPANION_ATTRIBUTE_LABELS[attribute]} has been running low lately.`);
+      pushNeedReason(needs, attribute, "high", `${COMPANION_ATTRIBUTE_LABELS[attribute]} has fewer accumulated game points so far.`);
     } else if (score < 430) {
       pushNeedReason(needs, attribute, "medium", `${COMPANION_ATTRIBUTE_LABELS[attribute]} could use a steadier recent signal.`);
     } else if (expression === 0 && score < 520) {
@@ -693,14 +674,14 @@ export const deriveCompanionStatNeeds = ({
   ).length;
 
   if (recentExpression.discipline >= recentExpression.vitality + 8 && recoverySignals === 0) {
-    pushNeedReason(needs, "vitality", "high", "You've been pushing output harder than recovery.");
+    pushNeedReason(needs, "vitality", "high", "More task progress than recovery activities was recorded. A pause may be worth making room for.");
   }
 
   if (
     recentExpression.discipline + recentExpression.wisdom + recentExpression.creativity >= 18
     && reflectionCount <= 1
   ) {
-    pushNeedReason(needs, "alignment", "medium", "There has been a lot of output without much reflection.");
+    pushNeedReason(needs, "alignment", "medium", "Several activities and few reflections were recorded. A check-in is an option if it would help.");
   }
 
   if (recentExpression.creativity >= recentExpression.discipline + 6 && onTimeFriendlySignals <= 1) {
@@ -712,11 +693,11 @@ export const deriveCompanionStatNeeds = ({
   }
 
   if (recentMissInterpretation === "low_energy" || recentMissInterpretation === "overload") {
-    pushNeedReason(needs, "vitality", "high", "Your recent misses read more like strain than laziness.");
+    pushNeedReason(needs, "vitality", "high", "Recent check-ins or schedule load suggest recovery may be worth prioritizing.");
   }
 
   if (recentMissInterpretation === "avoidance" || momentumState === "rebuilding") {
-    pushNeedReason(needs, "resolve", "medium", "Resolve grows when the next hard move gets smaller and cleaner.");
+    pushNeedReason(needs, "resolve", "medium", "A smaller next step may make it easier to regain momentum.");
   }
 
   return needs;
@@ -825,10 +806,10 @@ export const buildCompanionStatInterpretation = ({
     : momentumState === "rebuilding"
     ? `You're already bouncing back. I want the next move to strengthen ${COMPANION_ATTRIBUTE_LABELS[highestNeed].toLowerCase()} without blowing up the day.`
     : momentumState === "slipping"
-    ? `This looks more strained than lazy. I'm protecting the essentials and rebuilding ${COMPANION_ATTRIBUTE_LABELS[highestNeed].toLowerCase()} first.`
+    ? `Recent tracked activity has been quieter. A smaller next step and a little support for ${COMPANION_ATTRIBUTE_LABELS[highestNeed].toLowerCase()} may help.`
     : `You've kept ${COMPANION_ATTRIBUTE_LABELS[dominantStat]} online, but ${COMPANION_ATTRIBUTE_LABELS[highestNeed].toLowerCase()} wants a little more intentional support.`;
 
-  const identityBootstrap = `Here's who you've been lately: ${COMPANION_ATTRIBUTE_LABELS[dominantStat]} has been your clearest trait, ${COMPANION_ATTRIBUTE_LABELS[secondaryStat]} is growing behind it, and ${COMPANION_ATTRIBUTE_LABELS[highestNeed]} is the clearest place to rebalance next.`;
+  const identityBootstrap = `In your companion's tracked growth: ${COMPANION_ATTRIBUTE_LABELS[dominantStat]} has been your clearest trait, ${COMPANION_ATTRIBUTE_LABELS[secondaryStat]} is growing behind it, and ${COMPANION_ATTRIBUTE_LABELS[highestNeed]} is the clearest place to rebalance next.`;
 
   return {
     statProfile: {

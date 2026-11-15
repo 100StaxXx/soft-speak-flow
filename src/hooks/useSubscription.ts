@@ -39,15 +39,20 @@ export function useSubscription() {
     };
   }, [accessState, currentEntitlement]);
 
+  // Manual lifetime access is returned by the authenticated server check.
+  // It is never inferred from an email, build mode or local purchase state.
+  const hasLifetimeAccess = accessState.has_access && accessState.access_source === "manual" &&
+    !accessState.subscription_end && !accessState.verification_pending;
   const isActive = Boolean(subscription);
+  const isVerifiedActive = accessState.has_access && !accessState.verification_pending;
   const isCancelled = subscription?.status === "cancelled";
 
   const nextBillingDate = useMemo(() => {
     if (subscription?.current_period_end) {
       return new Date(subscription.current_period_end);
     }
-    return expirationDate;
-  }, [expirationDate, subscription?.current_period_end]);
+    return hasLifetimeAccess ? null : expirationDate;
+  }, [expirationDate, hasLifetimeAccess, subscription?.current_period_end]);
 
   const planPrice = useMemo(() => {
     if (subscription?.plan === "yearly") return "$99.99/year";
@@ -66,8 +71,12 @@ export function useSubscription() {
     error: accessError,
     refetch,
     isActive,
+    isVerifiedActive,
     isCancelled,
-    hasPremium: isActive,
+    hasPremium: isVerifiedActive,
+    isInTrial: isVerifiedActive && accessState.access_source === "trial",
+    trialEndsAt: accessState.trial_ends_at ?? null,
+    hasLifetimeAccess,
     nextBillingDate,
     planPrice,
     plan: subscription?.plan,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getScheduledTimeParts, normalizeScheduledTime, parseScheduledTime } from "./scheduledTime";
+import { getScheduledTimeParts, normalizeScheduledTime, parseScheduledTime, getScheduledEndTime, getScheduledDuration } from "./scheduledTime";
 
 describe("scheduledTime utils", () => {
   it("normalizes HH:mm and HH:mm:ss values", () => {
@@ -33,5 +33,23 @@ describe("scheduledTime utils", () => {
     expect(normalizeScheduledTime("not-a-time")).toBeNull();
     expect(parseScheduledTime("bad")).toBeNull();
     expect(getScheduledTimeParts("")).toBeNull();
+  });
+});
+
+describe("quest start and end conversion", () => {
+  it("preserves minute precision and legacy seconds", () => {
+    expect(getScheduledEndTime("09:30:00", 45)).toBe("10:15");
+    expect(getScheduledDuration("11:17", "12:02")).toBe(45);
+  });
+  it("supports overnight and full-day ranges", () => {
+    expect(getScheduledEndTime("23:30", 45)).toBe("00:15");
+    expect(getScheduledDuration("23:30", "00:15")).toBe(45);
+    expect(getScheduledDuration("09:00", "09:00")).toBe(1440);
+    expect(getScheduledEndTime("09:00", 1440)).toBe("09:00");
+  });
+  it("does not invent a range without both valid times", () => {
+    expect(getScheduledEndTime(null, 30)).toBeNull();
+    expect(getScheduledDuration(null, "10:00")).toBeNull();
+    expect(getScheduledDuration("09:00", null)).toBeNull();
   });
 });

@@ -4,17 +4,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useResilience } from "@/contexts/ResilienceContext";
 import {
-  differenceInCalendarDays,
   format,
   getDay,
   isAfter,
   isValid,
-  lastDayOfMonth,
   parseISO,
   startOfDay,
 } from "date-fns";
 import { toast } from "@/components/ui/sonner";
-import { getClampedMonthDays } from "@/utils/habitSchedule";
+import { shouldSpawnToday, toAppDayIndex } from "@/utils/questRecurrence";
 import { hasScheduledTimeValue } from "@/utils/recurrenceValidation";
 import type { DailyTask } from "@/services/dailyTasksRemote";
 import {
@@ -36,7 +34,14 @@ import {
 } from "@/utils/questReminders";
 
 export interface RecurringTask {
+  session_series_anchor?: string | null;
   id: string;
+  schedule_timezone?: string | null;
+  schedule_end_time?: string | null;
+  flexibility?: "fixed" | "preferred" | "flexible" | null;
+  must_calendar_block?: boolean | null;
+  completed?: boolean | null;
+  completed_at?: string | null;
   task_text: string;
   difficulty: string | null;
   task_date: string | null;
@@ -75,6 +80,10 @@ interface SpawnRecurringResult {
 }
 
 interface RecurringTaskInsertPayload {
+  schedule_timezone?: string | null;
+  schedule_end_time?: string | null;
+  flexibility?: string | null;
+  must_calendar_block?: boolean | null;
   id: string;
   user_id: string;
   task_text: string;
@@ -101,7 +110,7 @@ interface SpawnFailure {
 }
 
 const RECURRING_TEMPLATE_SELECT_WITH_MONTH_RECURRENCE = `
-  id,
+  session_series_anchor, id,
   task_text,
   difficulty,
   task_date,
@@ -119,7 +128,7 @@ const RECURRING_TEMPLATE_SELECT_WITH_MONTH_RECURRENCE = `
   reminder_enabled,
   reminder_minutes_before,
   reminder_offsets_minutes,
-  sort_order
+  sort_order, schedule_timezone, schedule_end_time, flexibility, must_calendar_block, completed, completed_at
 `;
 const RECURRING_TEMPLATE_SELECT_LEGACY_RECURRENCE = `
   id,
@@ -138,7 +147,7 @@ const RECURRING_TEMPLATE_SELECT_LEGACY_RECURRENCE = `
   reminder_enabled,
   reminder_minutes_before,
   reminder_offsets_minutes,
-  sort_order
+  sort_order, schedule_timezone, schedule_end_time, flexibility, must_calendar_block, completed, completed_at
 `;
 
 function isDailyTasksRecurrenceColumnsMissingError(error: SupabaseLikeError | null | undefined): boolean {
@@ -234,20 +243,26 @@ function toLocalRecurringTemplateRow(userId: string, template: RecurringTask): D
 
   return {
     id: template.id,
+    session_series_anchor: template.session_series_anchor,
     user_id: userId,
     task_text: template.task_text,
     difficulty: template.difficulty,
     xp_reward: template.xp_reward,
     task_date: template.task_date,
-    completed: false,
-    completed_at: null,
+    completed: template.completed ?? false,
+    completed_at: template.completed_at ?? null,
     is_main_quest: false,
     scheduled_time: template.scheduled_time,
+    schedule_timezone: template.schedule_timezone,
+    schedule_end_time: template.schedule_end_time,
+    flexibility: template.flexibility,
+    must_calendar_block: template.must_calendar_block,
     estimated_duration: template.estimated_duration,
     recurrence_pattern: template.recurrence_pattern,
     recurrence_days: template.recurrence_days,
     recurrence_month_days: template.recurrence_month_days,
     recurrence_custom_period: template.recurrence_custom_period,
+    recurrence_end_date: template.recurrence_end_date,
     is_recurring: true,
     reminder_enabled: reminder.reminderEnabled,
     reminder_minutes_before: reminder.reminderMinutesBefore,
@@ -316,7 +331,7 @@ async function loadPendingRecurringTemplates(
   ]);
 
   const templates = allTasks
-    .filter((task) => task.is_recurring && task.recurrence_pattern)
+    .filter((task) => task.is_recurring && task.recurrence_pattern && !task.session_series_anchor)
     .map((task) => ({
       id: task.id,
       task_text: task.task_text,
@@ -324,6 +339,10 @@ async function loadPendingRecurringTemplates(
       task_date: task.task_date,
       created_at: task.created_at,
       scheduled_time: task.scheduled_time,
+      schedule_timezone: task.schedule_timezone,
+      schedule_end_time: task.schedule_end_time,
+      flexibility: task.flexibility,
+      must_calendar_block: task.must_calendar_block,
       estimated_duration: task.estimated_duration,
       category: task.category,
       recurrence_pattern: task.recurrence_pattern,
@@ -344,11 +363,13 @@ async function loadPendingRecurringTemplates(
       .map((task) => task.parent_template_id)
       .filter((templateId): templateId is string => typeof templateId === "string" && templateId.length > 0),
   );
-  const existingTaskTexts = new Set(existingToday.map((task) => task.task_text.toLowerCase()));
+  const existingRootIds = new Set(existingToday.map(task => task.id));
 
   return templates.filter((template) => {
     if (existingTemplateIds.has(template.id)) return false;
-    if (existingTaskTexts.has(template.task_text.toLowerCase())) return false;
+    if (existingRootIds.has(template.id)) return false;
+    // Zoned series are materialized by the shared server path, preserving original-zone occurrence identity.
+    if (template.schedule_timezone) return false;
 
     if (template.recurrence_end_date) {
       const endDate = parseISO(template.recurrence_end_date);
@@ -378,6 +399,10 @@ function buildSpawnedTaskRow(
     completed_at: null,
     is_main_quest: false,
     scheduled_time: template.scheduled_time,
+    schedule_timezone: template.schedule_timezone,
+    schedule_end_time: template.schedule_end_time,
+    flexibility: template.flexibility,
+    must_calendar_block: template.must_calendar_block,
     estimated_duration: template.estimated_duration,
     recurrence_pattern: null,
     recurrence_days: null,
@@ -517,6 +542,10 @@ export function useRecurringTaskSpawner(selectedDate?: Date) {
           task_date: today,
           difficulty: task.difficulty,
           scheduled_time: task.scheduled_time,
+      schedule_timezone: task.schedule_timezone,
+      schedule_end_time: task.schedule_end_time,
+      flexibility: task.flexibility,
+      must_calendar_block: task.must_calendar_block,
           estimated_duration: task.estimated_duration,
           category: task.category,
           xp_reward: task.xp_reward,
@@ -540,6 +569,10 @@ export function useRecurringTaskSpawner(selectedDate?: Date) {
                 xp_reward: task.xp_reward,
                 task_date: task.task_date,
                 scheduled_time: task.scheduled_time,
+      schedule_timezone: task.schedule_timezone,
+      schedule_end_time: task.schedule_end_time,
+      flexibility: task.flexibility,
+      must_calendar_block: task.must_calendar_block,
                 estimated_duration: task.estimated_duration,
                 category: task.category,
                 reminder_enabled: task.reminder_enabled,
@@ -635,6 +668,10 @@ export function useRecurringTaskSpawner(selectedDate?: Date) {
                   xp_reward: task.xp_reward,
                   task_date: task.task_date,
                   scheduled_time: task.scheduled_time,
+      schedule_timezone: task.schedule_timezone,
+      schedule_end_time: task.schedule_end_time,
+      flexibility: task.flexibility,
+      must_calendar_block: task.must_calendar_block,
                   estimated_duration: task.estimated_duration,
                   category: task.category,
                   reminder_enabled: task.reminder_enabled,
@@ -708,97 +745,4 @@ export function useRecurringTaskSpawner(selectedDate?: Date) {
   };
 }
 
-/**
- * Determine if a recurring task should spawn today based on its pattern.
- */
-export function shouldSpawnToday(
-  template: RecurringTask,
-  appDayOfWeek: number,
-  targetDateInput: Date = new Date(),
-): boolean {
-  const pattern = template.recurrence_pattern?.toLowerCase();
-  const targetDate = startOfDay(targetDateInput);
-  const anchorDate = getAnchorDate(template);
-
-  if (!pattern) return false;
-
-  switch (pattern) {
-    case "daily":
-      return true;
-
-    case "weekly":
-      if (template.recurrence_days && template.recurrence_days.length > 0) {
-        return template.recurrence_days.includes(appDayOfWeek);
-      }
-      return anchorDate ? toAppDayIndex(getDay(anchorDate)) === appDayOfWeek : true;
-
-    case "weekdays":
-      return appDayOfWeek >= 0 && appDayOfWeek <= 4;
-
-    case "weekends":
-      return appDayOfWeek === 5 || appDayOfWeek === 6;
-
-    case "biweekly": {
-      const recurrenceDay = template.recurrence_days?.[0] ?? (anchorDate ? toAppDayIndex(getDay(anchorDate)) : appDayOfWeek);
-      if (recurrenceDay !== appDayOfWeek) return false;
-      if (!anchorDate) return false;
-
-      const diffDays = differenceInCalendarDays(targetDate, anchorDate);
-      return diffDays >= 0 && diffDays % 14 === 0;
-    }
-
-    case "monthly": {
-      const configuredMonthDays = getClampedMonthDays(template.recurrence_month_days, targetDate);
-      if (configuredMonthDays.length > 0) {
-        return configuredMonthDays.includes(targetDate.getDate());
-      }
-
-      if (!anchorDate) return false;
-      const desiredDayOfMonth = anchorDate.getDate();
-      const runDayOfMonth = Math.min(desiredDayOfMonth, lastDayOfMonth(targetDate).getDate());
-      return targetDate.getDate() === runDayOfMonth;
-    }
-
-    case "custom": {
-      const customPeriod = template.recurrence_custom_period ?? "week";
-      if (customPeriod === "month") {
-        const configuredMonthDays = getClampedMonthDays(template.recurrence_month_days, targetDate);
-        if (configuredMonthDays.length > 0) {
-          return configuredMonthDays.includes(targetDate.getDate());
-        }
-        if (!anchorDate) return false;
-        const fallbackDay = Math.min(anchorDate.getDate(), lastDayOfMonth(targetDate).getDate());
-        return targetDate.getDate() === fallbackDay;
-      }
-
-      if (template.recurrence_days && template.recurrence_days.length > 0) {
-        return template.recurrence_days.includes(appDayOfWeek);
-      }
-      return false;
-    }
-
-    default:
-      if (pattern.includes("daily") || pattern.includes("day")) {
-        return true;
-      }
-      return false;
-  }
-}
-
-function getAnchorDate(template: RecurringTask): Date | null {
-  if (template.task_date) {
-    const parsedTaskDate = parseISO(template.task_date);
-    if (isValid(parsedTaskDate)) return startOfDay(parsedTaskDate);
-  }
-
-  if (template.created_at) {
-    const parsedCreatedAt = parseISO(template.created_at);
-    if (isValid(parsedCreatedAt)) return startOfDay(parsedCreatedAt);
-  }
-
-  return null;
-}
-
-export function toAppDayIndex(jsDay: number): number {
-  return jsDay === 0 ? 6 : jsDay - 1;
-}
+export { shouldSpawnToday, toAppDayIndex } from "@/utils/questRecurrence";

@@ -167,38 +167,15 @@ export const useReferrals = () => {
     mutationFn: async (skinId: string) => {
       if (!user) throw new Error("User not authenticated");
 
-      // FIX Bug #13: Verify user owns this skin first
-      const { data: ownedSkin, error: checkError } = await supabase
-        .from("user_companion_skins")
-        .select("id")
-        .eq("user_id", user.id)
-        .eq("skin_id", skinId)
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-      if (!ownedSkin) {
-        throw new Error("You don't own this skin");
-      }
-
-      // Unequip all other skins first
-      await supabase
-        .from("user_companion_skins")
-        .update({ is_equipped: false })
-        .eq("user_id", user.id);
-
-      // Equip the selected skin
-      const { error } = await supabase
-        .from("user_companion_skins")
-        .update({ is_equipped: true })
-        .eq("user_id", user.id)
-        .eq("skin_id", skinId);
-
+      // Ownership and the complete swap are checked in one transaction.
+      const { error } = await supabase.rpc('set_equipped_companion_skin', { p_skin_id: skinId });
       if (error) throw error;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["unlocked-skins"] });
       toast.success("Skin equipped!");
     },
+    onError: () => toast.error("Couldn't change your skin. Your previous selection is still saved."),
   });
 
   // Unequip current skin
@@ -206,11 +183,7 @@ export const useReferrals = () => {
     mutationFn: async () => {
       if (!user) throw new Error("User not authenticated");
 
-      const { error } = await supabase
-        .from("user_companion_skins")
-        .update({ is_equipped: false })
-        .eq("user_id", user.id)
-        .eq("is_equipped", true);
+      const { error } = await supabase.rpc('set_equipped_companion_skin', { p_skin_id: null });
 
       if (error) throw error;
     },
@@ -218,6 +191,7 @@ export const useReferrals = () => {
       queryClient.invalidateQueries({ queryKey: ["unlocked-skins"] });
       toast.success("Skin unequipped");
     },
+    onError: () => toast.error("Couldn't change your skin. Please try again."),
   });
 
   return {

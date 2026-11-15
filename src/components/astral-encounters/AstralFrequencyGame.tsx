@@ -1,4 +1,13 @@
-import { useState, useEffect, useCallback, useRef, memo, Suspense } from 'react';
+import { AstralExplorerShip, AstralRuins } from './AstralExplorerShip';
+import { defeatedResult } from './gameLifecycle';
+import { astralFlightSpeed, crossesFlightPlayer } from './arcadePacing';
+import { FinishRunButton } from './FinishRunButton';
+import { gradeRound } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { useGameLoop } from './gameUtils';
+import { useTimerRegistry } from './gameLifecycle';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
+import { useState, useEffect, useCallback, useRef, memo, Suspense, useMemo } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -21,8 +30,7 @@ interface AstralFrequencyGameProps {
   compact?: boolean;
 }
 
-// Difficulty configuration - NO TIMER, endless until lives = 0
-// UNLIMITED progressive speed - no cap, gets faster forever
+// An endless flight with progressively faster obstacles.
 const DIFFICULTY_CONFIG = {
   beginner: {
     startSpeed: 16,
@@ -56,56 +64,24 @@ const DIFFICULTY_CONFIG = {
   },
 };
 
-const SESSION_DISTANCE_TARGET: Record<ArcadeDifficulty, number> = {
-  beginner: 600,
-  easy: 500,
-  medium: 400,
-  hard: 300,
-  master: 250,
-};
 
 const LANE_POSITIONS = [-2.5, 0, 2.5];
 
-// 3D Tunnel component
+// Lightweight luminous gates frame the runway without opaque geometry obscuring the sky.
 const Tunnel = memo(({ speed }: { speed: number }) => {
-  const meshRef = useRef<THREE.Mesh>(null);
-  
+  const gates = useRef<THREE.Group>(null);
   useFrame((_, delta) => {
-    if (meshRef.current) {
-      meshRef.current.rotation.z += delta * 0.1 * (speed / 15);
-    }
+    if (gates.current) gates.current.position.z = (gates.current.position.z + delta * speed * .5) % 14;
   });
-
-  return (
-    <group>
-      {/* Tunnel walls */}
-      <mesh ref={meshRef} position={[0, 0, -50]}>
-        <cylinderGeometry args={[8, 8, 120, 32, 1, true]} />
-        <meshBasicMaterial 
-          color="#1a0a2e" 
-          side={THREE.BackSide}
-          transparent
-          opacity={0.9}
-        />
-      </mesh>
-      
-      {/* Glowing grid lines on tunnel */}
-      {Array.from({ length: 12 }).map((_, i) => (
-        <mesh key={i} position={[0, 0, -50]} rotation={[0, 0, (i * Math.PI * 2) / 12]}>
-          <boxGeometry args={[0.05, 120, 0.05]} />
-          <meshBasicMaterial color="#a855f7" transparent opacity={0.3} />
-        </mesh>
-      ))}
-      
-      {/* Lane markers */}
-      {LANE_POSITIONS.map((x, i) => (
-        <mesh key={`lane-${i}`} position={[x, -3, 0]}>
-          <boxGeometry args={[0.1, 0.1, 200]} />
-          <meshBasicMaterial color="#6366f1" transparent opacity={0.4} />
-        </mesh>
-      ))}
-    </group>
-  );
+  return <group>
+    <group ref={gates}>{Array.from({length:8},(_,index)=><mesh key={index} position={[0,0,-12-index*14]}>
+      <torusGeometry args={[8,.025,4,48]}/>
+      <meshBasicMaterial color={index%2 ? '#879dea' : '#68c9e5'} transparent opacity={.28}/>
+    </mesh>)}</group>
+    {LANE_POSITIONS.map((x,index)=><mesh key={index} position={[x,-2.98,-50]}>
+      <boxGeometry args={[.035,.025,150]}/><meshBasicMaterial color="#87b7ed" transparent opacity={.65}/>
+    </mesh>)}
+  </group>;
 });
 Tunnel.displayName = 'Tunnel';
 
@@ -121,72 +97,27 @@ const ScrollingFloor = memo(({ speed }: { speed: number }) => {
     }
   });
 
-  // Create grid texture
-  const texture = new THREE.DataTexture(
-    new Uint8Array([100, 50, 150, 255, 50, 25, 100, 255, 50, 25, 100, 255, 100, 50, 150, 255]),
-    2, 2
-  );
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(10, 100);
-  texture.needsUpdate = true;
+  const texture = useMemo(() => {
+    const pixels = new Uint8Array(32 * 32 * 4);
+    for(let y=0;y<32;y++) for(let x=0;x<32;x++) {
+      const index=(y*32+x)*4, edge=x===0||y===0;
+      pixels.set(edge ? [54,85,119,255] : [13,24,42,255],index);
+    }
+    const grid = new THREE.DataTexture(pixels,32,32);
+    grid.wrapS=grid.wrapT=THREE.RepeatWrapping;
+    grid.repeat.set(8,100);grid.needsUpdate=true;
+    return grid;
+  },[]);
+  useEffect(()=>()=>texture.dispose(),[texture]);
 
   return (
     <mesh ref={meshRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, -3, -50]}>
       <planeGeometry args={[8, 150]} />
-      <meshBasicMaterial map={texture} transparent opacity={0.5} />
+      <meshBasicMaterial map={texture} />
     </mesh>
   );
 });
 ScrollingFloor.displayName = 'ScrollingFloor';
-
-// 3D Player orb
-const Player = memo(({ lane, hasShield }: { lane: number; hasShield: boolean }) => {
-  const groupRef = useRef<THREE.Group>(null);
-  const targetX = useRef(LANE_POSITIONS[lane]);
-  
-  useEffect(() => {
-    targetX.current = LANE_POSITIONS[lane];
-  }, [lane]);
-
-  useFrame((_, delta) => {
-    if (groupRef.current) {
-      // Smooth lane transition
-      groupRef.current.position.x += (targetX.current - groupRef.current.position.x) * 10 * delta;
-      groupRef.current.rotation.z += delta * 2;
-    }
-  });
-
-  return (
-    <group ref={groupRef} position={[LANE_POSITIONS[1], -1.5, 5]}>
-      {/* Main orb */}
-      <mesh>
-        <sphereGeometry args={[0.5, 32, 32]} />
-        <meshBasicMaterial color="#a855f7" />
-      </mesh>
-      
-      {/* Glow */}
-      <mesh>
-        <sphereGeometry args={[0.7, 16, 16]} />
-        <meshBasicMaterial color="#a855f7" transparent opacity={0.3} />
-      </mesh>
-      
-      {/* Shield effect */}
-      {hasShield && (
-        <mesh>
-          <sphereGeometry args={[0.9, 16, 16]} />
-          <meshBasicMaterial color="#22d3ee" transparent opacity={0.4} wireframe />
-        </mesh>
-      )}
-      
-      {/* Trail */}
-      <mesh position={[0, 0, -1]}>
-        <coneGeometry args={[0.3, 2, 8]} />
-        <meshBasicMaterial color="#a855f7" transparent opacity={0.4} />
-      </mesh>
-    </group>
-  );
-});
-Player.displayName = 'Player';
 
 // Obstacle component - LARGER and more obvious
 interface ObstacleProps {
@@ -218,17 +149,17 @@ const Obstacle = memo(({ lane, z, type }: Omit<ObstacleProps, 'id' | 'onCollect'
           {/* Main asteroid - red spiky */}
           <mesh>
             <dodecahedronGeometry args={[size]} />
-            <meshBasicMaterial color="#ef4444" />
+            <meshStandardMaterial color="#655252" roughness={.95} metalness={.15} flatShading />
           </mesh>
           {/* Glowing danger outline */}
           <mesh>
             <dodecahedronGeometry args={[size * 1.15]} />
-            <meshBasicMaterial color="#ff0000" transparent opacity={0.3} wireframe />
+            <meshBasicMaterial color="#f59371" transparent opacity={0.18} wireframe />
           </mesh>
           {/* Pulsing glow */}
           <mesh>
             <sphereGeometry args={[size * 1.4, 8, 8]} />
-            <meshBasicMaterial color="#ef4444" transparent opacity={0.15} />
+            <meshBasicMaterial color="#eb7c55" transparent opacity={0.06} />
           </mesh>
         </>
       )}
@@ -237,7 +168,7 @@ const Obstacle = memo(({ lane, z, type }: Omit<ObstacleProps, 'id' | 'onCollect'
           {/* Golden crystal */}
           <mesh>
             <octahedronGeometry args={[size]} />
-            <meshBasicMaterial color="#fbbf24" />
+            <meshStandardMaterial color="#ffcc73" emissive="#bb6d15" emissiveIntensity={.65} metalness={.65} roughness={.18}/>
           </mesh>
           {/* Sparkle glow */}
           <mesh>
@@ -253,7 +184,7 @@ const Obstacle = memo(({ lane, z, type }: Omit<ObstacleProps, 'id' | 'onCollect'
           {/* Cyan shield orb */}
           <mesh>
             <icosahedronGeometry args={[size]} />
-            <meshBasicMaterial color="#22d3ee" />
+            <meshStandardMaterial color="#58dae5" emissive="#088fb4" emissiveIntensity={.7} metalness={.55} roughness={.18}/>
           </mesh>
           {/* Shield ring */}
           <mesh rotation={[Math.PI / 2, 0, 0]}>
@@ -280,12 +211,10 @@ interface GameSceneProps {
   hasShield: boolean;
   speed: number;
   obstacles: Array<{ id: string; lane: number; z: number; type: 'asteroid' | 'crystal' | 'shield' }>;
-  onObstaclePass: (id: string, type: string) => void;
 }
 
-const GameScene = ({ gameState, playerLane, hasShield, speed, obstacles, onObstaclePass }: GameSceneProps) => {
+const GameScene = ({ gameState, playerLane, hasShield, speed, obstacles }: GameSceneProps) => {
   const { camera } = useThree();
-  const passedRef = useRef(new Set<string>());
   
   // Set up camera
   useEffect(() => {
@@ -293,44 +222,24 @@ const GameScene = ({ gameState, playerLane, hasShield, speed, obstacles, onObsta
     camera.lookAt(0, 0, -10);
   }, [camera]);
 
-  // Check for collisions/collections
-  useFrame(() => {
-    if (gameState !== 'playing') return;
-    
-    obstacles.forEach(obs => {
-      // Check if obstacle has passed player (z > 5)
-      if (obs.z > 4 && !passedRef.current.has(obs.id)) {
-        const distance = Math.abs(obs.lane - playerLane);
-        
-        if (distance === 0) {
-          // Hit!
-          passedRef.current.add(obs.id);
-          onObstaclePass(obs.id, obs.type);
-        }
-      }
-      
-      // Remove from tracking once fully passed
-      if (obs.z > 10) {
-        passedRef.current.delete(obs.id);
-      }
-    });
-  });
 
   return (
     <>
       {/* Ambient lighting */}
-      <ambientLight intensity={0.3} />
-      <pointLight position={[0, 5, 10]} intensity={1} color="#a855f7" />
+      <ambientLight intensity={0.45} />
+      <pointLight position={[0, 5, 10]} intensity={1.2} color="#b6cbff" />
       
       {/* Background stars */}
       <Stars />
+      <AstralRuins />
+      <directionalLight position={[-6,12,-8]} intensity={2.2} color="#e9dcff" />
       
       {/* Tunnel */}
       <Tunnel speed={speed} />
       <ScrollingFloor speed={speed} />
       
       {/* Player */}
-      <Player lane={playerLane} hasShield={hasShield} />
+      <AstralExplorerShip lane={playerLane} hasShield={hasShield} />
       
       {/* Obstacles */}
       {obstacles.map(obs => (
@@ -344,8 +253,11 @@ const GameScene = ({ gameState, playerLane, hasShield, speed, obstacles, onObsta
 const MovingObstacle = memo(({ lane, z, type }: {
   lane: number; z: number; type: 'asteroid' | 'crystal' | 'shield';
 }) => {
+  const group = useRef<THREE.Group>(null);
+  const initialZ = useRef(z);
+  useFrame((_, delta) => { if (group.current) group.current.position.z = THREE.MathUtils.damp(group.current.position.z, z, 45, delta); });
   return (
-    <group position={[0, 0, z]}>
+    <group ref={group} position={[0, 0, initialZ.current]}>
       <Obstacle lane={lane} z={0} type={type} />
     </group>
   );
@@ -356,12 +268,16 @@ MovingObstacle.displayName = 'MovingObstacle';
 const Stars = memo(() => {
   const starsRef = useRef<THREE.Points>(null);
   
+  const positions = useMemo(() => {
   const positions = new Float32Array(1000 * 3);
   for (let i = 0; i < 1000; i++) {
     positions[i * 3] = (Math.random() - 0.5) * 100;
     positions[i * 3 + 1] = (Math.random() - 0.5) * 50 + 10;
     positions[i * 3 + 2] = (Math.random() - 0.5) * 200 - 50;
   }
+
+  return positions;
+  }, []);
 
   useFrame((_, delta) => {
     if (starsRef.current) {
@@ -451,32 +367,35 @@ const LaneControls = memo(({ onLeft, onRight }: { onLeft: () => void; onRight: (
 ));
 LaneControls.displayName = 'LaneControls';
 
-// Main game component - ENDLESS until lives = 0
-export const AstralFrequencyGame = ({
+// Main endless game component
+const AstralFrequencyGameContent = ({
   companionStats: _companionStats,
   onComplete,
   onDamage,
   tierAttackDamage = 15,
   difficulty = 'medium',
+  maxTimer,
   isPractice = false,
   compact = false,
 }: AstralFrequencyGameProps) => {
   const config = DIFFICULTY_CONFIG[difficulty];
   const hasCompletedRef = useRef(false);
   
+  const { registerTimeout, clearTimer } = useTimerRegistry();
   // Game state
-  const [gameState, setGameState] = useState<'countdown' | 'playing' | 'paused' | 'complete'>('countdown');
+  const [gameState, setGameState] = useGameState<'countdown' | 'playing' | 'paused' | 'complete'>('countdown');
   const [score, setScore] = useState(0);
   const [distance, setDistance] = useState(0);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
   
+  const { duration: roundSeconds } = useRoundTimer(gameState, () => setGameState('complete'), maxTimer, isPractice);
+
   // Player state
   const [playerLane, setPlayerLane] = useState(1);
   const [hasShield, setHasShield] = useState(false);
   const [lives, setLives] = useState(3);
   const [showDamageFlash, setShowDamageFlash] = useState(false);
-  const [secondWinds, setSecondWinds] = useState(0);
   
   // Game objects
   const [obstacles, setObstacles] = useState<Array<{ id: string; lane: number; z: number; type: 'asteroid' | 'crystal' | 'shield' }>>([]);
@@ -488,23 +407,26 @@ export const AstralFrequencyGame = ({
   const hasShieldRef = useRef(hasShield);
   const livesRef = useRef(lives);
   const lastSpawnRef = useRef(0);
+  const simulationObjects = useRef<typeof obstacles>([]);
+  const distanceRef = useRef(0);
+  const lastPublish = useRef(0);
+  const spawnElapsed = useRef(0);
   const touchStartRef = useRef<{ x: number } | null>(null);
   const speedRef = useRef(speed);
+  const activeSecondsRef = useRef(0);
   const damageFlashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const secondWindingRef = useRef(false);
+  const defeatedRef = useRef(false);
   
   // Sync refs
   useEffect(() => { gameStateRef.current = gameState; }, [gameState]);
   useEffect(() => { playerLaneRef.current = playerLane; }, [playerLane]);
   useEffect(() => { hasShieldRef.current = hasShield; }, [hasShield]);
   useEffect(() => { livesRef.current = lives; }, [lives]);
-  useEffect(() => { speedRef.current = speed; }, [speed]);
-  const sessionDistanceTarget = isPractice ? 500 : SESSION_DISTANCE_TARGET[difficulty];
 
   useEffect(() => {
     return () => {
       if (damageFlashTimeoutRef.current) {
-        clearTimeout(damageFlashTimeoutRef.current);
+        clearTimer(damageFlashTimeoutRef.current);
       }
     };
   }, []);
@@ -512,31 +434,24 @@ export const AstralFrequencyGame = ({
   const triggerDamageFlash = useCallback(() => {
     setShowDamageFlash(true);
     if (damageFlashTimeoutRef.current) {
-      clearTimeout(damageFlashTimeoutRef.current);
+      clearTimer(damageFlashTimeoutRef.current);
     }
-    damageFlashTimeoutRef.current = setTimeout(() => {
+    damageFlashTimeoutRef.current = registerTimeout(() => {
       setShowDamageFlash(false);
       damageFlashTimeoutRef.current = null;
     }, 200);
   }, []);
 
-  const triggerSecondWind = useCallback(() => {
-    if (secondWindingRef.current) return;
-
-    secondWindingRef.current = true;
-    setSecondWinds(prev => prev + 1);
+  const endDefeatedRun = useCallback(() => {
+    if (defeatedRef.current) return;
+    defeatedRef.current = true;
     livesRef.current = 0;
     setLives(0);
-    setHasShield(false);
-    triggerDamageFlash();
+    gameStateRef.current = 'complete';
+    setGameState('complete');
     triggerHaptic('heavy');
-
-    setTimeout(() => {
-      livesRef.current = 3;
-      setLives(3);
-      secondWindingRef.current = false;
-    }, 300);
-  }, [triggerDamageFlash]);
+  }, [setGameState]);
+  useGameDefeat(endDefeatedRun);
   
   const handleCountdownComplete = useCallback(() => {
     setGameState('playing');
@@ -580,10 +495,13 @@ export const AstralFrequencyGame = ({
   
   // Handle obstacle interactions
   const handleObstaclePass = useCallback((id: string, type: string) => {
-    setObstacles(prev => prev.filter(o => o.id !== id));
+    if (defeatedRef.current || gameStateRef.current !== 'playing') return;
+    simulationObjects.current = simulationObjects.current.filter(o => o.id !== id);
+    setObstacles([...simulationObjects.current]);
     
     if (type === 'asteroid') {
       if (hasShieldRef.current) {
+        hasShieldRef.current = false;
         setHasShield(false);
         triggerHaptic('medium');
       } else {
@@ -594,7 +512,7 @@ export const AstralFrequencyGame = ({
         onDamage?.({ target: 'player', amount: tierAttackDamage, source: 'collision' });
         
         if (livesRef.current <= 1) {
-          triggerSecondWind();
+          endDefeatedRun();
         } else {
           livesRef.current -= 1;
           setLives(prev => prev - 1);
@@ -613,119 +531,86 @@ export const AstralFrequencyGame = ({
       triggerHaptic('light');
       // Crystal collection no longer deals damage - distance milestone-based only
     } else if (type === 'shield') {
+      hasShieldRef.current = true;
       setHasShield(true);
       triggerHaptic('medium');
     }
   }, [combo, onDamage, tierAttackDamage, triggerDamageFlash]);
   
-  // Game loop - spawn obstacles, update positions, and update distance (NO TIMER)
-  useEffect(() => {
-    if (gameState !== 'playing') return;
-    
-    const interval = setInterval(() => {
-      // Update distance
-      setDistance(prev => {
-        const currentSpeed = speedRef.current;
-        const newDistance = prev + currentSpeed * 0.1;
-        
-        // MILESTONE DAMAGE: Deal damage every 100m traveled
-        const prevMilestones = Math.floor(prev / 100);
-        const newMilestones = Math.floor(newDistance / 100);
-        if (newMilestones > prevMilestones) {
-          onDamage?.({ target: 'adversary', amount: GAME_DAMAGE_VALUES.astral_frequency.distanceMilestone, source: 'distance_milestone' });
-        }
-        
-        if (newDistance >= sessionDistanceTarget) {
-          setGameState('complete');
-        }
-        
-        return newDistance;
-      });
-      
-      // Gradually increase speed - NO LIMIT
-      setSpeed(prev => {
-        const next = prev + config.speedIncrement;
-        speedRef.current = next;
-        return next;
-      });
-      
-      // Update obstacle positions and spawn new ones
-      setObstacles(prev => {
-        // Move all obstacles forward
-        const currentSpeed = speedRef.current;
-        const moved = prev.map(o => ({ ...o, z: o.z + currentSpeed * 0.15 }));
-        
-        // Filter out obstacles that are too far past player
-        const filtered = moved.filter(o => o.z < 15);
-        
-        // Spawn new obstacle if needed
-        const now = Date.now();
-        if (now - lastSpawnRef.current > config.spawnInterval * 1000) {
-          lastSpawnRef.current = now;
-          
-          const rand = Math.random();
-          const type: 'asteroid' | 'crystal' | 'shield' = 
-            rand < config.obstacleChance ? 'asteroid' : 
-            rand < 0.95 ? 'crystal' : 'shield';
-          
-          const lane = Math.floor(Math.random() * 3);
-          
-          return [...filtered, { id: `${now}-${Math.random()}`, lane, z: -80, type }];
-        }
-        
-        return filtered;
-      });
-    }, 100);
-    
-    return () => clearInterval(interval);
-  }, [config, gameState, onDamage, sessionDistanceTarget]);
-  
+  // Simulate with elapsed time, publishing only 30 snapshots/second to React.
+  useGameLoop((delta, time) => {
+    if (defeatedRef.current || gameStateRef.current !== 'playing') return;
+    const previous = distanceRef.current;
+    distanceRef.current += speedRef.current * delta;
+    if (Math.floor(distanceRef.current / 100) > Math.floor(previous / 100)) {
+      onDamage?.({ target: 'adversary', amount: GAME_DAMAGE_VALUES.astral_frequency.distanceMilestone, source: 'distance_milestone' });
+    }
+    activeSecondsRef.current += delta;
+    speedRef.current = astralFlightSpeed(config.startSpeed, config.speedIncrement, activeSecondsRef.current);
+    const nextObjects: typeof obstacles = [];
+    for (const obstacle of simulationObjects.current) {
+      const nextZ = obstacle.z + speedRef.current * delta * 1.5;
+      if (crossesFlightPlayer(obstacle.z, nextZ) && obstacle.lane === playerLaneRef.current) {
+        handleObstaclePass(obstacle.id, obstacle.type);
+      } else if (nextZ < 15) {
+        nextObjects.push({ ...obstacle, z: nextZ });
+      }
+    }
+    simulationObjects.current = nextObjects;
+    if (defeatedRef.current) return;
+    spawnElapsed.current += delta;
+    if (spawnElapsed.current >= config.spawnInterval) {
+      spawnElapsed.current %= config.spawnInterval;
+      const roll = Math.random();
+      simulationObjects.current.push({ id: `${time}-${Math.random()}`, lane: Math.floor(Math.random() * 3), z: -80,
+        type: roll < config.obstacleChance ? 'asteroid' : roll < 0.95 ? 'crystal' : 'shield' });
+    }
+    if (time - lastPublish.current >= 1000 / 30) {
+      lastPublish.current = time;
+      setDistance(distanceRef.current);
+      setSpeed(speedRef.current);
+      setObstacles([...simulationObjects.current]);
+    }
+  }, gameState === 'playing');
+
   // Complete game - calculate result based on distance and score
   useEffect(() => {
     if (gameState !== 'complete') return;
     if (hasCompletedRef.current) return;
     hasCompletedRef.current = true;
     
-    // Score based on distance traveled + crystals collected
-    // Accuracy based on how far they got relative to difficulty
-    const distanceThresholds: Record<ArcadeDifficulty, number> = { 
-      beginner: 600, 
-      easy: 500, 
-      medium: 400, 
-      hard: 300, 
-      master: 250 
-    };
-    const threshold = distanceThresholds[difficulty];
-    const accuracy = Math.max(0, Math.min(100, Math.round((distance / threshold) * 100) - secondWinds * 10));
-    
-    const result: 'perfect' | 'good' | 'fail' = 
-      accuracy >= 90 ? 'perfect' : accuracy >= 50 ? 'good' : 'fail';
-    
-    onComplete({
+    // Scale to this difficulty's travel speed, and cap progress before recovery penalties.
+    const { accuracy, result } = gradeRound(distanceRef.current, config.startSpeed * (isPractice ? roundSeconds : 60), 0);
+
+    const outcome: MiniGameResult = {
       success: result !== 'fail',
       accuracy,
       result,
-      highScoreValue: distance,
+      highScoreValue: distanceRef.current,
       gameStats: {
-        distance: Math.floor(distance),
+        distance: Math.floor(distanceRef.current),
         score,
         maxCombo,
         livesRemaining: lives,
       },
-    });
-  }, [gameState, score, distance, difficulty, onComplete, maxCombo, lives, secondWinds]);
+    };
+    onComplete(defeatedRef.current ? defeatedResult(outcome) : outcome);
+  }, [gameState, score, distance, difficulty, onComplete, maxCombo, lives, config.startSpeed, roundSeconds, isPractice]);
   
   return (
+    <div className="flex flex-1 min-h-0 flex-col gap-2">
     <div 
-      className="fixed inset-0 z-50 overflow-hidden bg-slate-950"
+      className="relative flex-1 min-h-0 overflow-hidden"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
       {/* 3D Canvas - Full screen */}
       <Canvas
+        dpr={[1, 1.5]}
+        frameloop={gameState === "playing" ? "always" : "demand"}
         camera={{ fov: 75, near: 0.1, far: 200 }}
         style={{ 
-          background: 'linear-gradient(to bottom, #0f0a1a, #1a0a2e)',
+          background: 'transparent',
           position: 'absolute',
           inset: 0,
         }}
@@ -737,7 +622,6 @@ export const AstralFrequencyGame = ({
             hasShield={hasShield}
             speed={speed}
             obstacles={obstacles}
-            onObstaclePass={handleObstaclePass}
           />
         </Suspense>
       </Canvas>
@@ -781,12 +665,20 @@ export const AstralFrequencyGame = ({
       {/* Overlays */}
       <AnimatePresence>
         {gameState === 'countdown' && (
-          <CountdownOverlay count={3} onComplete={handleCountdownComplete} />
+          <CountdownOverlay title="Astral Frequency" hint="Change lanes. Follow the crystals." count={3} onComplete={handleCountdownComplete} />
         )}
         {gameState === 'paused' && (
           <PauseOverlay onResume={() => setGameState('playing')} />
         )}
       </AnimatePresence>
     </div>
+    {!isPractice && <FinishRunButton disabled={gameState !== 'playing'} onFinish={() => {
+      if (gameStateRef.current !== 'playing') return;
+      gameStateRef.current = 'complete';
+      setGameState('complete');
+    }} />}
+    </div>
   );
 };
+
+export const AstralFrequencyGame = withGameSession(AstralFrequencyGameContent, "astral_frequency");

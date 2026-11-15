@@ -10,7 +10,6 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { hasActiveSupabaseFunctionSession } from "@/services/supabaseFunctionSession";
 import { resolveMentorSlugAlias } from "@/lib/mentorRoster";
-import { cn } from "@/lib/utils";
 import { getFallbackResponse, getConnectionErrorFallback } from "@/utils/mentorFallbacks";
 import { parseFunctionInvokeError } from "@/utils/supabaseFunctionErrors";
 import { MentorChatFeedback } from "./MentorChatFeedback";
@@ -21,9 +20,6 @@ interface Message {
   isFallback?: boolean;
 }
 
-// Maximum dots to show in the visual indicator to prevent layout issues
-const MAX_VISUAL_INDICATOR_DOTS = 15;
-const DEFAULT_DAILY_LIMIT = 20;
 
 interface AskMentorChatProps {
   mentorName: string;
@@ -108,9 +104,7 @@ export const AskMentorChat = ({
   const [isLoading, setIsLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [suggestedPrompts, setSuggestedPrompts] = useState<string[]>([]);
-  const [dailyMessageCount, setDailyMessageCount] = useState(0);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [dailyLimit, setDailyLimit] = useState(DEFAULT_DAILY_LIMIT); // Server provides the actual limit
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const hasProcessedInitialMessage = useRef(false);
@@ -135,16 +129,6 @@ export const AskMentorChat = ({
       return;
     }
 
-    // Check daily limit
-    if (dailyMessageCount >= dailyLimit) {
-      toast({ 
-        title: "Daily limit reached", 
-        description: `You've reached your daily limit of ${dailyLimit} messages. It resets at 00:00 UTC.`,
-        variant: "destructive" 
-      });
-      return;
-    }
-
     const userMsg: Message = { role: "user", content: text };
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
@@ -159,7 +143,7 @@ export const AskMentorChat = ({
           mentorName,
           mentorTone,
           mentorSlug,
-          conversationHistory: currentMessages.slice(-10),
+          conversationHistory: currentMessages.filter(message=>!message.isFallback).slice(-10),
           comprehensiveMode,
           briefingContext,
         },
@@ -173,18 +157,6 @@ export const AskMentorChat = ({
 
       const assistantMsg: Message = { role: "assistant", content: data.response };
       setMessages((prev) => [...prev, assistantMsg]);
-
-      // Update limit from server if provided
-      if (typeof data.dailyLimit === 'number' && Number.isFinite(data.dailyLimit)) {
-        setDailyLimit(data.dailyLimit);
-      }
-      
-      // Use server's count if available, otherwise increment locally
-      if (data.messagesUsed !== undefined) {
-        setDailyMessageCount(data.messagesUsed);
-      } else {
-        setDailyMessageCount(prev => prev + 1);
-      }
 
       // Save conversation history (non-blocking - don't fail if this errors)
       // Only save if mentorId is defined to maintain data integrity
@@ -202,11 +174,13 @@ export const AskMentorChat = ({
         parsedError.responsePayload?.error ??
         parsedError.message;
 
-      // Server-side cap reached: show authoritative message and do not generate fallback.
+      // Show the server reason for a daily allowance or temporary request throttle.
       if (parsedError.status === 429) {
         toast({
-          title: "Daily limit reached",
-          description: parsedMessage || `You've reached your daily limit of ${dailyLimit} messages. It resets at 00:00 UTC.`,
+          title: parsedError.responsePayload?.code === "DAILY_GUIDE_LIMIT_REACHED"
+            ? "Daily conversation allowance reached"
+            : "Please pause a moment",
+          description: parsedMessage || "Please wait a moment before sending another message.",
           variant: "destructive"
         });
         setMessages((prev) => prev.filter((_, index) => index !== prev.length - 1));
@@ -234,35 +208,16 @@ export const AskMentorChat = ({
     } finally {
       setIsLoading(false);
     }
-  }, [dailyMessageCount, dailyLimit, toast, mentorName, mentorTone, mentorSlug, mentorId, isOnline, comprehensiveMode, briefingContext, refreshSession, user]);
-
-  useEffect(() => {
-    // Check today's message count on mount only
-    // The count is updated via server response in sendMessage, no need to recheck after each message
-    const checkDailyLimit = async () => {
-      if (!user) return;
-
-      // Match server-side counting window (UTC day) for consistent limits.
-      const startOfDayUtc = new Date();
-      startOfDayUtc.setUTCHours(0, 0, 0, 0);
-      const { count } = await supabase
-        .from('mentor_chats')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', user.id)
-        .eq('role', 'user')
-        .gte('created_at', startOfDayUtc.toISOString());
-      
-      setDailyMessageCount(count || 0);
-    };
-    checkDailyLimit();
-  }, [user]); // Only run on mount and user change, not on every message
+  }, [toast, mentorName, mentorTone, mentorSlug, mentorId, isOnline, comprehensiveMode, briefingContext, refreshSession, user]);
 
   useEffect(() => {
     setSuggestedPrompts(getSmartPrompts(mentorSlug, mentorTone, hasActiveHabits, hasActiveChallenges));
   }, [mentorSlug, mentorTone, hasActiveHabits, hasActiveChallenges]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (messages.length > 0) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }, [messages]);
 
   // Monitor online/offline status
@@ -305,7 +260,7 @@ export const AskMentorChat = ({
 
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="guide-chat flex flex-col h-full">
       {/* Offline Banner */}
       {!isOnline && (
         <div className="bg-destructive text-destructive-foreground px-4 py-2 text-sm flex items-center justify-center gap-2">
@@ -314,38 +269,19 @@ export const AskMentorChat = ({
         </div>
       )}
       
-      {/* Message Limit Indicator */}
-      <div className="px-4 pt-3 pb-2 border-b border-border/50 bg-muted/30">
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-muted-foreground">
-            Daily messages: {dailyMessageCount}/{dailyLimit}
-          </span>
-          <div className="flex gap-1">
-            {Array.from({ length: Math.min(dailyLimit, MAX_VISUAL_INDICATOR_DOTS) }).map((_, i) => (
-              <div
-                key={i}
-                className={cn(
-                  "h-1 w-3 rounded-full transition-colors",
-                  i < dailyMessageCount ? "bg-primary" : "bg-muted"
-                )}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="guide-chat__messages flex-1" aria-label="Conversation">
         {messages.length === 0 && showSuggestions && (
-          <div className="space-y-4">
+          <div className="guide-chat__welcome space-y-4">
+            <p className="mentor-conversation__eyebrow">Start a conversation</p>
             <p className="text-muted-foreground text-center">
-              Choose a prompt or type your own message
+              What is on your mind? Choose a thought below or share your own.
             </p>
             <div className="grid gap-2">
               {suggestedPrompts.map((prompt, idx) => (
                 <Button
                   key={idx}
                   variant="outline"
-                  className="justify-start text-left h-auto py-3 px-4 hover:bg-accent"
+                  className="guide-chat__suggestion justify-start text-left h-auto py-3 px-4 whitespace-normal"
                   onClick={() => handleSuggestionClick(prompt)}
                 >
                   {prompt}
@@ -356,19 +292,19 @@ export const AskMentorChat = ({
         )}
 
         {messages.map((msg, idx) => (
-          <Card key={idx} className={`p-4 ${msg.role === 'user' ? 'ml-8 bg-primary/10' : 'mr-8'}`}>
+          <Card key={idx} className={`guide-chat__bubble ${msg.role === 'user' ? 'guide-chat__bubble--user' : 'guide-chat__bubble--mentor'}`}>
             <div className="flex items-center justify-between mb-1">
-              <div className="font-semibold text-sm">
+              <div className="guide-chat__speaker">
                 {msg.role === 'user' ? 'You' : mentorName}
               </div>
               {msg.isFallback && (
                 <div className="flex items-center gap-1 text-xs text-muted-foreground">
                   <AlertCircle className="h-3 w-3" />
-                  <span>Offline mode</span>
+                  <span>Fallback guidance</span>
                 </div>
               )}
             </div>
-            <div className="text-sm whitespace-pre-wrap">{msg.content}</div>
+            <div className="guide-chat__text whitespace-pre-wrap">{msg.content}</div>
             {/* Feedback buttons for assistant messages */}
             {msg.role === 'assistant' && !msg.isFallback && (
               <MentorChatFeedback messageContent={msg.content} />
@@ -377,7 +313,7 @@ export const AskMentorChat = ({
         ))}
 
         {isLoading && (
-          <Card className="p-4 mr-8">
+          <Card className="guide-chat__bubble guide-chat__bubble--mentor" role="status" aria-label={`${mentorName} is responding`}>
             <MentorResponseLoader mentorName={mentorName} />
           </Card>
         )}
@@ -385,16 +321,17 @@ export const AskMentorChat = ({
         <div ref={messagesEndRef} />
       </div>
 
-      <form onSubmit={handleSubmit} className="p-4 border-t">
+      <form onSubmit={handleSubmit} className="guide-chat__composer">
         <div className="flex gap-2 items-center">
           <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Type your message..."
+            aria-label="Message your guide"
             disabled={isLoading}
-            className="flex-1"
+            className="guide-chat__input flex-1 min-w-0"
           />
-          <Button type="submit" disabled={isLoading || !input.trim()} size="icon" aria-label="Send message">
+          <Button className="guide-chat__send shrink-0" type="submit" disabled={isLoading || !input.trim()} size="icon" aria-label="Send message">
             <Send className="h-4 w-4" />
           </Button>
         </div>

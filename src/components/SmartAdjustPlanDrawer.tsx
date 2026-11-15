@@ -1,4 +1,5 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import type { PlannedRitual, RitualCompletion } from "@/utils/ritualPlan";
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Drawer,
   DrawerContent,
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import "./journey/smartAdjustPlan.css";
 import { 
   Wand2, 
   Loader2,
@@ -39,17 +40,9 @@ interface SmartAdjustPlanDrawerProps {
   onOpenChange: (open: boolean) => void;
   epicId: string;
   epicTitle: string;
-  habits?: Array<{
-    id: string;
-    title: string;
-    difficulty?: string;
-    frequency?: string;
-    estimated_minutes?: number | null;
-  }>;
-  completionData?: Array<{
-    habit_id: string;
-    completed_at: string;
-  }>;
+  habits?: PlannedRitual[];
+  completionData?: RitualCompletion[];
+  historyReady?: boolean;
   companionFrostedThemeStyle?: CSSProperties;
 }
 
@@ -59,9 +52,12 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
   epicId, 
   epicTitle,
   habits = [],
-  completionData = [],
+  completionData,
+  historyReady,
   companionFrostedThemeStyle,
 }: SmartAdjustPlanDrawerProps) {
+  const pending = useRef(false);
+  const session = useRef(0);
   const [step, setStep] = useState<'input' | 'preview' | 'saving'>('input');
   const [adjustmentText, setAdjustmentText] = useState('');
   const [showSmartAdvisor, setShowSmartAdvisor] = useState(true);
@@ -72,6 +68,7 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
     encouragement,
     epicStatus,
     isLoading,
+    error,
     generateAdjustments,
     toggleSuggestion,
     getSelectedSuggestions,
@@ -89,27 +86,53 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
     setShowSmartAdvisor(false);
   };
 
+  // Closing or switching campaigns invalidates an outstanding preview request.
+  useEffect(() => {
+    session.current += 1;
+    pending.current = false;
+    setStep('input');
+    setAdjustmentText('');
+    setShowSmartAdvisor(true);
+    reset();
+  }, [open, epicId, reset]);
+
   const handleGenerateSuggestions = async () => {
-    if (!adjustmentText.trim()) return;
-    
-    await generateAdjustments(epicId, 'custom', {
-      customRequest: adjustmentText,
-    });
-    
-    setStep('preview');
+    if (!adjustmentText.trim() || pending.current) return;
+    pending.current = true;
+    const currentSession = session.current;
+    try {
+      const success = await generateAdjustments(epicId, 'custom', {
+        customRequest: adjustmentText.trim(),
+      });
+      if (success && currentSession === session.current) setStep('preview');
+    } finally {
+      if (currentSession === session.current) pending.current = false;
+    }
   };
 
   const handleApply = async () => {
+    if (pending.current || !getSelectedSuggestions().length) return;
+    pending.current = true;
+    const currentSession = session.current;
     setStep('saving');
-    const success = await applyAdjustments(epicId, 'custom', adjustmentText);
-    if (success) {
-      handleClose();
-    } else {
-      setStep('preview');
+    try {
+      const success = await applyAdjustments(epicId, 'custom', adjustmentText.trim());
+      if (currentSession !== session.current) return;
+      if (success) {
+        pending.current = false;
+        handleClose();
+      } else {
+        setStep('preview');
+      }
+    } finally {
+      if (currentSession === session.current) pending.current = false;
     }
   };
 
   const handleClose = () => {
+    if (step === 'saving') return;
+    session.current += 1;
+    pending.current = false;
     setStep('input');
     setAdjustmentText('');
     setShowSmartAdvisor(true);
@@ -127,27 +150,29 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
     switch (suggestion.action) {
       case 'add': return <Plus className="h-4 w-4 text-green-500" />;
       case 'remove': return <Minus className="h-4 w-4 text-red-500" />;
-      default: return <Settings2 className="h-4 w-4 text-purple-500" />;
+      default: return <Settings2 className="h-4 w-4 text-amber-200" />;
     }
   };
 
   return (
     <Drawer
       open={open}
-      onOpenChange={handleClose}
+      onOpenChange={(nextOpen) => { if (!nextOpen) handleClose(); }}
+      dismissible={step !== 'saving'}
       handleOnly={true}
       shouldScaleBackground={false}
       repositionInputs={false}
     >
       <DrawerContent
-        className={cn(COMPANION_FROSTED_PLANNER_DARK_CLASS, "max-h-[90vh]")}
+        className={cn(COMPANION_FROSTED_PLANNER_DARK_CLASS, "smart-adjust-plan")}
         data-testid="smart-adjust-plan-drawer-content"
         style={resolvedCompanionFrostedThemeStyle}
       >
-        <DrawerHeader className="pb-2">
-          <div className="flex items-center justify-between">
-            <DrawerTitle className="flex items-center gap-2">
-              <Wand2 className="w-5 h-5 text-purple-400" />
+        <DrawerHeader className="smart-adjust-header">
+          <p className="smart-adjust-eyebrow">A little room to grow</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <DrawerTitle className="smart-adjust-title font-cinzel flex items-center gap-3">
+              <Wand2 className="h-6 w-6 shrink-0 text-amber-200" />
               Smart Adjust Plan
             </DrawerTitle>
             {epicStatus && (
@@ -170,13 +195,14 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
             )}
           </div>
           <p className="text-sm text-muted-foreground">
-            {step === 'input' && 'Personalized suggestions to optimize your rituals'}
+            {step === 'input' && 'Shape your rituals around the life you’re living.'}
             {step === 'preview' && 'Review and apply the suggested changes'}
             {step === 'saving' && 'Applying changes...'}
           </p>
         </DrawerHeader>
 
-        <ScrollArea className="flex-1 px-4 max-h-[60vh]">
+        <div className="smart-adjust-body">
+          {error && <p role="alert" className="smart-adjust-error">{error}</p>}
           <AnimatePresence mode="wait">
             {step === 'input' && (
               <motion.div
@@ -191,28 +217,33 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
                   <SmartRitualAdvisor
                     habits={habits}
                     completionData={completionData}
+                    historyReady={historyReady}
                     onSelectAdjustment={handleSmartAdjustment}
                     onDismiss={() => setShowSmartAdvisor(false)}
                     variant="inline"
+                    className="smart-adjust-advisor"
                   />
                 )}
 
                 {/* Custom Adjustment Text */}
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground mb-2 block">
+                  <label htmlFor="smart-adjust-request" className="text-xs font-medium text-muted-foreground mb-2 block">
                     Describe your changes
                   </label>
                   <Textarea
+                    id="smart-adjust-request"
+                    maxLength={2000}
+                    disabled={isLoading}
                     value={adjustmentText}
                     onChange={(e) => setAdjustmentText(e.target.value)}
                     placeholder="e.g., I want to add a morning meditation habit, or make my current habits easier..."
-                    className="min-h-[100px] resize-none"
+                    className="smart-adjust-field min-h-[112px] resize-none"
                   />
                 </div>
 
                 {/* Current Stats */}
-                <div className="bg-secondary/30 rounded-lg p-3 space-y-1">
-                  <div className="text-xs text-muted-foreground">Current journey</div>
+                <div className="smart-adjust-panel rounded-2xl p-4 space-y-1">
+                  <div className="text-xs text-muted-foreground">Current campaign</div>
                   <div className="text-sm font-medium">{epicTitle}</div>
                   <div className="flex gap-3 text-xs text-muted-foreground">
                     <span>{habits.length} rituals</span>
@@ -231,18 +262,18 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
               >
                 {/* Epic Status Summary */}
                 {epicStatus && (
-                  <Card className="p-3 bg-secondary/30">
+                  <Card className="smart-adjust-panel p-4">
                     <div className="flex items-center justify-between text-sm">
                       <span className="text-muted-foreground">Progress</span>
                       <div className="flex items-center gap-2">
                         <span className="font-medium">{Math.round(epicStatus.actualProgress)}%</span>
                         {epicStatus.progressDelta >= 0 ? (
-                          <Badge variant="secondary" className="text-green-600 bg-green-500/10">
+                          <Badge variant="secondary" className="text-emerald-300 bg-green-500/10">
                             <TrendingUp className="h-3 w-3 mr-1" />
                             On track
                           </Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-amber-600 bg-amber-500/10">
+                          <Badge variant="secondary" className="text-amber-200 bg-amber-500/10">
                             <TrendingDown className="h-3 w-3 mr-1" />
                             Behind
                           </Badge>
@@ -268,23 +299,27 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
                     <div className="text-xs font-medium text-muted-foreground mb-2">
                       Suggested changes ({suggestions.length})
                     </div>
-                    <div className="space-y-2 max-h-[200px] overflow-y-auto">
+                    <div className="space-y-3">
                       {suggestions.map((suggestion) => (
                         <Card
                           key={suggestion.id}
                           className={cn(
-                            "p-3 cursor-pointer transition-all border-2",
+                            "smart-adjust-suggestion p-4 cursor-pointer transition-colors",
                             suggestion.selected
-                              ? "border-purple-500 bg-purple-500/5"
-                              : "border-transparent hover:border-purple-500/30"
+                              ? "is-selected"
+                              : ""
                           )}
+                          role="checkbox"
+                          aria-checked={!!suggestion.selected}
+                          tabIndex={0}
+                          onKeyDown={(event) => { if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); toggleSuggestion(suggestion.id); } }}
                           onClick={() => toggleSuggestion(suggestion.id)}
                         >
                           <div className="flex items-start gap-3">
                             <div className={cn(
                               "flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center",
                               suggestion.selected 
-                                ? "bg-purple-500 text-white" 
+                                ? "bg-amber-200 text-slate-950"
                                 : "bg-secondary"
                             )}>
                               {suggestion.selected ? (
@@ -294,7 +329,7 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
                               )}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 mb-1">
+                              <div className="flex flex-wrap items-center gap-2 mb-1">
                                 <span className="font-medium text-sm">{suggestion.title}</span>
                                 <Badge variant="outline" className="text-xs">
                                   {formatDisplayLabel(suggestion.type)}
@@ -310,20 +345,24 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground bg-secondary/30 rounded-lg p-3">
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground smart-adjust-panel rounded-2xl p-4">
                     <AlertCircle className="w-4 h-4" />
                     No suggestions yet. Try a different request.
                   </div>
                 )}
 
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Changes apply to your campaign. Quests already in Agenda keep their scheduled times.
+                </p>
+
                 {/* Comparison */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-secondary/30 rounded-lg p-3 text-center">
+                  <div className="smart-adjust-panel rounded-2xl p-4 text-center">
                     <div className="text-lg font-bold">{habits.length}</div>
                     <div className="text-[10px] text-muted-foreground">Current rituals</div>
                   </div>
-                  <div className="bg-purple-500/10 rounded-lg p-3 text-center border border-purple-500/20">
-                    <div className="text-lg font-bold text-purple-400">
+                  <div className="smart-adjust-panel smart-adjust-comparison rounded-2xl p-4 text-center">
+                    <div className="text-lg font-bold text-amber-200">
                       {habits.length + suggestions.filter(s => s.action === 'add' && s.selected).length - suggestions.filter(s => s.action === 'remove' && s.selected).length}
                     </div>
                     <div className="text-[10px] text-muted-foreground">After changes</div>
@@ -332,7 +371,7 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
 
                 {/* Encouragement */}
                 {encouragement && (
-                  <p className="text-sm text-purple-400 italic text-center">
+                  <p className="text-sm text-amber-200 italic text-center">
                     "{encouragement}"
                   </p>
                 )}
@@ -346,21 +385,21 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
                 animate={{ opacity: 1 }}
                 className="flex flex-col items-center justify-center py-12"
               >
-                <Loader2 className="w-8 h-8 animate-spin text-purple-400 mb-3" />
+                <Loader2 className="w-8 h-8 animate-spin text-amber-200 mb-3" />
                 <p className="text-sm text-muted-foreground">Updating your rituals...</p>
               </motion.div>
             )}
           </AnimatePresence>
-        </ScrollArea>
+        </div>
 
-        <DrawerFooter className="border-t pt-4">
+        <DrawerFooter className="smart-adjust-footer">
           {step === 'input' && (
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={handleClose}>
+            <div className="smart-adjust-actions">
+              <Button variant="outline" className="smart-adjust-secondary" onClick={handleClose}>
                 Cancel
               </Button>
               <Button 
-                className="flex-1 gap-2 bg-purple-600 hover:bg-purple-700" 
+                className="smart-adjust-primary gap-2"
                 onClick={handleGenerateSuggestions}
                 disabled={isLoading || !adjustmentText.trim()}
               >
@@ -380,12 +419,12 @@ export const SmartAdjustPlanDrawer = memo(function SmartAdjustPlanDrawer({
           )}
 
           {step === 'preview' && (
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={handleBack}>
+            <div className="smart-adjust-actions">
+              <Button variant="outline" className="smart-adjust-secondary" onClick={handleBack}>
                 Back
               </Button>
               <Button 
-                className="flex-1 gap-2 bg-purple-600 hover:bg-purple-700" 
+                className="smart-adjust-primary gap-2"
                 onClick={handleApply}
                 disabled={getSelectedSuggestions().length === 0}
               >

@@ -114,10 +114,10 @@ export const WeeklyRecapModal = () => {
             exit={{ scale: 0.9, opacity: 0, y: 40 }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-lg max-h-[75dvh] flex flex-col rounded-3xl overflow-hidden"
+            className="story-menu story-surface relative w-full max-w-lg max-h-[75dvh] flex flex-col rounded-3xl overflow-hidden"
           >
             {/* Glass card background */}
-            <div className="absolute inset-0 bg-gradient-to-b from-background/95 via-background/90 to-background/95 backdrop-blur-xl border border-white/10 rounded-3xl" />
+            <div className="pointer-events-none absolute inset-0 rounded-3xl" />
             
             {/* Decorative top accent */}
             <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-amber-400/50 to-transparent" />
@@ -131,7 +131,7 @@ export const WeeklyRecapModal = () => {
                 transition={{ delay: 0.1 }}
               >
                 <div className="relative">
-                  <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                  <div className="story-medallion h-12 w-12 rounded-2xl flex items-center justify-center shadow-lg shadow-amber-500/20">
                     <BookOpen className="h-6 w-6 text-white" />
                   </div>
                   <motion.div 
@@ -143,7 +143,7 @@ export const WeeklyRecapModal = () => {
                   </motion.div>
                 </div>
                 <div>
-                  <h2 className="font-semibold text-lg text-foreground">
+                  <h2 className="story-title text-lg">
                     {mentor?.name || "Your Guide"} Reflects
                   </h2>
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -159,10 +159,10 @@ export const WeeklyRecapModal = () => {
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.2 }}
               >
-                <Button variant="ghost" size="icon" onClick={handleShare} className="rounded-xl hover:bg-white/5">
+                <Button variant="ghost" size="icon" onClick={handleShare} aria-label="Share weekly recap" className="rounded-xl hover:bg-white/5">
                   <Share2 className="h-4 w-4" />
                 </Button>
-                <Button variant="ghost" size="icon" onClick={handleClose} className="rounded-xl hover:bg-white/5">
+                <Button variant="ghost" size="icon" onClick={handleClose} aria-label="Close weekly recap" className="rounded-xl hover:bg-white/5">
                   <X className="h-4 w-4" />
                 </Button>
               </motion.div>
@@ -260,7 +260,7 @@ export const WeeklyRecapModal = () => {
               >
                 <Button 
                   onClick={handleClose} 
-                  className="w-full h-12 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-400 hover:to-rose-400 text-white font-medium shadow-lg shadow-orange-500/20 transition-all duration-300 hover:shadow-orange-500/30 hover:scale-[1.02]"
+                  className="story-action w-full h-12 rounded-xl hover:from-amber-400 hover:via-orange-400 hover:to-rose-400 text-white font-medium shadow-lg shadow-orange-500/20 transition-all duration-300 hover:shadow-orange-500/30 hover:scale-[1.02]"
                 >
                   Continue Your Journey
                 </Button>

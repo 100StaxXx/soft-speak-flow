@@ -1,8 +1,7 @@
+import { readCompletionDrafts, removeCompletionDraft } from '@/services/encounterCompletionDrafts';
 import { lazy, Suspense, useEffect, useCallback, useState, useRef } from 'react';
 import { AstralEncounterContextProvider, useAstralEncounterContext } from '@/contexts/AstralEncounterContext';
-import { useEncounterPasses } from '@/hooks/useEncounterPasses';
 import { AdversaryTier } from '@/types/astralEncounters';
-import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { isMacSession } from '@/utils/platformTargets';
 import { toast } from "@/components/ui/sonner";
@@ -19,12 +18,6 @@ const AstralEncounterTriggerOverlay = lazy(() =>
   })),
 );
 
-const DisableEncountersDialog = lazy(() =>
-  import("./DisableEncountersDialog").then((module) => ({
-    default: module.DisableEncountersDialog,
-  })),
-);
-
 interface AstralEncounterProviderProps {
   children: React.ReactNode;
 }
@@ -33,14 +26,12 @@ interface AstralEncounterProviderProps {
 const AstralEncounterProviderInner = ({ children }: AstralEncounterProviderProps) => {
   const [showTriggerOverlay, setShowTriggerOverlay] = useState(false);
   const [pendingTier, setPendingTier] = useState<AdversaryTier>('common');
-  const [showDisableDialog, setShowDisableDialog] = useState(false);
   const isMacBlockedSession = isMacSession();
 
   // Prevent replaying overlay for the same encounter id.
   const lastOverlayEncounterIdRef = useRef<string | null>(null);
 
   const { user } = useAuth();
-  const { passCount, recordPass } = useEncounterPasses();
 
   const {
     activeEncounter,
@@ -121,11 +112,14 @@ const AstralEncounterProviderInner = ({ children }: AstralEncounterProviderProps
     accuracy: number;
     phasesCompleted: number;
     usedTiltControls: boolean;
+    resisted?: boolean;
   }) => {
     try {
       const completion = await completeEncounterAsync(params);
       return {
         persisted: true,
+        result: completion.result,
+        resisted: completion.resisted,
         xpAwarded: completion.xpAwarded,
         xpCapApplied: completion.xpCapApplied,
       };
@@ -138,6 +132,30 @@ const AstralEncounterProviderInner = ({ children }: AstralEncounterProviderProps
     }
   }, [completeEncounterAsync]);
 
+  // Retry saved results on return or reconnect. The server's receipt makes retries safe.
+  const replayingRef = useRef(false);
+  const replayCompletionRef = useRef(completeEncounterAsync);
+  replayCompletionRef.current = completeEncounterAsync;
+  useEffect(() => {
+    if (!user?.id || isMacBlockedSession || showEncounterModal) return;
+    const userId = user.id;
+    let cancelled = false;
+    const replay = async () => {
+      if (replayingRef.current || cancelled) return;
+      replayingRef.current = true;
+      try {
+        for (const draft of readCompletionDrafts(userId)) {
+          if (cancelled) break;
+          try { await replayCompletionRef.current(draft); removeCompletionDraft(userId, draft.encounterId); }
+          catch { break; } // Keep the draft for the next reconnect or explicit retry.
+        }
+      } finally { replayingRef.current = false; }
+    };
+    void replay();
+    window.addEventListener('online', replay);
+    return () => { cancelled = true; window.removeEventListener('online', replay); };
+  }, [user?.id, isMacBlockedSession, showEncounterModal]);
+
   // Handle passing on an encounter
   const handlePass = useCallback(async () => {
     const didPass = await passEncounter();
@@ -148,37 +166,8 @@ const AstralEncounterProviderInner = ({ children }: AstralEncounterProviderProps
       return;
     }
 
-    const newCount = recordPass();
-
-    // After the 3rd pass, show the disable prompt
-    if (newCount >= 3) {
-      setShowDisableDialog(true);
-    }
-  }, [closeEncounter, recordPass, passEncounter]);
-
-  // Handle disabling encounters via profile setting
-  const handleDisableEncounters = useCallback(async () => {
-    if (!user?.id) return;
-
-    try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ astral_encounters_enabled: false })
-        .eq('id', user.id);
-
-      if (error) throw error;
-
-      setShowDisableDialog(false);
-      toast.success('Astral Encounters disabled. Re-enable in Profile settings.');
-    } catch (error) {
-      console.error('Failed to disable encounters:', error);
-      toast.error('Failed to disable encounters');
-    }
-  }, [user?.id]);
-
-  const handleKeepEncountersOn = useCallback(() => {
-    setShowDisableDialog(false);
-  }, []);
+    // Passing only dismisses this encounter; it never prompts to disable future ones.
+  }, [closeEncounter, passEncounter]);
 
   return (
     <>
@@ -210,17 +199,6 @@ const AstralEncounterProviderInner = ({ children }: AstralEncounterProviderProps
         </Suspense>
       )}
 
-      {/* Disable encounters prompt */}
-      {showDisableDialog && (
-        <Suspense fallback={null}>
-          <DisableEncountersDialog
-            open={showDisableDialog}
-            onDisable={handleDisableEncounters}
-            onKeepOn={handleKeepEncountersOn}
-            passCount={passCount}
-          />
-        </Suspense>
-      )}
     </>
   );
 };

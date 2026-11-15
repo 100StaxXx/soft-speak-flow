@@ -79,7 +79,7 @@ describe("AdminWallpaperCatalog", () => {
     vi.clearAllMocks();
 
     mocks.from.mockImplementation((table: string) => {
-      if (table === "wallpaper_assets") {
+      if (table === "cosmiq_wallpaper_assets") {
         return {
           select: () => ({
             order: () => ({
@@ -89,7 +89,7 @@ describe("AdminWallpaperCatalog", () => {
         };
       }
 
-      if (table === "daily_wallpaper_assignments") {
+      if (table === "cosmiq_daily_wallpaper_assignments") {
         return {
           select: () => ({
             eq: async () => ({ data: liveAssignments, error: null }),
@@ -142,7 +142,7 @@ describe("AdminWallpaperCatalog", () => {
       await Promise.resolve();
     });
 
-    expect(mocks.invoke).toHaveBeenCalledWith("rotate-daily-wallpapers", {
+    expect(mocks.invoke).toHaveBeenCalledWith("cosmiq-rotate-daily-wallpapers", {
       body: {
         startDate: "2026-04-08",
         daysAhead: 4,
@@ -166,7 +166,7 @@ describe("AdminWallpaperCatalog", () => {
       await Promise.resolve();
     });
 
-    expect(mocks.from).toHaveBeenCalledWith("wallpaper_assets");
-    expect(mocks.from).toHaveBeenCalledWith("daily_wallpaper_assignments");
+    expect(mocks.from).toHaveBeenCalledWith("cosmiq_wallpaper_assets");
+    expect(mocks.from).toHaveBeenCalledWith("cosmiq_daily_wallpaper_assignments");
   });
 });

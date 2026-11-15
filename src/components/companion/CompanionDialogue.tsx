@@ -1,3 +1,4 @@
+import { useCompanionEvolutionPreference } from "@/hooks/useCompanionEvolutionPreference";
 import { memo, useState, useEffect, useCallback, useMemo, type KeyboardEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useCompanionDialogue, DialogueMood } from "@/hooks/useCompanionDialogue";
@@ -143,6 +144,7 @@ export const CompanionDialogue = memo(({
   } = useCompanion();
   const expressionState = useCompanionExpressionState();
   const companion = companionOverride ?? rawCompanion;
+  const { deferred: evolutionDeferred } = useCompanionEvolutionPreference(companion?.user_id, companion?.id);
   const progressToNext = progressToNextOverride ?? rawProgressToNext;
   const canEvolve = canEvolveOverride ?? rawCanEvolve;
   const { dismiss: dismissTalkPopup } = useTalkPopupContextSafe();
@@ -189,7 +191,7 @@ export const CompanionDialogue = memo(({
     ?? cachedCompanionName
     ?? "Companion";
 
-  const nearEvolution = isNearEvolution({ progressToNext, canEvolve });
+  const nearEvolution = !evolutionDeferred && isNearEvolution({ progressToNext, canEvolve });
   const nearEvolutionLine = useMemo(() => {
     if (!nearEvolution) return null;
     const seed = `${companion?.id ?? "companion"}:${companion?.current_stage ?? 0}:${lineId}`;

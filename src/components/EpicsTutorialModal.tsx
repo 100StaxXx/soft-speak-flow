@@ -7,9 +7,9 @@ interface EpicsTutorialModalProps {
 }
 
 const features = [
-  { icon: Sparkles, text: "Build adventures with custom rituals" },
+  { icon: Sparkles, text: "Explore a suggested campaign or build your own plan" },
   { icon: Milestone, text: "Track progress with milestones along the way" },
-  { icon: Users, text: "Join guilds to adventure alongside others" },
+  { icon: Users, text: "Invite others when you want to share a campaign" },
   { icon: Trophy, text: "Celebrate victories and earn bonus XP" },
 ];
 
@@ -20,9 +20,9 @@ export function EpicsTutorialModal({ open, onClose }: EpicsTutorialModalProps) {
       onClose={onClose}
       icon={Compass}
       title="Your Adventure Awaits"
-      subtitle="Turn your big goals into daily adventures—complete rituals, track progress, and watch your story unfold."
+      subtitle="Turn your big goals into daily adventures—complete recurring quests, track progress, and watch your story unfold."
       features={features}
-      footerHint="Your first adventure is just a tap away!"
+      footerHint="Campaigns are optional. Review your plan before saving."
       buttonText="Let's Begin"
     />
   );

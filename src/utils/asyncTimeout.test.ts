@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pollWithDeadline, TimeoutError, withTimeout } from "./asyncTimeout";
 
 describe("asyncTimeout utilities", () => {
@@ -45,4 +45,18 @@ describe("asyncTimeout utilities", () => {
 
     expect(result).toBeNull();
   });
+});
+
+it('bounds a single hung existence lookup and ignores its late result', async () => {
+ vi.useFakeTimers();
+ try {
+  let finish!:(value:string)=>void;
+  const settled=vi.fn();
+  const poll=pollWithDeadline({task:()=>new Promise<string>(resolve=>{finish=resolve;}),deadlineMs:1500,intervalMs:150}).then(settled);
+  await vi.advanceTimersByTimeAsync(1501);
+  expect(settled).toHaveBeenCalledExactlyOnceWith(null);
+  finish('late remote row');await Promise.resolve();
+  expect(settled).toHaveBeenCalledTimes(1);
+  await poll;
+ }finally{vi.useRealTimers();}
 });

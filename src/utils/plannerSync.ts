@@ -1,3 +1,4 @@
+import { projectQuest } from '@/utils/zonedQuest';
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchEpics, getEpicsQueryKey, type EpicRecord } from "@/hooks/epicsQuery";
@@ -164,7 +165,8 @@ export async function withPlannerRemoteSnapshotApply<T>(
 }
 
 export async function loadLocalDailyTasks(userId: string, taskDate: string): Promise<DailyTask[]> {
-  const tasks = await getLocalTasksByDate<DailyTask>(userId, taskDate);
+  const stored = await getAllLocalTasksForUser<DailyTask>(userId);
+  const tasks = stored.map(task => projectQuest(task)).filter(task => task.task_date === taskDate && !task.excluded_from_planner_at);
 
   const hydratedTasks = await Promise.all(
     tasks.map(async (task) => ({
@@ -323,6 +325,11 @@ export async function loadLocalEpics(userId: string): Promise<EpicRecord[]> {
       habits: habit
         ? {
           id: habit.id,
+          ritual_settings: habit.ritual_settings,
+          reminder_enabled: habit.reminder_enabled,
+          reminder_minutes_before: habit.reminder_minutes_before,
+          created_at: habit.created_at,
+          is_active: habit.is_active,
           title: habit.title,
           difficulty: habit.difficulty,
           description: habit.description ?? null,

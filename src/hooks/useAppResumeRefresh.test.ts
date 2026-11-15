@@ -115,6 +115,31 @@ describe("useAppResumeRefresh", () => {
     expect(mocks.dispatchPlannerSyncFinishedMock).toHaveBeenCalledTimes(1);
   });
 
+  it("refreshes the companion even while the profile request is stalled", async () => {
+    let finishProfile!: () => void;
+    mocks.refetchQueriesMock.mockReturnValueOnce(new Promise<void>(resolve => { finishProfile = resolve; }));
+    renderHook(() => useAppResumeRefresh());
+    let resume: Promise<void> | undefined;
+    await act(async () => {
+      resume = mocks.state.appStateHandler?.({ isActive: true });
+      await Promise.resolve();
+    });
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ["companion"] });
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ["current-evolution-card"] });
+    expect(mocks.invalidateQueriesMock).not.toHaveBeenCalledWith({ queryKey: ["mentor-page-data"] });
+    await act(async () => { finishProfile(); await resume; });
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ["mentor-page-data"] });
+  });
+
+  it("still refreshes companion state when the profile request fails", async () => {
+    mocks.refetchQueriesMock.mockRejectedValueOnce(new Error("offline profile"));
+    renderHook(() => useAppResumeRefresh());
+    await act(async () => { await mocks.state.appStateHandler?.({ isActive: true }); });
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ["companion"] });
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({ queryKey: ["companion-health"] });
+    expect(mocks.loggerWarnMock).toHaveBeenCalled();
+  });
+
   it("invalidates daily pep talks when the web tab becomes visible again", async () => {
     mocks.state.native = false;
 

@@ -1,0 +1,25 @@
+/* Shared menu treatment. Gameplay canvases keep their own art and contrast. */
+.story-menu.encounter-menu-shell {
+  width: calc(100% - 24px);
+  max-height: 90dvh;
+  border: 1px solid #e8d09b55;
+  border-radius: 28px;
+  background: radial-gradient(ellipse at 90% 8%, #367b762b, transparent 60%), linear-gradient(145deg, #171b32ed, #101c29ed 65%, #201b32ed);
+  box-shadow: inset 0 1px 0 #fff4cf1a, 0 24px 80px #0008;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+.encounter-menu { color: #f4f0e7; }
+.encounter-menu .encounter-copy { color: #c5ccd7; line-height: 1.65; }
+.encounter-menu .encounter-medallion { box-shadow: inset 0 1px 0 #fff7df20, 0 0 32px #e6ce8f0a; }
+.encounter-menu .encounter-step { background: #e8d09b14; border: 1px solid #e8d09b40; color: #f4dfaa; }
+.encounter-menu.cosmiq-score-screen { background: transparent; }
+.encounter-menu.cosmiq-score-screen > header { background: linear-gradient(120deg,#e8d09b08,transparent); border-bottom: 1px solid #e8d09b1c; }
+.encounter-menu [role="tablist"] { border: 1px solid #e8d09b25; background: #070d1b40; border-radius: 18px; }
+.encounter-menu [role="tab"] { border: 1px solid transparent; border-radius: 13px; }
+.encounter-menu [role="tab"][aria-selected="true"] { color: #f4dfaa; background: #e8d09b16; border-color: #e8d09b55; }
+.encounter-menu .encounter-footer { background: #0b142d40; border-color: #e8d09b25; }
+.encounter-menu .story-action { border-radius: 999px; }
+.encounter-menu .encounter-secondary { color: #e9d7af; border-radius: 999px; border: 1px solid #e8d09b40; background: #ffffff06; box-shadow: none; }
+.encounter-menu .encounter-secondary:hover { background: #e8d09b12; border-color: #e8d09b80; }
+.encounter-menu button { white-space: normal; height: auto; }

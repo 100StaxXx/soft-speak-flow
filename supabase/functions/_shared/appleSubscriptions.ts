@@ -1,5 +1,4 @@
 import { normalizeAppAccountToken } from "./appleServerAPI.ts";
-import { upsertAccountEntitlement } from "./accountEntitlements.ts";
 import { getCorsHeaders } from "./cors.ts";
 
 type SupabaseClient = any;
@@ -47,15 +46,20 @@ type SubscriptionUpsert = {
   cancellationDate?: Date | null;
   environment?: string;
   source: "receipt" | "webhook";
+  appleStatus?: number;
+  appleSignedAt?: Date;
+  appleVerifiedAt?: Date;
+  willRenew?: boolean;
 };
 
 const PROD_VERIFY_URL = "https://buy.itunes.apple.com/verifyReceipt";
 const SANDBOX_VERIFY_URL = "https://sandbox.itunes.apple.com/verifyReceipt";
 
-const DEFAULT_MONTHLY_PRICE_CENTS = 999; // $9.99
-const DEFAULT_YEARLY_PRICE_CENTS = 9999; // $99.99 standard pricing
-const DEFAULT_DISCOUNTED_YEARLY_PRICE_CENTS = 6999; // $69.99 existing referral offer-code pricing
-const DEFAULT_GENESIS_YEARLY_PRICE_CENTS = 4999; // $49.99 Genesis first-year offer-code pricing
+// Preserve deployed accounting fallbacks; this repair does not change pricing.
+const DEFAULT_MONTHLY_PRICE_CENTS = 899;
+const DEFAULT_YEARLY_PRICE_CENTS = 4999;
+const DEFAULT_DISCOUNTED_YEARLY_PRICE_CENTS = 2999;
+const DEFAULT_GENESIS_YEARLY_PRICE_CENTS = 2999;
 const DEFAULT_DISCOUNTED_YEARLY_OFFER_ID = "referrals";
 const DEFAULT_GENESIS_YEARLY_OFFER_ID = "GENESIS";
 
@@ -236,9 +240,11 @@ function isAdminTransferredBinding(
 export function buildSubscriptionStatus(
   expiresAt: Date,
   cancelledAt?: Date | null,
+  offerType?: number | null,
 ): SubscriptionStatus {
   if (cancelledAt && cancelledAt <= new Date()) return "cancelled";
   if (expiresAt <= new Date()) return "expired";
+  if (offerType === 1) return "trialing";
   return "active";
 }
 
@@ -379,6 +385,10 @@ export async function ensureAppleTransactionBinding(
     if (boundUserId !== normalizedUserId) {
       throw new Error(APPLE_BINDING_CONFLICT_ERROR);
     }
+    if (existing.environment && payload.environment &&
+      existing.environment.toLowerCase() !== payload.environment.toLowerCase()) {
+      throw new Error("Apple subscription environment mismatch");
+    }
 
     if (
       normalizedToken && normalizedToken !== normalizedUserId &&
@@ -397,30 +407,9 @@ export async function ensureAppleTransactionBinding(
       throw new Error(APPLE_BINDING_CONFLICT_ERROR);
     }
 
-    const nextAppAccountToken =
-      normalizedToken && normalizedToken === normalizedUserId
-        ? normalizedToken
-        : boundToken ?? normalizedToken;
-
-    const { data, error } = await supabase
-      .from("apple_transaction_bindings")
-      .update({
-        latest_transaction_id: payload.transactionId,
-        product_id: payload.productId,
-        environment: payload.environment ?? existing.environment ?? null,
-        metadata: {
-          ...(existing.metadata ?? {}),
-          ...(payload.metadata ?? {}),
-        },
-        app_account_token: nextAppAccountToken,
-        last_verified_at: new Date().toISOString(),
-      })
-      .eq("original_transaction_id", originalTransactionId)
-      .select("*")
-      .single();
-
-    if (error) throw error;
-    return data;
+    // Existing bindings mutate only inside the owner-locked snapshot RPC.
+    // A concurrent support transfer must not lose its audit/token metadata.
+    return existing;
   }
 
   if (normalizedToken && normalizedToken !== normalizedUserId) {
@@ -469,6 +458,7 @@ export async function upsertSubscription(
   supabase: SupabaseClient,
   payload: SubscriptionUpsert,
 ) {
+  if (resolvePlanFromProduct(payload.productId) !== payload.plan) throw new Error(APPLE_UNSUPPORTED_PRODUCT_ERROR);
   const originalTransactionId = normalizeOriginalTransactionId(
     payload.originalTransactionId,
     payload.transactionId,
@@ -488,9 +478,16 @@ export async function upsertSubscription(
     },
   });
 
-  const status = buildSubscriptionStatus(
-    payload.expiresAt,
+  const revoked = payload.appleStatus === 5 || Boolean(payload.cancellationDate);
+  const expiresAt = revoked
+    ? new Date(Math.min(payload.expiresAt.getTime(), payload.cancellationDate?.getTime() ?? Date.now(), Date.now()))
+    : [2, 3].includes(payload.appleStatus ?? 0)
+    ? new Date(Math.min(payload.expiresAt.getTime(), Date.now())) : payload.expiresAt;
+  const status = revoked ? "cancelled" : payload.appleStatus === 2 ? "expired" : payload.appleStatus === 3 ? "past_due" :
+    payload.willRenew === false && expiresAt > new Date() ? "cancelled" : buildSubscriptionStatus(
+    expiresAt,
     payload.cancellationDate,
+    payload.offerType,
   );
   const now = new Date().toISOString();
   const amountCents = getPriceCents(payload.plan, {
@@ -507,77 +504,51 @@ export async function upsertSubscription(
     original_transaction_id: originalTransactionId,
     environment: payload.environment ?? "unknown",
   };
-  const isActive = payload.expiresAt > new Date() &&
-    (status === "active" || status === "trialing" || status === "past_due" ||
-      status === "cancelled");
 
-  const { data: existingPayment } = await supabase
+  const { data: existingPayment, error: paymentLookupError } = await supabase
     .from("payment_history")
     .select("id, metadata")
     .eq("stripe_payment_intent_id", payload.transactionId)
     .maybeSingle();
+  if (paymentLookupError) throw paymentLookupError;
 
-  const { data: subscription } = await supabase
-    .from("subscriptions")
-    .upsert(
-      {
-        user_id: payload.userId,
-        stripe_subscription_id: originalTransactionId,
-        stripe_customer_id: originalTransactionId,
-        plan: payload.plan,
-        status,
-        current_period_start: payload.purchaseDate.toISOString(),
-        current_period_end: payload.expiresAt.toISOString(),
-        cancel_at: payload.cancellationDate
-          ? payload.expiresAt.toISOString()
-          : null,
-        cancelled_at: payload.cancellationDate?.toISOString() ?? null,
-        updated_at: now,
-        environment: payload.environment ?? null,
-        source: payload.source,
-      },
-      {
-        onConflict: "user_id",
-      },
-    )
-    .select()
-    .single();
-
-  await upsertAccountEntitlement(supabase, {
-    user_id: payload.userId,
-    source: "subscription",
-    status,
-    plan: payload.plan,
-    is_active: isActive,
-    started_at: payload.purchaseDate.toISOString(),
-    ends_at: payload.expiresAt.toISOString(),
-    trial_started_at: status === "trialing"
-      ? payload.purchaseDate.toISOString()
-      : null,
-    trial_ends_at: status === "trialing"
-      ? payload.expiresAt.toISOString()
-      : null,
-    billing_customer_id: originalTransactionId,
-    billing_subscription_id: originalTransactionId,
-    metadata: {
-      ...paymentMetadata,
-      source: payload.source,
+  const { data: subscription, error: subscriptionError } = await supabase.rpc("persist_apple_subscription_snapshot", {
+    p_snapshot: {
+      user_id: payload.userId, original_transaction_id: originalTransactionId,
+      transaction_id: payload.transactionId, product_id: payload.productId,
+      plan: payload.plan, status, purchase_date: payload.purchaseDate.toISOString(),
+      expires_at: expiresAt.toISOString(), cancelled_at: payload.cancellationDate?.toISOString() ?? null,
+      environment: payload.environment ?? "Production", source: payload.source,
+      apple_status: revoked ? 5 : payload.appleStatus ?? null,
+      will_renew: payload.willRenew ?? null,
+      signed_at: (payload.appleSignedAt ?? payload.purchaseDate).toISOString(),
+      verified_at: (payload.appleVerifiedAt ?? new Date()).toISOString(),
+      metadata: { ...paymentMetadata, source: payload.source },
     },
   });
+  if (subscriptionError) throw subscriptionError;
+  if (!subscription) throw new Error("Apple subscription snapshot was not saved");
 
-  if (existingPayment) {
-    await supabase.from("payment_history").update({
+  const updatePaymentMetadata = async (payment: { id: string; metadata: unknown }) => {
+    // Do not overwrite status: another verified notification may already have
+    // recorded a refund for this transaction while the snapshot was saved.
+    const { error } = await supabase.from("payment_history").update({
       user_id: payload.userId,
       subscription_id: subscription?.id,
       apple_original_transaction_id: originalTransactionId,
       metadata: {
-        ...metadataRecord(existingPayment.metadata),
+        ...metadataRecord(payment.metadata),
         ...paymentMetadata,
       },
       updated_at: now,
-    }).eq("id", existingPayment.id);
+    }).eq("id", payment.id);
+    if (error) throw error;
+  };
+
+  if (existingPayment) {
+    await updatePaymentMetadata(existingPayment);
   } else {
-    await supabase.from("payment_history").insert({
+    const { error } = await supabase.from("payment_history").insert({
       user_id: payload.userId,
       subscription_id: subscription?.id,
       stripe_payment_intent_id: payload.transactionId,
@@ -585,11 +556,24 @@ export async function upsertSubscription(
       apple_original_transaction_id: originalTransactionId,
       amount: amountCents,
       currency: "usd",
-      status: status === "active" ? "succeeded" : "pending",
+      status: status === "active" || (status === "cancelled" && !revoked) ? "succeeded" : "pending",
       created_at: payload.purchaseDate.toISOString(),
       updated_at: now,
       metadata: paymentMetadata,
     });
+    if (error) {
+      if (error.code !== "23505") throw error;
+      // Separate notification UUIDs may save the same Apple transaction at once.
+      // The existing unique intent index prevents duplicate payment records.
+      const { data: concurrentPayment, error: concurrentLookupError } = await supabase
+        .from("payment_history")
+        .select("id, metadata")
+        .eq("stripe_payment_intent_id", payload.transactionId)
+        .maybeSingle();
+      if (concurrentLookupError) throw concurrentLookupError;
+      if (!concurrentPayment) throw error;
+      await updatePaymentMetadata(concurrentPayment);
+    }
   }
 
   return subscription;

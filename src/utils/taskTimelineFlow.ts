@@ -5,12 +5,15 @@ import { resolveTimedTaskDurationMinutes } from "./taskDurationLayout";
 interface ScheduledTimelineTask extends TaskConflictCandidate {
   startMinute: number;
   endMinute: number;
+  visualEndMinute: number;
 }
 
 export interface TaskTimelineFlowEntry {
   id: string;
   startMinute: number;
   endMinute: number;
+  /** Readable height, capped before the next non-overlapping quest. Never a booking duration. */
+  visualEndMinute: number;
   laneIndex: number;
   laneCount: number;
   overlapCount: number;
@@ -22,9 +25,11 @@ export interface TaskTimelineFlowResult {
   byTaskId: Map<string, TaskTimelineFlowEntry>;
 }
 
-const getDurationMinutes = (task: TaskConflictCandidate): number => {
-  return resolveTimedTaskDurationMinutes(task.estimated_duration);
-};
+export interface TaskTimelineLayoutOptions {
+  minimumVisualDurationMinutes?: number;
+  durationScale?: number;
+  fallbackMinutes?: number;
+}
 
 const getStartMinute = (value: string | null | undefined): number | null => {
   const parts = getScheduledTimeParts(value);
@@ -35,6 +40,7 @@ const getStartMinute = (value: string | null | undefined): number | null => {
 const buildScheduledTimelineTasks = (
   tasks: TaskConflictCandidate[],
   scheduledTimeOverrides?: Record<string, string | null | undefined>,
+  layout: TaskTimelineLayoutOptions = {},
 ): ScheduledTimelineTask[] => {
   return tasks
     .map((task) => {
@@ -43,11 +49,12 @@ const buildScheduledTimelineTasks = (
       const startMinute = getStartMinute(scheduledTime);
       if (startMinute === null) return null;
 
-      const duration = getDurationMinutes(task);
+      const duration = resolveTimedTaskDurationMinutes(task.estimated_duration, { fallbackMinutes: layout.fallbackMinutes });
       return {
         ...task,
         startMinute,
         endMinute: startMinute + duration,
+        visualEndMinute: startMinute + Math.max(layout.minimumVisualDurationMinutes ?? 0, duration * (layout.durationScale ?? 1)),
       };
     })
     .filter((task): task is ScheduledTimelineTask => task !== null)
@@ -61,8 +68,15 @@ const buildScheduledTimelineTasks = (
 export const buildTaskTimelineFlow = (
   tasks: TaskConflictCandidate[],
   scheduledTimeOverrides?: Record<string, string | null | undefined>,
+  layout: TaskTimelineLayoutOptions = {},
 ): TaskTimelineFlowResult => {
-  const scheduledTasks = buildScheduledTimelineTasks(tasks, scheduledTimeOverrides);
+  const scheduledTasks = buildScheduledTimelineTasks(tasks, scheduledTimeOverrides, layout);
+  // Padding must not make sequential quests look concurrent. Keep real times
+  // for lanes, and stop readability padding at the next non-overlapping start.
+  for (const task of scheduledTasks) {
+    const nextStart = scheduledTasks.find(next => next.startMinute >= task.endMinute)?.startMinute;
+    if (nextStart !== undefined) task.visualEndMinute = Math.min(task.visualEndMinute, nextStart);
+  }
   const byTaskId = new Map<string, TaskTimelineFlowEntry>();
 
   if (scheduledTasks.length === 0) {
@@ -125,6 +139,7 @@ export const buildTaskTimelineFlow = (
       id: task.id,
       startMinute: task.startMinute,
       endMinute: task.endMinute,
+      visualEndMinute: task.visualEndMinute,
       laneIndex,
       laneCount: 1,
       overlapCount,

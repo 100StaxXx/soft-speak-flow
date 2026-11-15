@@ -279,7 +279,7 @@ export function useHabits() {
         return;
       }
 
-      awardAllHabitsComplete();
+      await awardAllHabitsComplete();
       await checkDailyCompletionAchievement(today);
     } catch (error) {
       console.error("Failed to award all habits complete bonus:", error);
@@ -487,7 +487,8 @@ export function useHabits() {
         const habit = habits.find((candidate) => candidate.id === habitId);
         if (habit) {
           const xpAmount = habit.difficulty ? getHabitXP(habit.difficulty as "easy" | "medium" | "hard") : HABIT_XP_REWARDS.EASY;
-          await awardCustomXP(xpAmount, "habit_complete", "Habit Complete!");
+          await awardCustomXP(xpAmount, "habit_complete", "Habit Complete!",
+            { habit_id: habitId, local_date: today }, `habit:${habitId}:${today}`);
           await maybeAwardAllHabitsComplete();
 
           if (companion?.id) {

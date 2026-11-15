@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   user: { id: "user-1" },
   companion: { id: "companion-1" } as {
     id: string;
+    core_element?: string;
   } | null,
   evolutions: [] as Array<Record<string, unknown>>,
   animationJobs: [] as Array<Record<string, unknown>>,
@@ -208,6 +209,29 @@ describe("EvolutionMomentsPanel", () => {
     expect(screen.getByText("Evolutions")).toBeInTheDocument();
   });
 
+  it("plays the original scene on a neutral stage and restores the still only after failure", async () => {
+    mocks.companion = { id: "companion-1", core_element: "ice" };
+    mocks.evolutions = [succeededMoment];
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: /form 2 .* initiate evolution/i }));
+    const movie = await screen.findByTestId("evolution-moment-video");
+    expect(movie).toHaveAttribute("controls");
+    expect(movie).toHaveStyle({ opacity: "0" });
+    expect(screen.getAllByTestId("companion-habitat")).toHaveLength(1);
+    expect(screen.getByTestId("evolution-moment-stage")).toHaveClass("bg-black");
+    expect(screen.getByRole("button", { name: "Play evolution" })).toBeInTheDocument();
+    Object.defineProperty(movie, "requestVideoFrameCallback", { value: (callback: VideoFrameRequestCallback) => { callback(0, {} as VideoFrameCallbackMetadata); return 1; } });
+    fireEvent.loadedData(movie);
+    expect(screen.queryByRole("button", { name: "Play evolution" })).not.toBeInTheDocument();
+    expect(movie).toHaveStyle({ opacity: "1" });
+    expect(movie).toHaveClass("bg-black", "object-contain");
+    expect(screen.queryByTestId("evolution-moment-fallback-image")).not.toBeInTheDocument();
+    fireEvent.error(movie);
+    expect(screen.getByTestId("evolution-moment-fallback-image")).toBeInTheDocument();
+    expect(screen.getAllByTestId("companion-habitat")).toHaveLength(1);
+    expect(screen.getByTestId("evolution-moment-stage")).toHaveClass("bg-black");
+  });
+
   it("contains generated scene art in evolution thumbnails", async () => {
     renderPanel();
 
@@ -232,7 +256,7 @@ describe("EvolutionMomentsPanel", () => {
     ).toBeInTheDocument();
     const video = await screen.findByTestId("evolution-moment-video");
     expect(video).toHaveAttribute("src", "https://example.com/stage-5.mp4");
-    expect(video).not.toHaveAttribute("controls");
+    expect(video).toHaveAttribute("controls");
     expect(video).toHaveAttribute("autoplay");
     expect(video).toHaveAttribute("playsinline");
   });

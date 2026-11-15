@@ -1,4 +1,6 @@
+import { joinJointCampaign, parseJointInvite } from "@/features/joint-campaigns/api";
 import { memo, useState, useEffect } from "react";
+import { UsersRound } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -48,6 +50,15 @@ export const JoinEpicDialog = memo(function JoinEpicDialog({ open, onOpenChange 
     setIsLoading(true);
     
     try {
+      const jointCode = parseJointInvite(inviteCode);
+      if (jointCode) {
+        await joinJointCampaign(jointCode);
+        toast.success("You joined the campaign");
+        onOpenChange(false);
+        setInviteCode("");
+        void queryClient.invalidateQueries({ queryKey: ["epics"] });
+        return;
+      }
       const normalizedInviteCode = extractInviteCode(inviteCode);
       const { data, error } = await (supabase.rpc as unknown as (
         fn: string,
@@ -90,7 +101,7 @@ export const JoinEpicDialog = memo(function JoinEpicDialog({ open, onOpenChange 
       queryClient.invalidateQueries({ queryKey: ["habits"] });
     } catch (error) {
       console.error('Error joining epic:', error);
-      toast.error("Failed to join guild. Please try again.");
+      toast.error(error instanceof Error ? error.message : "Unable to join this campaign. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -98,19 +109,26 @@ export const JoinEpicDialog = memo(function JoinEpicDialog({ open, onOpenChange 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Join an Epic</DialogTitle>
-          <DialogDescription>
-            Enter an invite code to join a shared epic with others
+      <DialogContent className="story-menu story-surface w-[calc(100%_-_2rem)] max-h-[85dvh] overflow-y-auto p-6 sm:max-w-md sm:p-7">
+        <DialogHeader className="space-y-3 text-left">
+          <div aria-hidden="true" className="story-medallion mb-1 flex h-12 w-12 items-center justify-center">
+            <UsersRound className="h-5 w-5" />
+          </div>
+          <DialogTitle className="story-title pr-5 text-2xl">Join a campaign</DialogTitle>
+          <DialogDescription className="text-sm leading-relaxed">
+            Every adventure is better with company. Paste your invitation below to join the group.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 py-4">
-          <div className="space-y-2">
+        <div className="space-y-5 pt-2">
+          <div className="story-panel space-y-3 p-4">
             <Label htmlFor="invite-code">Invite Code</Label>
             <Input
               id="invite-code"
-              placeholder="EPIC-WELLNESS-5K2X"
+              className="min-h-12 rounded-xl border-amber-100/20 bg-slate-950/40 px-3 text-base placeholder:text-slate-400 focus-visible:ring-amber-200/60"
+              aria-describedby="invite-code-help"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="Paste invitation link or code"
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value)}
               onKeyDown={(e) => {
@@ -119,10 +137,13 @@ export const JoinEpicDialog = memo(function JoinEpicDialog({ open, onOpenChange 
                 }
               }}
             />
-            <p className="text-sm text-muted-foreground">
+            <p id="invite-code-help" className="text-xs leading-relaxed text-muted-foreground">
               You can paste the full link or just the code
             </p>
           </div>
+          <p className="px-1 text-xs leading-relaxed text-muted-foreground">
+            Your name and shared contributions will be visible to the group.
+          </p>
           {epicLimitReached ? (
             <p className="text-sm text-amber-500 text-center py-2">
               {ACTIVE_CAMPAIGN_LIMIT_MESSAGE}
@@ -131,9 +152,9 @@ export const JoinEpicDialog = memo(function JoinEpicDialog({ open, onOpenChange 
             <Button 
               onClick={handleJoinEpic} 
               disabled={isLoading || !inviteCode.trim()}
-              className="w-full"
+              className="story-action w-full rounded-full py-3"
             >
-              {isLoading ? "Loading..." : "Join Epic"}
+              {isLoading ? "Loading..." : "Join campaign"}
             </Button>
           )}
         </div>

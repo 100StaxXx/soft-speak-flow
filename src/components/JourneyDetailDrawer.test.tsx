@@ -1,5 +1,5 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Milestone } from "@/hooks/useMilestones";
 
@@ -173,6 +173,9 @@ describe("JourneyDetailDrawer", () => {
       </JourneyDetailDrawer>,
     );
 
+    expect(screen.queryByRole("button", { name: /^Move .+ (up|down)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /^Reorder / })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Show completed milestones/ }));
     expect(screen.getByTestId("journey-milestone-row-pending").className).toContain(
       "bg-[linear-gradient(180deg,hsl(var(--card)_/_0.97),hsl(var(--secondary)_/_0.68))]",
     );

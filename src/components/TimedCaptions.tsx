@@ -1,3 +1,4 @@
+import { useTranscriptFollow } from "@/hooks/useTranscriptFollow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { GlassCard } from "@/components/ui/glass-card";
@@ -31,36 +32,7 @@ export const TimedCaptions = ({ transcript, currentTime, className }: TimedCapti
     );
   }, [currentTime, sortedTranscript]);
 
-  useEffect(() => {
-    if (activeWordIndex < 0) {
-      return;
-    }
-
-    // Auto-scroll to keep active word in upper portion of container
-    if (activeWordRef.current && containerRef.current) {
-      const container = containerRef.current;
-      const activeWord = activeWordRef.current;
-      
-      const containerRect = container.getBoundingClientRect();
-      const wordRect = activeWord.getBoundingClientRect();
-      
-      // Calculate the word's position relative to the container
-      const wordOffsetTop = wordRect.top - containerRect.top;
-      const containerHeight = containerRect.height;
-      
-      // Keep active word in the top third of the container
-      const targetPosition = containerHeight * 0.3;
-      
-      // If word is below the target position or out of view, scroll
-      if (wordOffsetTop > targetPosition || wordRect.bottom > containerRect.bottom || wordRect.top < containerRect.top) {
-        const scrollOffset = activeWord.offsetTop - container.offsetTop - targetPosition;
-        container.scrollTo({
-          top: Math.max(0, scrollOffset),
-          behavior: 'smooth'
-        });
-      }
-    }
-  }, [activeWordIndex]);
+  useTranscriptFollow(containerRef, activeWordRef, activeWordIndex);
 
   if (!transcript || transcript.length === 0) {
     return (
@@ -92,7 +64,7 @@ export const TimedCaptions = ({ transcript, currentTime, className }: TimedCapti
       </div>
       <div 
         ref={containerRef}
-        className="max-h-[300px] overflow-y-auto scroll-smooth pr-2 scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent"
+        className="max-h-[300px] overflow-y-auto scroll-auto [overflow-anchor:none] pr-2 scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent"
       >
         <div className="text-base leading-relaxed">
           {sortedTranscript.map((word, index) => (
@@ -100,9 +72,9 @@ export const TimedCaptions = ({ transcript, currentTime, className }: TimedCapti
               key={index}
               ref={index === activeWordIndex ? activeWordRef : null}
               className={cn(
-                "transition-all duration-200 px-0.5 py-0.5 rounded",
+                "transition-colors duration-200 px-0.5 py-0.5 rounded",
                 index === activeWordIndex
-                  ? "bg-stardust-gold/30 text-foreground font-semibold shadow-[0_0_8px_rgba(255,215,0,0.3)]"
+                  ? "bg-stardust-gold/30 text-foreground shadow-[0_0_8px_rgba(255,215,0,0.3)]"
                   : index < activeWordIndex
                   ? "text-muted-foreground/70"
                   : "text-muted-foreground"

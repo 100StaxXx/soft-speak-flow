@@ -13,7 +13,7 @@ describe("companionChatErrors", () => {
         context: new Response("", { status: 404 }),
       }),
     ).resolves.toBe(
-      "Companion Talk isn't live in this environment yet. Please try again after the backend is updated.",
+      "Planner isn't live in this environment yet. Please try again after the backend is updated.",
     );
   });
 
@@ -36,7 +36,7 @@ describe("companionChatErrors", () => {
         backendMessage: "relation \"companion_chat_threads\" does not exist",
       }),
     ).toBe(
-      "Companion Talk is still being set up here. Please try again after the latest database update.",
+      "Planner is still being set up here. Please try again after the latest database update.",
     );
   });
 
@@ -49,7 +49,7 @@ describe("companionChatErrors", () => {
         backendMessage: "Could not find the 'source' column of 'companion_chats' in the schema cache",
       }),
     ).toBe(
-      "Companion Talk is still being set up here. Please try again after the latest database update.",
+      "Planner is still being set up here. Please try again after the latest database update.",
     );
   });
 });

@@ -31,7 +31,7 @@ function getLocalHour(date: Date, timezone: string): number {
   const hour = parseInt(
     new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',
-      hour12: false,
+      hourCycle: "h23",
       timeZone: timezone
     }).format(date),
     10

@@ -40,6 +40,8 @@ export interface Profile {
   faction: string | null;
   // Global notification settings
   habit_reminders_enabled: boolean | null;
+  quest_suggestion_names?: boolean;
+  quest_suggestion_limit?: number;
   task_reminders_enabled: boolean | null;
   checkin_reminders_enabled: boolean | null;
   // Quest behavior settings
@@ -91,6 +93,8 @@ export const useProfile = () => {
           faction,
           habit_reminders_enabled,
           task_reminders_enabled,
+          quest_suggestion_limit,
+          quest_suggestion_names,
           checkin_reminders_enabled,
           completed_tasks_stay_in_place,
           readable_quest_cards_enabled
@@ -148,6 +152,8 @@ export const useProfile = () => {
             faction,
             habit_reminders_enabled,
             task_reminders_enabled,
+          quest_suggestion_limit,
+          quest_suggestion_names,
             checkin_reminders_enabled,
             completed_tasks_stay_in_place,
             readable_quest_cards_enabled

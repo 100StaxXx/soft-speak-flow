@@ -200,6 +200,20 @@ export function getOpenAITextTokenRatesPerThousand(model: string | null): {
     return { inputRate: 0.00125, outputRate: 0.01 };
   }
 
+  // Mini aliases and dated snapshots must not fall through to full-model tiers.
+  // https://developers.openai.com/api/docs/models/gpt-4o-mini
+  // https://developers.openai.com/api/docs/models/gpt-4.1-mini
+  if (/^gpt-4o-mini(?:-\d{4}-\d{2}-\d{2})?$/.test(modelName)) {
+    return { inputRate: 0.00015, outputRate: 0.0006 };
+  }
+  if (/^gpt-4\.1-mini(?:-\d{4}-\d{2}-\d{2})?$/.test(modelName)) {
+    return { inputRate: 0.0004, outputRate: 0.0016 };
+  }
+
+  if (/^gpt-4\.1(?:-\d|$)/.test(modelName)) {
+    return { inputRate: 0.002, outputRate: 0.008 };
+  }
+
   const isLargeModel = modelName.includes("gpt-5") ||
     modelName.includes("gpt-4o");
   return {
@@ -524,7 +538,7 @@ function resolveCapabilityFromOpenAIRequest(
 ): CostCapability | null {
   if (pathname.includes("/audio/transcriptions")) return "transcription";
   if (pathname.includes("/audio/speech")) return "tts";
-  if (pathname.includes("/images/generations")) return "image";
+  if (pathname.includes("/images/generations") || pathname.includes("/images/edits")) return "image";
   if (pathname.includes("/videos")) return "video";
   if (
     !pathname.includes("/chat/completions") && !pathname.includes("/responses")
@@ -897,7 +911,7 @@ async function insertCostEvent(
     endpoint_key: event.endpointKey,
     user_id: event.userId,
     request_id: event.requestId,
-    period_start: periodStart,
+    period_start: typeof event.metadata?.reservation_period === "string" ? event.metadata.reservation_period : periodStart,
     capability: event.capability,
     model: event.model,
     status: event.status,
@@ -1143,6 +1157,32 @@ export function createCostGuardrailSupabaseClient(): SupabaseClientLike {
   return createClient(supabaseUrl, serviceRoleKey);
 }
 
+/** Conservative headroom, not a provider invoice guarantee. Unknown pricing fails closed.
+ * JSON byte count bounds text tokens; visual inputs receive additional token headroom.
+ * Output tokens are bounded on the actual request, including reasoning tokens. */
+export function prepareStorybookReservation(context:ProviderRequestContext, init?:RequestInit):{amount:number;init?:RequestInit} {
+ const block=()=>new CostGuardrailBlockedError("Cannot safely estimate this generation request",{scopeType:"feature",scopeKey:"cosmiq_storybook"});
+ if(context.provider!=="openai" || !context.requestBody || !context.model)throw block();
+ if(context.capability==="image") {
+  if(!/^(gpt-image-1(?:\.5|-mini)?|chatgpt-image-latest)(-|$)/.test(context.model))throw block();
+  const n=Number(context.requestBody.n??1);
+  if(!Number.isInteger(n)||n<1||n>10)throw block();
+  return {amount:n,init};
+ }
+ if(context.capability!=="text" || !/^(gpt-5\.[1245](?:-mini|-nano|-pro)?|gpt-4\.1(?:-mini|-nano)?|gpt-4o(?:-mini)?)(-|$)/.test(context.model) || typeof init?.body!=="string")throw block();
+ const body={...context.requestBody};
+ const field=context.url.includes("/responses")?"max_output_tokens":body.max_tokens!==undefined?"max_tokens":"max_completion_tokens";
+ const output=Number(body[field]??8192);
+ if(!Number.isInteger(output)||output<=0||output>65536)throw block();
+ body[field]=output;
+ let images=0;
+ const text=JSON.stringify(body,(key,value)=>{if(key==="image_url"){images++;return "[image]";}return value;});
+ const rates=getOpenAITextTokenRatesPerThousand(context.model);
+ const tokens=new TextEncoder().encode(text).length+1024+images*32768;
+ const amount=Math.ceil((tokens*rates.inputRate+output*rates.outputRate)/1000*1e6)/1e6;
+ return {amount,init:{...init,body:JSON.stringify(body)}};
+}
+
 export function createCostGuardrailSession(
   params: CreateCostGuardrailSessionParams,
 ) {
@@ -1223,6 +1263,8 @@ export function createCostGuardrailSession(
     try {
       await insertCostEvent(params.supabase, periodStart, event);
 
+      // Database trigger owns atomic totals and alerts for the migrated feature.
+      if (featureKey === "cosmiq_storybook") return;
       const scopes = scopesForEvent(providers);
       await ensureScopeRowsLoaded(scopes);
 
@@ -1404,7 +1446,14 @@ export function createCostGuardrailSession(
   const wrapFetch = (baseFetch: typeof fetch): typeof fetch => {
     return (async (input: string | URL | Request, init?: RequestInit) => {
       if (input instanceof Request) {
-        return baseFetch(input, init);
+        const request = new Request(input, init);
+        const body = ["GET", "HEAD"].includes(request.method) ? undefined
+          : request.headers.get("content-type")?.includes("multipart/form-data")
+          ? await request.clone().formData() : await request.clone().text();
+        init = {method:request.method, headers:request.headers, signal:request.signal, body};
+        input = request.url;
+        // FormData must receive a fresh boundary when fetch serializes it again.
+        if (body instanceof FormData) (init.headers as Headers).delete("content-type");
       }
 
       const providerContext = await resolveProviderRequestContext(input, init);
@@ -1420,9 +1469,34 @@ export function createCostGuardrailSession(
         },
       });
 
+      let reservation: {id:string; period:string; amount:number} | null = null;
+      if (featureKey === "cosmiq_storybook") {
+        const prepared = prepareStorybookReservation(providerContext, init);
+        init = prepared.init;
+        const id = crypto.randomUUID();
+        let reservationResult;
+        try { reservationResult = await params.supabase.rpc("cost_reserve_request", {
+          p_id:id, p_request:requestId, p_endpoint:endpointKey, p_feature:featureKey,
+          p_provider:providerContext.provider, p_amount:prepared.amount,
+        }); } catch { throw new CostGuardrailBlockedError("Budget verification unavailable", {scopeType:"feature",scopeKey:featureKey}); }
+        const {data,error}=reservationResult;
+        if (error || !data || typeof data.allowed !== "boolean") {
+          throw new CostGuardrailBlockedError("Budget verification unavailable", {scopeType:"feature",scopeKey:featureKey});
+        }
+        if (!data.allowed) {
+          await recordEvent({provider:providerContext.provider,featureKey,endpointKey,userId:params.userId??null,
+            requestId,capability:providerContext.capability,model:providerContext.model,status:"blocked",estimatedCostUsd:0,
+            metadata:{blocked_by:"atomic_reservation",reserved_request_usd:prepared.amount}}, [providerContext.provider]);
+          throw new CostGuardrailBlockedError("Insufficient unreserved generation budget", {scopeType:data.scopeType,scopeKey:data.scopeKey});
+        }
+        reservation = {id,period:data.period,amount:prepared.amount};
+      }
+      const reservationMetadata = reservation ? {reservation_id:reservation.id,reservation_period:reservation.period,reserved_request_usd:reservation.amount} : {};
       const startedAt = Date.now();
+      let receivedResponse = false;
       try {
         const response = await baseFetch(input, init);
+        receivedResponse = true;
         const metrics = await extractResponseMetrics(response, providerContext);
         const estimatedCostUsd = estimateProviderRequestCost(
           providerContext,
@@ -1449,6 +1523,10 @@ export function createCostGuardrailSession(
           upstreamStatus: response.status,
           metadata: {
             provider_url: providerContext.url,
+            ...reservationMetadata,
+            // A server error or missing usage may still represent paid work.
+            outcome_uncertain: Boolean(reservation && ((response.status >= 500 || response.status === 408) || (response.ok && metrics.inputTokens === null && metrics.outputTokens === null))),
+            reservation_exceeded: Boolean(reservation && estimatedCostUsd > reservation.amount),
           },
         }, [providerContext.provider]);
 
@@ -1468,6 +1546,9 @@ export function createCostGuardrailSession(
           metadata: {
             provider_url: providerContext.url,
             error: error instanceof Error ? error.message : String(error),
+            ...reservationMetadata,
+            outcome_uncertain: Boolean(reservation),
+            response_received: receivedResponse,
           },
         }, [providerContext.provider]);
 

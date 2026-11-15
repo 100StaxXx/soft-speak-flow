@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  companionVisibleBounds,
   isLightCompanionImageBackgroundPixel,
   removeLightBorderBackgroundFromCompanionImage,
 } from "./companionImageBackgroundRemoval";
@@ -72,4 +73,13 @@ describe("companion image background removal", () => {
     expect(getAlpha(result.data, width, 0, 0)).toBe(255);
     expect(getAlpha(result.data, width, 1, 1)).toBe(255);
   });
+});
+
+it('fits transparent portrait margins while keeping room around the creature',()=>{
+ const data=new Uint8ClampedArray(100*100*4);setPixel(data,100,40,30,[0,50,100,255]);setPixel(data,100,60,70,[0,50,100,255]);
+ expect(companionVisibleBounds({data,width:100,height:100})).toEqual({x:38,y:28,width:25,height:45});
+});
+it('does not crop opaque artwork or invent bounds for an empty image',()=>{
+ const data=new Uint8ClampedArray(4*4*4);expect(companionVisibleBounds({data,width:4,height:4})).toBeNull();data.fill(255);
+ expect(companionVisibleBounds({data,width:4,height:4})).toEqual({x:0,y:0,width:4,height:4});
 });

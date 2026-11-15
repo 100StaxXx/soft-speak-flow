@@ -1,4 +1,5 @@
-import { useState, useEffect, memo } from "react";
+import { soundtrack } from '@/services/music/soundtrack';
+import { useState, useEffect, useSyncExternalStore, memo } from "react";
 import { safeLocalStorage } from "@/utils/storage";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -9,6 +10,7 @@ import { soundManager } from "@/utils/soundEffects";
 import { globalAudio } from "@/utils/globalAudio";
 
 export const SoundSettings = memo(() => {
+  const music = useSyncExternalStore(soundtrack.subscribe, soundtrack.getSnapshot);
   const [volume, setVolume] = useState(0.5);
   const [isMuted, setIsMuted] = useState(false);
   const [isGloballyMuted, setIsGloballyMuted] = useState(globalAudio.getMuted());
@@ -70,7 +72,7 @@ export const SoundSettings = memo(() => {
               Mute All Audio
             </Label>
             <p className="text-xs text-muted-foreground">
-              Mutes everything: sound effects and pep talks
+              Mutes music, sound effects, and voices
             </p>
           </div>
           <Switch
@@ -78,6 +80,21 @@ export const SoundSettings = memo(() => {
             checked={isGloballyMuted}
             onCheckedChange={handleGlobalMuteToggle}
           />
+        </div>
+
+        <div className="space-y-3 border-b border-border pb-5">
+          <div className="flex items-center justify-between gap-4">
+            <div><Label htmlFor="background-music">Background Music</Label>
+              <p className="mt-1 text-xs text-muted-foreground">A quiet score that follows your journey.</p></div>
+            <Switch id="background-music" checked={music.enabled} disabled={isGloballyMuted}
+              onCheckedChange={enabled => soundtrack.setSettings({ enabled })} />
+          </div>
+          <div className="flex items-center justify-between text-sm">
+            <Label htmlFor="music-volume">Music Volume</Label><span>{Math.round(music.volume * 100)}%</span>
+          </div>
+          <Slider id="music-volume" aria-label="Music volume" value={[music.volume]} max={1} step={0.05}
+            disabled={!music.enabled || isGloballyMuted} onValueChange={([volume]) => soundtrack.setSettings({ volume })} />
+          <p className="text-xs text-muted-foreground">Softens during speech and pauses while you record.</p>
         </div>
 
         {/* Sound Effects Volume */}

@@ -1,92 +1,150 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CompanionWellbeing } from "./CompanionWellbeing";
-import { WELLBEING_PROMPT_VERSION } from "@/shared/companionWellbeing";
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), navigate: vi.fn(), user: { id: "user-1" } }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { functions: { invoke: mocks.invoke } } }));
+import { WELLBEING_OPTIONS, type WellbeingCategory } from "@/shared/companionWellbeing";
+import { dailyWellbeingSuggestions } from "@/shared/dailyWellbeingSuggestions";
+const mocks = vi.hoisted(() => ({
+  user: { id: "user-1" } as { id: string } | null,
+  state: { day: "2026-10-21", checked: {} as Record<string, boolean>, pending: {} as Record<string, boolean>, errors: {} as Record<string, string>, loading: false, loadError: false, toggle: vi.fn(), retry: vi.fn() },
+}));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: mocks.user }) }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => mocks.navigate }));
-const props = { companionId: "one", currentStage: 5, sourceImageUrl: "https://example.com/one.png", isVisible: true, prefersReducedMotion: false, onPlay: vi.fn() };
-const ready = { data: { clip: { status: "succeeded", video_url: "https://example.com/clip.mp4" } }, error: null };
-describe("Optional Mind Body Soul", () => {
-  beforeEach(() => { vi.clearAllMocks(); mocks.invoke.mockResolvedValue(ready); });
-  afterEach(() => vi.useRealTimers());
-  it("does nothing on mount and requests only the selected category", async () => {
+vi.mock("@/hooks/useWellbeingCheckIns", () => ({ useWellbeingCheckIns: () => mocks.state }));
+const currentOption = (category: WellbeingCategory) => ({...WELLBEING_OPTIONS[category], suggestions: dailyWellbeingSuggestions(category, mocks.state.day, mocks.user?.id ?? "user-1")});
+const props = { companionId: "one", currentStage: 5, sourceImageUrl: "one.png", isVisible: true };
+describe("Mind Body Soul original activity layout", () => {
+  beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); mocks.state.day = "2026-10-21"; mocks.user = { id: "user-1" }; Object.assign(mocks.state, { checked: {}, pending: {}, errors: {}, loading: false, loadError: false }); });
+  it.each(["mind", "body", "soul"] as WellbeingCategory[])("opens %s options and checks an activity off directly", category => {
+    const option = currentOption(category);
     render(<CompanionWellbeing {...props} />);
-    expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText("Soul ideas")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Soul" }));
-    await waitFor(() => expect(props.onPlay).toHaveBeenCalledTimes(1));
-    expect(mocks.invoke).toHaveBeenCalledWith("companion-wellbeing-video", { timeout: 20000, body: { action: "prepare", companionId: "one", category: "soul", stage: 5, sourceImageUrl: props.sourceImageUrl, promptVersion: WELLBEING_PROMPT_VERSION } });
-    fireEvent.click(screen.getByRole("button", { name: "Soul" }));
-    expect(mocks.invoke).toHaveBeenCalledTimes(1);
-    expect(props.onPlay).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: option.label }));
+    expect(mocks.state.toggle).not.toHaveBeenCalled();
+    option.suggestions.forEach(idea => expect(screen.getByRole("button", { name: `Check off: ${idea.title}` })).toBeEnabled());
+    expect(screen.getByText(`${option.description} Only if it feels right.`)).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: `Check off: ${option.suggestions[1].title}` }));
+    expect(mocks.state.toggle).toHaveBeenCalledExactlyOnceWith(category);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Plan:|Create task/)).not.toBeInTheDocument();
   });
-  it("opens the existing planner for confirmation and preserves the selected category", async () => {
-    render(<CompanionWellbeing {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Soul" }));
-    fireEvent.click(screen.getByRole("button", { name: "Plan: Notice something you appreciate" }));
-    expect(mocks.navigate).toHaveBeenCalledWith("/journeys", { state: { journeysCreateQuestRequest: { id: expect.any(String), prefill: { title: "Notice something you appreciate", durationMinutes: 2, category: "soul" } } } });
-    await screen.findByText("Play companion moment");
-  });
-  it("never auto-plays a video that finishes preparing later", async () => {
-    vi.useFakeTimers();
-    mocks.invoke.mockResolvedValueOnce({ data: { clip: { status: "queued", video_url: null } } }).mockResolvedValue(ready);
-    render(<CompanionWellbeing {...props} />);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mind" })));
-    expect(screen.getByText(/Preparing this form/)).toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTime(8000));
-    expect(screen.getByText("Play companion moment")).toBeInTheDocument();
-    expect(props.onPlay).not.toHaveBeenCalled();
-    expect(mocks.invoke.mock.calls[1][1].body.action).toBe("status");
-  });
-  it("requires explicit Play when reduced motion is enabled", async () => {
-    render(<CompanionWellbeing {...props} prefersReducedMotion />);
-    fireEvent.click(screen.getByRole("button", { name: "Body" }));
-    fireEvent.click(await screen.findByText("Play companion moment"));
-    expect(props.onPlay).toHaveBeenCalledTimes(1);
-  });
-  it("ignores stale responses after the companion changes", async () => {
-    let resolve!: (value: typeof ready) => void;
-    mocks.invoke.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
-    const view = render(<CompanionWellbeing {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
-    view.rerender(<CompanionWellbeing {...props} sourceImageUrl="new.png" currentStage={13} />);
-    await act(async () => resolve(ready));
-    expect(props.onPlay).not.toHaveBeenCalled();
-    expect(screen.queryByText("Play companion moment")).not.toBeInTheDocument();
-  });
-  it("ignores a pending response when the user navigates away", async () => {
-    let resolve!: (value: typeof ready) => void;
-    mocks.invoke.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
-    const view = render(<CompanionWellbeing {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
-    view.rerender(<CompanionWellbeing {...props} isVisible={false} />);
-    await act(async () => resolve(ready));
+  it.each(["mind", "body", "soul"] as WellbeingCategory[])("crosses out only the completed %s activity and restores it on reopening", category => {
+    const option = currentOption(category);
+    let view = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: option.label }));
+    fireEvent.click(screen.getByRole("button", { name: `Check off: ${option.suggestions[1].title}` }));
+    mocks.state.checked = { [category]: true }; mocks.state.pending = { [category]: true };
     view.rerender(<CompanionWellbeing {...props} />);
-    expect(props.onPlay).not.toHaveBeenCalled();
+    expect(screen.getByText(option.suggestions[1].title)).not.toHaveClass("line-through");
+    mocks.state.pending = {}; view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.getByText(option.suggestions[1].title)).toHaveClass("line-through");
+    expect(screen.getByText(option.suggestions[0].title)).not.toHaveClass("line-through");
+    expect(screen.getByText(option.suggestions[2].title)).not.toHaveClass("line-through");
+    view.unmount(); view = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: option.label }));
+    expect(screen.getByRole("button", { name: `Completed: ${option.suggestions[1].title}` })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: `Undo ${option.label} check-off` }));
+    mocks.state.checked = {}; view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.getByText(option.suggestions[1].title)).not.toHaveClass("line-through");
   });
-  it("leaves activities usable if the video service is unavailable", async () => {
-    mocks.invoke.mockResolvedValue({ error: new Error("offline") });
+  it("does not strike through failed saves, yesterday's choice, or another account's choice", () => {
+    const title = currentOption("mind").suggestions[2].title;
+    const view = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    fireEvent.click(screen.getByRole("button", { name: `Check off: ${title}` }));
+    mocks.state.errors = { mind: "Couldn't save. Tap again to retry." };
+    view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.queryByText(title)).not.toHaveClass("line-through");
+    mocks.state.checked = { mind: true }; mocks.state.day = "2026-10-22";
+    view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.queryByRole("button", {name: /^Completed:/})).not.toBeInTheDocument();
+    mocks.state.day = "2026-10-21"; mocks.user = { id: "user-2" };
+    view.rerender(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    expect(screen.queryByRole("button", {name: /^Completed:/})).not.toBeInTheDocument();
+  });
+
+  it("changes all three activities on the next mission day without changing layout", () => {
+    const view = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    const today = screen.getAllByRole("button", { name: /^Check off:/ }).map(el => el.getAttribute("aria-label"));
+    view.unmount();
+    const next = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    expect(screen.getAllByRole("button", { name: /^Check off:/ }).map(el => el.getAttribute("aria-label"))).toEqual(today);
+    mocks.state.day = "2026-10-22";
+    next.rerender(<CompanionWellbeing {...props} />);
+    const tomorrow = screen.getAllByRole("button", { name: /^Check off:/ });
+    expect(tomorrow).toHaveLength(3);
+    expect(tomorrow.every(el => !today.includes(el.getAttribute("aria-label")))).toBe(true);
+    expect(mocks.state.toggle).not.toHaveBeenCalled();
+  });
+  it("keeps a completed activity from the old static list visible today", () => {
+    const daily = currentOption("mind").suggestions;
+    const legacy = WELLBEING_OPTIONS.mind.suggestions.find(idea => !daily.some(item => item.title === idea.title))!;
+    localStorage.setItem("cosmiq-care-choices:user-1", JSON.stringify({day: mocks.state.day, titles: {mind: legacy.title}}));
+    mocks.state.checked = {mind: true};
+    const view = render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", {name: "Mind"}));
+    expect(screen.getByRole("button", {name: `Completed: ${legacy.title}`})).toBeDisabled();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    mocks.state.day = "2026-10-22"; mocks.state.checked = {};
+    view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.queryByRole("button", {name: /^Completed:/})).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", {name: /^Check off:/}).every(el => !el.hasAttribute("disabled"))).toBe(true);
+  });
+  it("has one category row, switches suggestions, and closes from the X or selected tab", () => {
     render(<CompanionWellbeing {...props} />);
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    expect(screen.getByRole("button", { name: "Mind" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
     fireEvent.click(screen.getByRole("button", { name: "Soul" }));
-    expect(await screen.findByText(/Couldn't check video preparation/)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^Plan:/ })).toHaveLength(3);
+    expect(screen.queryByText("Learn one small new thing")).not.toBeInTheDocument();
+    expect(screen.getByText(currentOption("soul").suggestions[0].title)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close ideas" }));
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Body" }));
+    fireEvent.click(screen.getByRole("button", { name: "Body" }));
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(mocks.state.toggle).not.toHaveBeenCalled();
   });
-  it("does not request any videos before hatching", () => {
-    render(<CompanionWellbeing {...props} currentStage={0} />);
-    expect(screen.queryByRole("button", { name: "Mind" })).not.toBeInTheDocument();
-    expect(mocks.invoke).not.toHaveBeenCalled();
-  });
-  it("shows not-generated and portrait-pending states without a playback error", async () => {
-    mocks.invoke.mockResolvedValueOnce({ data: { clip: null }, error: null })
-      .mockResolvedValueOnce({ data: { clip: { status: "awaiting_portrait", video_url: null } }, error: null });
+  it("prevents accidental undo through an activity and provides an explicit undo action", () => {
+    mocks.state.checked = { mind: true };
     render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Mind completed for today");
+    screen.getAllByRole("button", { name: /^Check off:/ }).forEach(button => {
+      expect(button).toBeDisabled(); fireEvent.click(button);
+    });
+    expect(mocks.state.toggle).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Undo Mind check-off" }));
+    expect(mocks.state.toggle).toHaveBeenCalledExactlyOnceWith("mind");
+  });
+  it("blocks repeat completion while saving but still allows other categories", () => {
+    mocks.state.pending = { mind: true }; mocks.state.errors = { body: "Couldn't save. Tap again to retry." };
+    render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mind" }));
+    screen.getAllByRole("button", { name: /^Check off:/ }).forEach(button => expect(button).toBeDisabled());
+    expect(screen.getByRole("status")).toHaveTextContent("Saving check-off");
+    fireEvent.click(screen.getByRole("button", { name: "Body" }));
+    expect(screen.getByRole("button", { name: `Check off: ${currentOption("body").suggestions[0].title}` })).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Tap again to retry");
+  });
+  it("lets players browse after a load error but never overwrites unknown saved state", () => {
+    mocks.state.loadError = true;
+    render(<CompanionWellbeing {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Body" }));
+    screen.getAllByRole("button", { name: /^Check off:/ }).forEach(button => expect(button).toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Retry" })); expect(mocks.state.retry).toHaveBeenCalledOnce();
+    expect(mocks.state.toggle).not.toHaveBeenCalled();
+  });
+  it("disables actions while hidden and hides them for eggs or signed-out users", () => {
+    const view = render(<CompanionWellbeing {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "Soul" }));
-    expect(await screen.findByText(/hasn’t been prepared/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Prepare video" }));
-    expect(await screen.findByText(/portrait is still preparing/)).toBeInTheDocument();
-    expect(screen.queryByText(/Couldn't load/)).not.toBeInTheDocument();
-    expect(props.onPlay).not.toHaveBeenCalled();
+    view.rerender(<CompanionWellbeing {...props} isVisible={false} />);
+    expect(screen.getAllByRole("button").every(el => el.hasAttribute("disabled"))).toBe(true);
+    view.rerender(<CompanionWellbeing {...props} currentStage={0} />);
+    expect(screen.queryByRole("region", { name: "Mind Body Soul" })).not.toBeInTheDocument();
+    mocks.user = null; view.rerender(<CompanionWellbeing {...props} />);
+    expect(screen.queryByRole("region", { name: "Mind Body Soul" })).not.toBeInTheDocument();
   });
 });

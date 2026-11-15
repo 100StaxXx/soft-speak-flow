@@ -195,13 +195,16 @@ vi.mock("@/components/AddQuestSheet", () => ({
   AddQuestSheet: ({
     open,
     onAdd,
+    prefillDraft,
   }: {
     open: boolean;
     onAdd: (data: unknown) => Promise<void>;
+    prefillDraft?: { creationSource?: string };
   }) =>
     open ? (
       <button
         type="button"
+        data-testid={prefillDraft?.creationSource === "inbox" ? "inbox-draft" : "quest-draft"}
         onClick={() => {
           void onAdd({
             text: "Draft roadmap",
@@ -518,12 +521,13 @@ vi.mock("@/hooks/useJourneysLayoutMode", () => ({
 }));
 
 vi.mock("@/utils/platformTargets", () => ({
+  isNativeIOS: () => false,
   isMacDesignedForIPadIOSApp: () => false,
   isMacSession: () => false,
 }));
 
 const LocationProbe = () => { const location = useLocation(); return <span data-testid="location">{location.pathname}{location.search}</span>; };
-const renderJourneys = (initialEntry = "/journeys") => {
+const renderJourneys = (initialEntry: string | { pathname: string; state: unknown } = "/journeys") => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -542,7 +546,15 @@ const renderJourneys = (initialEntry = "/journeys") => {
 };
 
 describe("Journeys inbox integration", () => {
+  it("preserves the inbox destination from the Goals action", async () => {
+    renderJourneys({ pathname: "/journeys", state: {
+      journeysCreateQuestRequest: { id: "inbox-draft-request", destination: "inbox" },
+    } });
+    expect(await screen.findByTestId("inbox-draft")).toBeInTheDocument();
+  });
   beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
     mocks.inboxTasks = [];
     mocks.dailyTasks = [
       {

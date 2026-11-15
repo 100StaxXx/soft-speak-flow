@@ -1,3 +1,4 @@
+import { COSMIQ_PEP_TALK_CACHE_VERSION } from "@/lib/pepTalkContent";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -41,11 +42,13 @@ const Search = () => {
   });
 
   const { data: featuredPepTalks, isLoading: pepTalksLoading } = useQuery({
-    queryKey: ["featured-pep-talks"],
+    queryKey: ["featured-pep-talks", COSMIQ_PEP_TALK_CACHE_VERSION],
     queryFn: async () => {
       const { data } = await supabase
         .from("pep_talks")
         .select("id, title, category, description")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .order("created_at", { ascending: false })
         .limit(3);
       return data || [];

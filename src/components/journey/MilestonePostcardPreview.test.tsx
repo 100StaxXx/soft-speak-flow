@@ -38,14 +38,16 @@ describe("MilestonePostcardPreview", () => {
       />,
     );
 
-    expect(container.firstElementChild).toHaveClass("no-text-select", "text-white");
+    expect(container.firstElementChild).toHaveClass("no-text-select", "text-white", "from-slate-900");
+    expect(screen.getByText("First Light")).toBeInTheDocument();
+    expect(screen.queryByText(/Chapter 1/)).not.toBeInTheDocument();
 
     const narrative = screen.getByText(
       "Your companion senses adventure on the horizon. Each step forward reveals more of your cosmic tale.",
     );
 
     expect(narrative).toHaveClass("text-white/95", "font-medium");
-    expect(narrative.parentElement).toHaveClass("bg-slate-950/65", "border-white/10");
-    expect(screen.getByText("Progress to unlock")).toHaveClass("text-white/75");
+    expect(narrative.parentElement).toHaveClass("bg-slate-950", "border-white/10");
+    expect(screen.getByText("Progress to unlock")).toHaveClass("text-slate-300");
   });
 });

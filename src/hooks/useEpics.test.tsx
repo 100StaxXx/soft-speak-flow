@@ -1,3 +1,4 @@
+import { milestoneCelebrations } from "@/lib/milestoneCelebrations";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -90,7 +91,7 @@ vi.mock("@/hooks/useXPRewards", () => ({
 
 vi.mock("@/hooks/useAIInteractionTracker", () => ({
   useAIInteractionTracker: () => ({
-    trackEpicOutcome: vi.fn(),
+    trackEpicOutcome: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -225,6 +226,7 @@ const createDefaultSupabaseTableMock = () => {
 describe("useEpics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(milestoneCelebrations, "enqueue").mockImplementation(() => {});
     mocks.shouldQueueWrites = false;
     mocks.loadLocalEpicsMock.mockResolvedValue([]);
     mocks.queueActionMock.mockResolvedValue(undefined);
@@ -266,6 +268,30 @@ describe("useEpics", () => {
       data: [],
       error: null,
     });
+  });
+
+  it.each(["online", "offline", "remote-failure"])("celebrates a completed campaign only after confirmed persistence: %s", async (mode) => {
+    const campaign = { id: "celebrated", user_id: "user-1", title: "Read every day", status: "active", xp_reward: 140, epic_habits: [], target_days: 14, start_date: "2026-02-10", created_at: "2026-02-10T00:00:00Z" };
+    mocks.loadLocalEpicsMock.mockResolvedValue([campaign]);
+    mocks.warmEpicsQueryFromRemoteMock.mockImplementation(async (client: QueryClient, userId: string) => {
+      client.setQueryData(["epics", userId], [campaign]); return [campaign];
+    });
+    mocks.shouldQueueWrites = mode === "offline";
+    const terminal = vi.fn().mockResolvedValue({error: mode === "remote-failure" ? new Error("offline") : null});
+    mocks.fromMock.mockImplementation(() => ({ ...createDefaultSupabaseTableMock(), update: vi.fn(() => ({eq: vi.fn(() => ({eq: terminal}))})) }));
+    const { result } = renderHook(() => useEpics(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.activeEpics).toHaveLength(1));
+    await act(async () => {
+      await new Promise<void>((resolve, reject) => result.current.updateEpicStatus(
+        { epicId: "celebrated", status: "completed" }, { onSuccess: () => resolve(), onError: reject },
+      ));
+    });
+    if (mode === "online") {
+      expect(milestoneCelebrations.enqueue).toHaveBeenCalledWith(expect.objectContaining({ kind: "campaign", title: campaign.title, userId: "user-1" }));
+    } else {
+      expect(milestoneCelebrations.enqueue).not.toHaveBeenCalled();
+      expect(mocks.toastMock).toHaveBeenCalledWith("Campaign completed offline", expect.anything());
+    }
   });
 
   it("does not fetch epics when disabled", () => {
@@ -969,7 +995,7 @@ describe("useEpics", () => {
     );
   });
 
-  it("shifts a new campaign ritual away from active campaign time conflicts", async () => {
+  it.each([{preserve:false,time:"08:00",expected:"08:30"},{preserve:true,time:"08:00",expected:"08:00"},{preserve:true,time:null,expected:null}])("respects schedule review ($preserve, $time) while retaining legacy conflict adjustment", async ({preserve,time,expected}) => {
     mocks.loadLocalEpicsMock.mockResolvedValue([
       {
         ...buildActiveEpic("epic-existing"),
@@ -1040,7 +1066,8 @@ describe("useEpics", () => {
 
     await act(async () => {
       await result.current.createEpic({
-        title: "Second Morning Campaign",
+        title: `Second Morning Campaign ${preserve}-${time}`,
+        preserveReviewedTimes: preserve,
         target_days: 14,
         habits: [
           {
@@ -1048,7 +1075,7 @@ describe("useEpics", () => {
             difficulty: "medium",
             frequency: "daily",
             custom_days: [0, 1, 2, 3, 4, 5, 6],
-            preferred_time: "08:00",
+            preferred_time: time,
             estimated_minutes: 30,
           },
         ],
@@ -1058,14 +1085,14 @@ describe("useEpics", () => {
     expect(habitsInsertMock).toHaveBeenCalledWith(expect.arrayContaining([
       expect.objectContaining({
         title: "New morning focus",
-        preferred_time: "08:30",
+        preferred_time: expected,
       }),
     ]));
     expect(dailyTasksUpsertMock).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
           task_text: "New morning focus",
-          scheduled_time: "08:30",
+          scheduled_time: expected,
           estimated_duration: 30,
         }),
       ]),
@@ -1174,6 +1201,9 @@ describe("useEpics", () => {
   });
 
   it("computes a local end date before inserting a newly created campaign", async () => {
+    vi.useFakeTimers({toFake:["Date"]});
+    vi.setSystemTime(new Date(2026, 9, 28, 21, 30));
+    try {
     const habitsInsertMock = vi.fn().mockResolvedValue({ error: null });
     const epicsInsertMock = vi.fn().mockResolvedValue({ error: null });
     const linksInsertMock = vi.fn().mockResolvedValue({ error: null });
@@ -1223,9 +1253,10 @@ describe("useEpics", () => {
       await result.current.createEpic({
         title: "Date Locked",
         target_days: 14,
+        milestones:[{ title:"Four sessions",description:"Practice",target_date:"2026-11-10",milestone_percent:100,is_postcard_milestone:false,rule:{ritualIds:["morning"],sessionTarget:4,doneWhen:"Complete four sessions"}}],
         habits: [
           {
-            title: "Morning focus",
+            draftId:"morning", title: "Morning focus",
             difficulty: "easy",
             frequency: "daily",
             custom_days: [1, 2, 3, 4, 5],
@@ -1236,8 +1267,12 @@ describe("useEpics", () => {
 
     const insertedEpic = epicsInsertMock.mock.calls[0]?.[0];
 
+    expect(linksInsertMock).toHaveBeenCalledWith([expect.objectContaining({
+      title: "Four sessions", linked_habit_ids:[habitsInsertMock.mock.calls[0][0][0].id],
+      done_when:"Complete four sessions", target_value:4, auto_complete:true, measure_kind:"ritual_completions",
+    })]);
     expect(insertedEpic).toEqual(expect.objectContaining({
-      start_date: expect.any(String),
+      start_date: "2026-10-28",
       end_date: expect.any(String),
       target_days: 14,
     }));
@@ -1261,6 +1296,7 @@ describe("useEpics", () => {
         onConflict: "user_id,task_date,habit_source_id",
       }),
     );
+    } finally { vi.useRealTimers(); }
   });
 
   it("persists shared-epic visibility when campaign creation requests a public invite flow", async () => {
@@ -1835,7 +1871,7 @@ describe("useEpics", () => {
       .toBeLessThan(deleteHabitsInMock.mock.invocationCallOrder[0]);
   });
 
-  it("reuses remembered campaign ids on retry after a failed create confirmation", async () => {
+  it.each([false, true])("reuses remembered campaign ids and honors corrected reviewed times on retry (reviewed: %s)", async (reviewed) => {
     const habitsInsertMock = vi.fn().mockResolvedValue({ error: null });
     const habitsUpsertMock = vi.fn().mockResolvedValue({ error: null });
     const epicsInsertMock = vi.fn().mockResolvedValueOnce({
@@ -1897,11 +1933,13 @@ describe("useEpics", () => {
     });
 
     const input = {
-      title: "Retry Idempotent Campaign",
+      title: `Retry Idempotent Campaign ${reviewed}`,
+      preserveReviewedTimes: reviewed,
       target_days: 14,
       habits: [
         {
           title: "Retry focus ritual",
+          preferred_time: "08:00",
           difficulty: "easy",
           frequency: "daily",
           custom_days: [1, 2, 3, 4, 5],
@@ -1918,10 +1956,12 @@ describe("useEpics", () => {
     const firstHabitPayload = habitsInsertMock.mock.calls[0]?.[0];
     const firstEpicPayload = epicsInsertMock.mock.calls[0]?.[0];
 
+    if (reviewed) input.habits[0].preferred_time = "10:15";
     await act(async () => {
       await result.current.createEpic(input);
     });
 
+    expect(habitsUpsertMock.mock.calls[0]?.[0]?.[0]?.preferred_time).toBe(reviewed ? "10:15" : "08:00");
     expect(habitsInsertMock).toHaveBeenCalledTimes(1);
     expect(epicsInsertMock).toHaveBeenCalledTimes(1);
     expect(habitsUpsertMock).toHaveBeenCalledTimes(1);
@@ -2809,7 +2849,7 @@ describe("useEpics", () => {
     expect(mocks.dispatchPlannerSyncFinishedMock).toHaveBeenCalled();
   });
 
-  it("creates a campaign ritual locally, syncs it remotely, and updates the cached epics immediately", async () => {
+  it.each(["19:00", null])("creates a campaign ritual with preferred time %s and preserves it locally and remotely", async (preferredTime) => {
     let localHabits: Array<Record<string, unknown>> = [];
     let localEpicHabits: Array<{ id: string; epic_id: string; habit_id: string }> = [];
     const baseEpic = {
@@ -2893,7 +2933,7 @@ describe("useEpics", () => {
         difficulty: "easy",
         frequency: "daily",
         customDays: [0, 1, 2, 3, 4, 5, 6],
-        preferredTime: "19:00",
+        preferredTime,
         estimatedMinutes: 30,
       });
     });
@@ -2905,7 +2945,7 @@ describe("useEpics", () => {
       expect.objectContaining({
         title: "Evening Walk",
         frequency: "daily",
-        preferred_time: "19:00",
+        preferred_time: preferredTime,
         estimated_minutes: 30,
       }),
     );
@@ -2914,7 +2954,7 @@ describe("useEpics", () => {
       expect.arrayContaining([
         expect.objectContaining({
           task_text: "Evening Walk",
-          scheduled_time: "19:00",
+          scheduled_time: preferredTime,
           estimated_duration: 30,
           habit_source_id: expect.any(String),
           epic_id: "epic-1",
@@ -2925,7 +2965,7 @@ describe("useEpics", () => {
       expect.arrayContaining([
         expect.objectContaining({
           task_text: "Evening Walk",
-          scheduled_time: "19:00",
+          scheduled_time: preferredTime,
           estimated_duration: 30,
           habit_source_id: expect.any(String),
           epic_id: "epic-1",

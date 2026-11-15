@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   awardDisciplineForHabitCompletionMock: vi.fn(),
   invalidateQueriesMock: vi.fn().mockResolvedValue(undefined),
   loggerErrorMock: vi.fn(),
+  isAwardPending: false,
+  hasCompanion: true,
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -34,13 +36,14 @@ vi.mock("./useAuth", () => ({
 
 vi.mock("./useCompanion", () => ({
   useCompanion: () => ({
-    companion: {
+    companion: mocks.hasCompanion ? {
       id: "companion-1",
+      user_id: "user-1",
       current_stage: 1,
       current_xp: 100,
-    },
+    } : null,
     awardXP: {
-      isPending: false,
+      isPending: mocks.isAwardPending,
       mutate: mocks.awardXPMutateMock,
       mutateAsync: mocks.awardXPMutateAsyncMock,
     },
@@ -50,6 +53,7 @@ vi.mock("./useCompanion", () => ({
     CHECK_IN: 4,
     STREAK_MILESTONE: 15,
     PEP_TALK_LISTEN: 8,
+    ALL_HABITS_COMPLETE: 20,
   },
 }));
 
@@ -111,12 +115,14 @@ const createWrapper = () => {
 
 describe("useXPRewards discipline rebalance", () => {
   beforeEach(() => {
+    mocks.isAwardPending = false;
+    mocks.hasCompanion = true;
     mocks.rpcMock.mockReset();
     mocks.rpcMock.mockResolvedValue({ error: null });
     mocks.fromMock.mockReset();
     mocks.showXPToastMock.mockClear();
     mocks.awardXPMutateMock.mockClear();
-    mocks.awardXPMutateAsyncMock.mockClear();
+    mocks.awardXPMutateAsyncMock.mockReset();
     mocks.updateWisdomFromLearningMock.mockClear();
     mocks.awardWisdomForHabitLearningMock.mockClear();
     mocks.awardAlignmentForMorningCheckInMock.mockClear();
@@ -188,6 +194,11 @@ describe("useXPRewards discipline rebalance", () => {
       date: "2026-03-28",
     });
     expect(mocks.updateWisdomFromLearningMock).not.toHaveBeenCalled();
+    expect(mocks.awardXPMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "habit_complete",
+      metadata: { habit_id: "habit-1", local_date: "2026-03-28" },
+      idempotencyKey: "habit:habit-1:2026-03-28",
+    }));
   });
 
   it("routes evening reflections through tracked alignment awards", async () => {
@@ -271,7 +282,62 @@ describe("useXPRewards discipline rebalance", () => {
       ).rejects.toThrow(xpError.message);
     });
 
-    expect(mocks.showXPToastMock).toHaveBeenCalledWith(8, "Mission Complete!");
+    expect(mocks.showXPToastMock).not.toHaveBeenCalled();
     expect(mocks.loggerErrorMock).toHaveBeenCalledWith("Error awarding custom XP:", xpError);
+  });
+
+  it("toasts the confirmed reward rather than a requested amount reduced by a cap", async () => {
+    mocks.awardXPMutateAsyncMock.mockResolvedValueOnce({ xpAwarded: 6 });
+    const { result } = renderHook(() => useXPRewards(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.awardCustomXP(22, "task_complete", "Quest complete", { task_id: "task-1" });
+    });
+    expect(mocks.showXPToastMock).toHaveBeenCalledWith(6, "Quest complete");
+    expect(mocks.showXPToastMock).not.toHaveBeenCalledWith(22, expect.anything());
+  });
+
+  it("does not drop a completion while another award is pending or the companion cache is cold", async () => {
+    mocks.isAwardPending = true;
+    mocks.hasCompanion = false;
+    mocks.awardXPMutateAsyncMock.mockResolvedValue({ xpAwarded: 0 });
+    const { result } = renderHook(() => useXPRewards(), { wrapper: createWrapper() });
+    await act(async () => {
+      await result.current.awardCustomXP(14, "habit_complete", "Habit complete",
+        { habit_id: "habit-1", local_date: "2026-10-03" }, "habit:habit-1:2026-10-03");
+    });
+    expect(mocks.awardXPMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "habit_complete", idempotencyKey: "habit:habit-1:2026-10-03",
+    }));
+    expect(mocks.showXPToastMock).not.toHaveBeenCalled();
+  });
+
+  it("binds the all-habits bonus to a local reward date", async () => {
+    mocks.awardXPMutateAsyncMock.mockResolvedValue({ xpAwarded: 0 });
+    const { result } = renderHook(() => useXPRewards(), { wrapper: createWrapper() });
+    await act(async () => { await result.current.awardAllHabitsComplete(); });
+    const call = mocks.awardXPMutateAsyncMock.mock.calls[0][0];
+    expect(call.eventType).toBe("all_habits_complete");
+    expect(call.metadata.local_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(call.idempotencyKey).toBe(`all-habits:${call.metadata.local_date}`);
+    expect(mocks.showXPToastMock).not.toHaveBeenCalled();
+  });
+
+  it("binds milestone and phase claims to their persisted completion identities", async () => {
+    mocks.awardXPMutateAsyncMock.mockResolvedValue({ xpAwarded: 0 });
+    const { result } = renderHook(() => useXPRewards(), { wrapper: createWrapper() });
+    await act(async () => {
+      result.current.awardMilestoneComplete("milestone-1", true);
+      result.current.awardPhaseComplete("campaign-1", "Foundations");
+    });
+    expect(mocks.awardXPMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "postcard_milestone",
+      metadata: { milestone_id: "milestone-1" },
+      idempotencyKey: "milestone:milestone-1",
+    }));
+    expect(mocks.awardXPMutateAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "phase_complete",
+      metadata: { epic_id: "campaign-1", phaseName: "Foundations" },
+      idempotencyKey: "phase_complete:campaign-1:Foundations",
+    }));
   });
 });

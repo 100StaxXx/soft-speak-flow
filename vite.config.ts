@@ -484,6 +484,9 @@ export default defineConfig(({ command, mode }) => {
     },
     build: {
       target: 'esnext',
+      // CSS must target actual WKWebView support, not esnext: otherwise the
+      // minifier removes -webkit-user-select and iPhone long-press selects UI.
+      cssTarget: ['safari16', 'chrome107', 'edge107', 'firefox104'],
       minify: 'esbuild', // 3-5x faster than terser
       cssMinify: 'lightningcss',
       rollupOptions: {

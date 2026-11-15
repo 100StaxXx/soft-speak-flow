@@ -1,0 +1,56 @@
+.cosmiq-puzzle{display:flex;flex:1;flex-direction:column;min-height:0;gap:10px;padding:12px;background:radial-gradient(ellipse at 10% 10%,#28486480,transparent 60%),#0b1222;position:relative}
+.word-connect{background:radial-gradient(ellipse at 85% 30%,#4a356d80,transparent 65%),#101325}
+.number-merge{background:radial-gradient(ellipse at 15% 20%,#195e5660,transparent 65%),#0b1722}
+.puzzle-score{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-shrink:0;padding:12px 16px;border:1px solid #b9cbff30;border-radius:16px;background:#ffffff06;font-size:11px;letter-spacing:.12em;color:#b7c5e0}
+.puzzle-score strong{display:block;font-size:24px;letter-spacing:-.02em;color:#fff;font-variant-numeric:tabular-nums}
+.puzzle-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:6px 2px 12px;text-align:center}
+.puzzle-eyebrow{font-size:10px;letter-spacing:.16em;color:#9edbe7;margin:8px auto 14px}
+.word-clue{font-size:clamp(18px,5vw,25px);line-height:1.3;max-width:380px;margin:18px auto;color:#f3e8cb}
+.word-slots{display:flex;justify-content:center;gap:5px;margin:20px 0}
+.word-slots span{width:clamp(32px,10vw,46px);height:48px;display:grid;place-items:center;border-bottom:2px solid #f0d7a9;color:#fff4d9;font-size:24px;font-weight:700;background:#ffffff05;border-radius:8px 8px 0 0}
+.word-message{min-height:40px;font-size:13px;color:#c5d9ee;line-height:1.5;margin:8px 0}
+.word-rack{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;max-width:360px;margin:24px auto}
+.word-tile{min-width:44px;width:48px;height:52px;display:grid;place-items:center;border-radius:15px;border:1px solid #a6bbdd80;background:linear-gradient(140deg,#344769,#1c2b46);box-shadow:0 4px 0 #070e1d,inset 0 1px #ffffff30;color:#eff7ff;font-size:24px;font-weight:700;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .12s,box-shadow .12s}
+.word-tile[aria-pressed=true]{background:#e3c291;color:#231c33;box-shadow:0 2px 0 #93754b,inset 0 1px #fff6;border-color:#ffe1b5}
+.word-ring{position:relative;isolation:isolate;width:min(280px,100%);aspect-ratio:1;margin:10px auto;touch-action:none;border:1px solid #a591dc30;border-radius:50%;background:radial-gradient(circle,#7861b130,#2c244a18 65%,#967be220)}
+.word-ring .word-tile{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:52px;height:52px;touch-action:none}
+.word-connections{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
+.word-connections polyline{fill:none;stroke:#dfba83;stroke-width:7;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
+.word-selection{height:38px;color:#f5d5a4;letter-spacing:.14em;font-size:22px;font-weight:700}
+.word-targets{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:400px;margin:auto}
+.word-targets>div{padding:8px 13px;border:1px solid #a79acb50;border-radius:10px;color:#c7bcdc;letter-spacing:.15em;background:#ffffff06;min-height:38px}
+.word-targets .word-found{border-color:#8bdcc280;color:#b7f5d9;background:#78d6b518}
+.puzzle-actions{display:flex;justify-content:center;gap:10px;margin:15px auto;max-width:360px}
+.puzzle-actions button,.puzzle-primary,.merge-controls button{min-height:48px;border:1px solid #aec4e14d;border-radius:13px;background:#ffffff0b;padding:10px 16px;font-weight:650;touch-action:manipulation}
+.puzzle-actions .puzzle-primary,.puzzle-primary{background:linear-gradient(125deg,#9ce5dc,#bfb7f2);color:#182239;border:0}
+.puzzle-actions button:disabled{opacity:.4}
+.puzzle-hint{font-size:12px;line-height:1.6;color:#a5b6cf;max-width:350px;margin:12px auto}
+.word-board-complete{padding:32px 10px}.word-board-complete>span{font-size:48px;color:#e6c48f}.word-board-complete h3{font-size:22px;color:#c7f4e2;margin:10px}.word-board-complete p{font-size:14px;color:#b8c7d8;margin-bottom:22px}
+.merge-board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:7px;width:min(380px,100%);aspect-ratio:1;padding:9px;margin:10px auto;border-radius:20px;border:1px solid #b7e5e735;background:#050f1ac9;touch-action:none;user-select:none;-webkit-user-select:none;box-shadow:inset 0 1px #ffffff15,0 15px 30px #0003}
+.merge-cell{display:grid;place-items:center;min-width:0;border-radius:12px;background:linear-gradient(145deg,hsl(var(--tile-hue) 40% 36%),hsl(var(--tile-hue) 40% 23%));color:#fff;font-size:clamp(18px,6vw,29px);font-weight:750;box-shadow:inset 0 1px #ffffff40;border:1px solid #ffffff20;font-variant-numeric:tabular-nums}
+.merge-cell[data-value="0"]{background:#192b3a85;box-shadow:none;border-color:#ffffff08}.merge-cell span{animation:merge-appear .14s ease-out}
+.merge-controls{display:flex;justify-content:center;gap:10px;margin:15px auto}.merge-controls button{width:50px;font-size:22px;color:#b3eddb;padding:4px}
+@keyframes merge-appear{from{opacity:.65;transform:scale(.9)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.merge-cell span{animation:none}.word-tile{transition:none}}
+@media(max-height:650px){.cosmiq-puzzle{padding:8px;gap:6px}.puzzle-score{padding:6px 12px}.word-ring{width:230px}.word-message{min-height:24px}.word-clue{margin:10px auto}.merge-board{max-width:280px}}
+
+/* Size the play area against its actual encounter container, including small phones. */
+.cosmiq-puzzle{container-type:size;container-name:puzzle}
+@container puzzle (max-height:650px){
+  .puzzle-score{padding:6px 12px;min-height:38px}
+  .puzzle-score>span{display:flex;align-items:center;gap:8px}
+  .puzzle-score strong{font-size:21px}
+  .puzzle-eyebrow,.puzzle-hint{display:none}
+  .puzzle-scroll{padding:0 2px}
+  .word-message{min-height:20px;font-size:12px;line-height:1.4;margin:5px 0}
+  .word-selection{height:26px;font-size:19px}
+  .word-targets{gap:5px}
+  .word-targets>div{min-height:30px;padding:4px 9px;font-size:13px}
+  .word-ring{width:clamp(180px,42cqh,260px);margin:6px auto}
+  .puzzle-actions{margin:6px auto}
+  .puzzle-actions button{min-height:44px;padding:8px 14px}
+  .merge-board{width:min(100%,53cqh);margin:6px auto}
+  .merge-controls{margin:6px auto}
+  .word-clue{margin:10px auto}
+  .word-rack,.word-slots{margin:14px auto}
+}

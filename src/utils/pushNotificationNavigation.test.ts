@@ -22,7 +22,7 @@ describe("push notification navigation", () => {
         url: "https://example.com/phish",
         type: "mentor_nudge",
       }),
-    ).toBe("/companion");
+    ).toBe("/mentor");
   });
 
   it("maps Cosmiq task deep links into app routes", () => {
@@ -51,4 +51,14 @@ describe("push notification navigation", () => {
       url: "/journeys",
     });
   });
+});
+
+it('opens evening reflection directly with both current and legacy push payloads', () => {
+  expect(resolvePushNotificationDestination({type:'checkin_evening_reminder'})).toBe('/mentor?open=evening-reflection');
+  expect(resolvePushNotificationDestination({type:'checkin_evening_reminder',url:'/mentor?open=evening-reflection'})).toBe('/mentor?open=evening-reflection');
+});
+
+it('routes an Episode notification to Storybook and a companion celebration to growth', () => {
+  expect(resolvePushNotificationDestination({type:'cosmiq_episode'})).toBe('/companion?tab=stories');
+  expect(resolvePushNotificationDestination({type:'companion_celebration'})).toBe('/companion');
 });

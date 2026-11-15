@@ -28,6 +28,10 @@ describe("getEffectiveMissionDate", () => {
     expect(getEffectiveMissionDate("UTC")).toBe("2026-03-09");
   });
 
+  it("keeps midnight on the previous mission day",()=>{
+    vi.useFakeTimers();vi.setSystemTime(new Date("2026-10-28T07:30:00Z"));
+    expect(getEffectiveMissionDate("America/Los_Angeles")).toBe("2026-10-27");
+  });
   it("returns the same day at or after the 2 AM reset", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-10T02:00:00Z"));

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfile } from "@/hooks/useProfile";
 import { useAccessStatus, type AccessGateReason } from "@/hooks/useAccessStatus";
-import { Progress } from "@/components/ui/progress";
+import { RouteLoadingSkeleton } from "@/components/skeletons/RouteLoadingSkeleton";
 import { Paywall } from "@/components/Paywall";
 import { AccessCheckError } from "@/components/AccessCheckError";
 import { Button } from "@/components/ui/button";
@@ -27,10 +27,9 @@ export const ProtectedRoute = ({
 }: ProtectedRouteProps) => {
   const { user, loading: authLoading, status, recoveryIssue } = useAuth();
   const { profile, loading: profileLoading } = useProfile();
-  const { hasAccess, gateReason, loading: accessLoading, error: accessError, retry } = useAccessStatus();
+  const { hasAccess, gateReason, accessValidUntil, loading: accessLoading, error: accessError, retry } = useAccessStatus();
   const navigate = useNavigate();
   const location = useLocation();
-  const [progress, setProgress] = useState(0);
   const [authGateTimedOut, setAuthGateTimedOut] = useState(false);
   const authGateTimerRef = useRef<number | null>(null);
   const [resolvedAccessDecision, setResolvedAccessDecision] = useState<{
@@ -38,6 +37,7 @@ export const ProtectedRoute = ({
     requireAccess: boolean;
     hasAccess: boolean;
     gateReason: AccessGateReason;
+    accessValidUntil: number | null;
   } | null>(null);
   const authStatus = status ?? (authLoading ? 'loading' : user ? 'authenticated' : 'unauthenticated');
   const hasCachedUser = Boolean(user);
@@ -53,7 +53,9 @@ export const ProtectedRoute = ({
   const hasResolvedAccessForCurrentRoute = Boolean(
     userId &&
       resolvedAccessDecision?.userId === userId &&
-      resolvedAccessDecision.requireAccess === requireAccess,
+      resolvedAccessDecision.requireAccess === requireAccess &&
+      (!resolvedAccessDecision.hasAccess || resolvedAccessDecision.accessValidUntil === null ||
+        resolvedAccessDecision.accessValidUntil > Date.now()),
   );
   const effectiveAccessDecision =
     requireAccess && (accessLoading || accessError) && hasResolvedAccessForCurrentRoute && resolvedAccessDecision
@@ -89,7 +91,6 @@ export const ProtectedRoute = ({
 
   useEffect(() => {
     setAuthGateTimedOut(false);
-    setProgress(0);
     if (authGateTimerRef.current !== null) {
       window.clearTimeout(authGateTimerRef.current);
       authGateTimerRef.current = null;
@@ -109,7 +110,6 @@ export const ProtectedRoute = ({
     authGateTimerRef.current = window.setTimeout(() => {
       authGateTimerRef.current = null;
       setAuthGateTimedOut(true);
-      setProgress(100);
       console.warn("ProtectedRoute auth gate timed out; leaving loading state.", {
         authStatus,
         path: location.pathname,
@@ -137,28 +137,6 @@ export const ProtectedRoute = ({
     }
   }, [authStatus, navigate, shouldShowAuthLoading, user]);
 
-  // Animate progress bar while loading
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    
-    if (shouldShowGateLoading) {
-      timer = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 90) return prev;
-          return prev + Math.random() * 15;
-        });
-      }, 300);
-    } else {
-      setProgress(100);
-    }
-    
-    return () => {
-      if (timer) {
-        clearInterval(timer);
-      }
-    };
-  }, [shouldShowGateLoading]);
-
   useEffect(() => {
     if (!userId || !hasCachedUser || shouldShowAuthLoading) return;
     if (requireAccess && (accessLoading || accessError)) return;
@@ -169,16 +147,18 @@ export const ProtectedRoute = ({
           previous?.userId === userId &&
           previous.requireAccess === requireAccess &&
           previous.hasAccess === hasAccess &&
-          previous.gateReason === gateReason
+          previous.gateReason === gateReason &&
+          previous.accessValidUntil === (accessValidUntil ?? null)
         ) {
           return previous;
         }
-        return { userId, requireAccess, hasAccess, gateReason };
+        return { userId, requireAccess, hasAccess, gateReason, accessValidUntil: accessValidUntil ?? null };
       });
     }
   }, [
     accessLoading,
     accessError,
+    accessValidUntil,
     gateReason,
     hasAccess,
     hasCachedUser,
@@ -208,17 +188,16 @@ export const ProtectedRoute = ({
   if (shouldShowGateLoading) {
     if (canResumeOnboarding) return null;
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-full max-w-md px-8 space-y-4">
-          <div className="text-center space-y-2">
-            <div className="h-12 w-12 mx-auto rounded-full border-4 border-primary border-t-transparent animate-spin" />
-            <p className="text-foreground">
-              {shouldShowAuthLoading ? "Loading..." : "Checking access..."}
-            </p>
+      <div className="min-h-screen bg-background">
+        <RouteLoadingSkeleton
+          path={location.pathname}
+          label={shouldShowAuthLoading ? "Loading..." : "Checking access..."}
+        />
+        {shouldShowAuthLoading && (
+          <div className="fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] flex justify-center">
+            <Button variant="outline" onClick={returnToSignIn}>Back to sign in</Button>
           </div>
-          <Progress value={progress} className="w-full" />
-          {shouldShowAuthLoading && <Button variant="ghost" className="w-full" onClick={returnToSignIn}>Back to sign in</Button>}
-        </div>
+        )}
       </div>
     );
   }

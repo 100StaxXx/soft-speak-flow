@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -93,7 +93,26 @@ describe("MorningBriefing error handling", () => {
     consoleErrorSpy.mockRestore();
   });
 
-  it("parses function failures for the toast and persistent inline error", async () => {
+  it.each(["unprepared", "prepared", "collapsed"])("opens the guide portrait from a %s briefing", async (state) => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    if (state !== "unprepared") mocks.briefing = {
+      id: "briefing-1", viewed_at: "today", dismissed_at: state === "collapsed" ? "today" : null,
+      content: "One clear step today.", inferred_goals: [], todays_focus: "Clarity", action_prompt: null,
+    };
+    render(<MorningBriefing />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand The Sage" }));
+    expect(screen.getByRole("dialog", { name: "The Sage" })).toBeInTheDocument();
+    expect(screen.getByLabelText("The Sage animated portrait")).toBeInTheDocument();
+    expect(mocks.generateBriefing).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close guide" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    if (state === "collapsed") expect(screen.queryByText("One clear step today.")).toBeNull();
+    cleanup(); pause.mockRestore(); play.mockRestore(); load.mockRestore();
+  });
+
+  it("shows one persistent error without a duplicate toast", async () => {
     const invokeError = new Error("Edge Function returned a non-2xx status code");
     const parsedError = {
       category: "http",
@@ -114,12 +133,47 @@ describe("MorningBriefing error handling", () => {
     expect(mocks.toUserFacingFunctionError).toHaveBeenCalledWith(parsedError, {
       action: "prepare your briefing",
     });
-    expect(mocks.toast).toHaveBeenCalledWith({
-      title: "Couldn't prepare briefing",
-      description: "AI service not configured",
-      variant: "destructive",
-    });
+    expect(mocks.toast).not.toHaveBeenCalled();
     expect(screen.getByText("AI service not configured")).toBeInTheDocument();
+  });
+
+  it("disables repeated attempts until the server cooldown expires, without a second alert",async()=>{
+    vi.useFakeTimers();
+    mocks.generateBriefing.mockRejectedValueOnce(new Error('limited'));
+    mocks.parseFunctionInvokeError.mockResolvedValueOnce({category:'rate_limit',status:429,retryAfterSeconds:65});
+    render(<MorningBriefing/>);
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:/prepare my briefing/i})));
+    expect(screen.getByRole('button',{name:/1:05/})).toBeDisabled();
+    fireEvent.click(screen.getByRole('button',{name:/1:05/}));
+    expect(mocks.generateBriefing).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText(/Your briefing needs a short pause/)).toHaveLength(1);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    act(()=>vi.advanceTimersByTime(65_000));
+    expect(screen.getByRole('button',{name:/prepare my briefing/i})).toBeEnabled();
+    cleanup();vi.useRealTimers();
+  });
+  it("shows a provider quota outage without a retry countdown on the installed client", async () => {
+    const actual = await vi.importActual<typeof import("@/utils/supabaseFunctionErrors")>("@/utils/supabaseFunctionErrors");
+    const message = "Briefings are unavailable because the generation service needs attention. Waiting or tapping again won't resolve this. Your saved activity is safe.";
+    const invokeError = {name:"FunctionsHttpError",context:new Response(JSON.stringify({
+      code:"BRIEFING_PROVIDER_QUOTA_UNAVAILABLE",error:message,stage:"provider",failureReason:"provider_quota_exhausted",
+    }),{status:503})};
+    mocks.generateBriefing.mockRejectedValueOnce(invokeError);
+    mocks.parseFunctionInvokeError.mockImplementationOnce(actual.parseFunctionInvokeError);
+    mocks.toUserFacingFunctionError.mockImplementationOnce(actual.toUserFacingFunctionError);
+    render(<MorningBriefing/>);
+    fireEvent.click(screen.getByRole("button",{name:/prepare my briefing/i}));
+    await waitFor(()=>expect(screen.getByText(message)).toBeInTheDocument());
+    expect(screen.queryByRole("button",{name:/try again in/i})).not.toBeInTheDocument();
+    expect(screen.queryByText(/needs a short pause/)).not.toBeInTheDocument();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.generateBriefing).toHaveBeenCalledTimes(1);
+  });
+  it("coalesces taps before the pending state can render",async()=>{
+    let resolve!:()=>void;mocks.generateBriefing.mockImplementation(()=>new Promise<void>(r=>{resolve=r;}));
+    render(<MorningBriefing/>);const button=screen.getByRole('button',{name:/prepare my briefing/i});
+    fireEvent.click(button);fireEvent.click(button);expect(mocks.generateBriefing).toHaveBeenCalledTimes(1);
+    await act(async()=>resolve());
   });
 
   it("shows a persistent load error instead of the generate action", async () => {

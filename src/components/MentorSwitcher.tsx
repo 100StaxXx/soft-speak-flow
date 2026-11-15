@@ -1,3 +1,4 @@
+import { getGuideTitle } from "@/utils/guideIntro";
 import { forwardRef, useCallback, useMemo, useState, type ButtonHTMLAttributes } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Repeat2, Sparkles } from "lucide-react";
@@ -71,8 +72,7 @@ const formatMoodLabel = (mood?: string | null): string | null => {
 };
 
 const getMentorDetail = (mentor: ActiveMentorRecord): string => {
-  if (mentor.short_title?.trim()) return mentor.short_title.trim();
-  return mentor.tone_description?.trim() || "Ready when you need a different voice.";
+  return getGuideTitle(mentor.slug, mentor.short_title?.trim() || mentor.tone_description?.trim() || "Ready when you need a different voice.");
 };
 
 const getMoodSummary = ({

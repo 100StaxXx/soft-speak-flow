@@ -1,5 +1,6 @@
+vi.mock('@/hooks/useCampaignScheduleReview',()=>({useCampaignScheduleReview:()=>({review:async (drafts:unknown[])=>drafts,checking:false,conflictDialog:null})}));
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { differenceInCalendarDays } from 'date-fns';
 
@@ -7,6 +8,7 @@ import { ACTIVE_CAMPAIGN_LIMIT_WARNING } from "@/features/epics/constants";
 import { getCompanionFrostedThemeStyle } from "@/lib/companionFrostedTheme";
 import type { CampaignBuilderDraftSnapshot } from "@/utils/creationPopupPersistence";
 import { Pathfinder } from "./Pathfinder";
+import { newManualCampaign } from "@/features/epics/manualCampaign";
 
 const expectElementToIncludeClasses = (element: HTMLElement, classes: string) => {
   for (const token of classes.split(" ").filter(Boolean)) {
@@ -16,6 +18,7 @@ const expectElementToIncludeClasses = (element: HTMLElement, classes: string) =>
 
 const mocks = vi.hoisted(() => ({
   onCreateEpic: vi.fn(),
+  saveManualCampaign: vi.fn(),
   trackInteraction: vi.fn(),
   success: vi.fn(),
   medium: vi.fn(),
@@ -46,6 +49,10 @@ const mocks = vi.hoisted(() => ({
   activeEpics: [] as Array<{ id: string; status: string }>,
   aiAtEpicLimit: false,
   schedule: null as any,
+}));
+
+vi.mock("@/hooks/useManualCampaignCreation", () => ({
+  useManualCampaignCreation: () => ({ mutateAsync: mocks.saveManualCampaign, isPending: false }),
 }));
 
 vi.mock("@/hooks/useUserAIContext", () => ({
@@ -151,7 +158,7 @@ vi.mock("@/components/JourneyWizard/TimelineView", () => ({
 }));
 
 vi.mock("@/components/JourneyWizard/AdjustmentInput", () => ({
-  AdjustmentInput: () => <div>Adjustment Input</div>,
+  AdjustmentInput: ({onSubmit}: {onSubmit: (value: string) => void}) => <button onClick={() => onSubmit("Make the schedule less aggressive")}>Adjustment Input</button>,
 }));
 
 vi.mock("./RitualEditor", () => ({
@@ -188,6 +195,8 @@ describe("Pathfinder", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
+    mocks.saveManualCampaign.mockResolvedValue({});
     mocks.onCreateEpic.mockResolvedValue(undefined);
     mocks.activeEpics = [];
     mocks.aiAtEpicLimit = false;
@@ -301,6 +310,97 @@ describe("Pathfinder", () => {
     expect(screen.getByTestId("pathfinder-progress").innerHTML).not.toContain("linear-gradient");
     expect(screen.getByTestId("pathfinder-footer")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Build My Plan/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Schedule My Own Tasks" })).toBeInTheDocument();
+    expect(screen.getByTestId("pathfinder-shell")).toHaveClass("celebration-dialog", "pathfinder-shell");
+    expect(screen.getByTestId("pathfinder-sparkles")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("keeps manual scheduling in the same dialog and carries the goal and deadline without calling AI", async () => {
+    mocks.schedule = null;
+    const onManualCreated = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<Pathfinder open userId="user-1" onOpenChange={onOpenChange} onCreateEpic={mocks.onCreateEpic} onManualCreated={onManualCreated} isCreating={false} />);
+    const manualButton = screen.getByRole("button", { name: "Schedule My Own Tasks" });
+    expect(manualButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("What's your goal?"), { target: { value: "Train for a race" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pick Deadline" }));
+    expect(screen.getByRole("button", { name: "Build My Plan" }).compareDocumentPosition(manualButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(manualButton);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("heading", { name: "Pathfinder" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Campaign name")).toHaveValue("Train for a race");
+    expect(screen.getByLabelText(/Target date/)).toHaveValue("2026-10-01");
+    expect(screen.getByRole("listitem", { name: "2. Tasks" })).toHaveAttribute("aria-current", "step");
+    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-09-27" } });
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-09-28" } });
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Easy run" } });
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "07:45" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review campaign" }));
+    expect(screen.getByRole("listitem", { name: "3. Review" })).toHaveAttribute("aria-current", "step");
+    expect(mocks.saveManualCampaign).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Create campaign" }));
+    await waitFor(() => expect(onManualCreated).toHaveBeenCalledWith("Train for a race", expect.arrayContaining([expect.objectContaining({ title: "Easy run", date: "2026-09-28", time: "07:45" })])));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(mocks.classify).not.toHaveBeenCalled();
+    expect(mocks.generateSchedule).not.toHaveBeenCalled();
+    expect(mocks.onCreateEpic).not.toHaveBeenCalled();
+  });
+
+  it("keeps chosen task times when going back and changing the shared goal or deadline", () => {
+    render(<Pathfinder open userId="user-1" onOpenChange={vi.fn()} onCreateEpic={mocks.onCreateEpic} isCreating={false} />);
+    fireEvent.change(screen.getByLabelText("What's your goal?"), { target: { value: "Write my book" } });
+    fireEvent.click(screen.getByRole("button", { name: "Schedule My Own Tasks" }));
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Outline chapter one" } });
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "18:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.change(screen.getByLabelText("What's your goal?"), { target: { value: "Finish my novel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pick Deadline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Schedule My Own Tasks" }));
+    expect(screen.getByLabelText("Campaign name")).toHaveValue("Finish my novel");
+    expect(screen.getByLabelText(/Target date/)).toHaveValue("2026-10-01");
+    expect(screen.getByLabelText("Task name")).toHaveValue("Outline chapter one");
+    expect(screen.getByLabelText("Time")).toHaveValue("18:30");
+  });
+
+  it("prevents duplicate manual saves and dismissal while saving, then preserves review on failure", async () => {
+    let rejectSave!: (reason: Error) => void;
+    mocks.saveManualCampaign.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
+    const onOpenChange = vi.fn();
+    render(<Pathfinder open userId="user-1" onOpenChange={onOpenChange} onCreateEpic={mocks.onCreateEpic} isCreating={false} />);
+    fireEvent.change(screen.getByLabelText("What's your goal?"), { target: { value: "Write a book" } });
+    fireEvent.click(screen.getByRole("button", { name: "Schedule My Own Tasks" }));
+    fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Write chapter one" } });
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "09:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review campaign" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create campaign" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create campaign" }));
+    await waitFor(() => expect(mocks.saveManualCampaign).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Close Pathfinder" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await act(async () => rejectSave(new Error("Offline, please retry")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Offline, please retry");
+    expect(screen.getByRole("button", { name: "Close Pathfinder" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create campaign" })).toBeInTheDocument();
+  });
+
+  it("restores manual task edits in Pathfinder after a saved builder session resumes", () => {
+    const manualDraft = newManualCampaign();
+    manualDraft.title = "My edited book goal";
+    manualDraft.tasks[0].title = "Write chapter two";
+    manualDraft.tasks[0].time = "19:15";
+    const resumeDraft: CampaignBuilderDraftSnapshot = {
+      version: 1, updatedAt: new Date().toISOString(), step: 'goal', goalInput: 'My book', deadline: null,
+      timelineContext: '', epicTitle: '', epicWhy: '', storyType: null, themeColor: 'nature', customHabits: [],
+      selectedTemplate: null, schedule: null, originalRituals: [], localClarificationAnswers: {}, localEpicContext: null,
+      showClarification: false, clarificationQuestions: [], manualMode: true, manualDraft,
+    };
+    render(<Pathfinder open userId="user-1" resumeDraft={resumeDraft} resumeDraftKey="restore-manual" onOpenChange={vi.fn()} onCreateEpic={mocks.onCreateEpic} isCreating={false} />);
+    expect(screen.getByLabelText("Campaign name")).toHaveValue("My edited book goal");
+    expect(screen.getByLabelText("Task name")).toHaveValue("Write chapter two");
+    expect(screen.getByLabelText("Time")).toHaveValue("19:15");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(mocks.generateSchedule).not.toHaveBeenCalled();
   });
 
   it("applies supplied companion frosted variables to the pathfinder shell", () => {
@@ -373,8 +473,8 @@ describe("Pathfinder", () => {
       type: "epic",
       epicClarifyingQuestions: [
         {
-          id: "experience_level",
-          question: "What is your current experience level?",
+          id: "exam_focus",
+          question: "Which exam section needs more practice?",
           type: "text",
           required: true,
         },
@@ -424,8 +524,11 @@ describe("Pathfinder", () => {
         options !== null && typeof options === "object" && options?.behavior === "smooth"
       ))).toBe(false);
 
+      fireEvent.change(screen.getByLabelText(/List current experience/), { target: { value: "I can study 20 minutes on weekdays and have finished module 1." } });
       fireEvent.click(screen.getByText("Pick Deadline"));
       fireEvent.click(screen.getByRole("button", { name: "Build My Plan" }));
+      expect(mocks.classify).toHaveBeenCalledWith(expect.stringContaining("20 minutes on weekdays"));
+      expect(mocks.classify).toHaveBeenCalledWith(expect.stringContaining("finished module 1"));
 
       const scrollContainer = await screen.findByTestId("pathfinder-goal-scroll-container");
       await screen.findByTestId("pathfinder-clarification-panel");
@@ -447,7 +550,7 @@ describe("Pathfinder", () => {
       fireEvent.change(goalInput, {
         target: { value: "Pass the bar exam with essays" },
       });
-      fireEvent.change(screen.getByLabelText("Answer What is your current experience level?"), {
+      fireEvent.change(screen.getByLabelText("Answer Which exam section needs more practice?"), {
         target: { value: "Some experience" },
       });
 
@@ -615,7 +718,7 @@ describe("Pathfinder", () => {
     fireEvent.click(createButton);
     fireEvent.click(createButton);
 
-    expect(mocks.onCreateEpic).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.onCreateEpic).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: /Creating/i })).toBeDisabled();
 
     resolveCreate?.();
@@ -626,7 +729,27 @@ describe("Pathfinder", () => {
     expect(mocks.clearCampaignBuilderDraftSnapshot).toHaveBeenCalledWith("user-1");
   });
 
-  it("keeps the campaign name editable without requiring a why and preserves calendar days", async () => {
+  it("preserves a suggested starter plan when adjusting and resuming the draft", async () => {
+    const draft: CampaignBuilderDraftSnapshot = {version:1,privateCampaign:true,starterPlan:true,step:'timeline',goalInput:'Improve Cosmiq',deadline:'2026-12-01',timelineContext:'Flexible draft',epicTitle:'Shape Cosmiq',epicWhy:'Polish the app',storyType:null,themeColor:'heroic',customHabits:[],selectedTemplate:null,schedule:mocks.schedule,originalRituals:mocks.schedule.rituals,localClarificationAnswers:{direction:'Polish'},localEpicContext:null,showClarification:false,clarificationQuestions:[],updatedAt:'2026-10-28T12:00:00Z'};
+    render(<Pathfinder open userId="user-1" onOpenChange={vi.fn()} onCreateEpic={mocks.onCreateEpic} isCreating={false} resumeDraft={draft} resumeDraftKey="suggested-light" />);
+    fireEvent.click(await screen.findByText('Adjustment Input'));
+    await waitFor(()=>expect(mocks.adjustSchedule).toHaveBeenCalledWith(expect.objectContaining({starterPlan:true,adjustmentRequest:'Make the schedule less aggressive'})));
+    await waitFor(()=>expect(mocks.writeCampaignBuilderDraftSnapshot).toHaveBeenCalledWith('user-1',expect.objectContaining({starterPlan:true,privateCampaign:true})));
+    await clickPathfinderButton(/Continue with this plan/i);
+    expect(screen.queryByText('Postcard Preview')).not.toBeInTheDocument();
+  });
+
+  it("keeps a suggested campaign private through review and saved draft persistence", async () => {
+    const draft: CampaignBuilderDraftSnapshot = {sourceIdeaKey:"cosmiq",version:1,privateCampaign:true,step:'review',goalInput:'Improve Cosmiq',deadline:'2026-12-01',timelineContext:'Flexible draft',epicTitle:'Shape Cosmiq',epicWhy:'Polish the app',storyType:null,themeColor:'heroic',customHabits:[],selectedTemplate:null,schedule:mocks.schedule,originalRituals:mocks.schedule.rituals,localClarificationAnswers:{direction:'Polish'},localEpicContext:null,showClarification:false,clarificationQuestions:[],updatedAt:'2026-10-28T12:00:00Z'};
+    render(<Pathfinder open userId="user-1" onOpenChange={vi.fn()} onCreateEpic={mocks.onCreateEpic} isCreating={false} resumeDraft={draft} resumeDraftKey="suggested-private" />);
+    expect(await screen.findByText('This campaign starts private. You can invite others later.')).toBeInTheDocument();
+    await waitFor(()=>expect(mocks.writeCampaignBuilderDraftSnapshot).toHaveBeenCalledWith('user-1',expect.objectContaining({sourceIdeaKey:'cosmiq'})));
+    fireEvent.click(screen.getByRole('button',{name:'Create Campaign'}));
+    await waitFor(()=>expect(mocks.onCreateEpic).toHaveBeenCalledOnce());
+    expect(mocks.onCreateEpic.mock.calls[0][0].is_public).toBe(false);
+  });
+
+  it("requires a personal why, rejects whitespace, and preserves calendar days", async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 8, 20, 16, 30));
     try {
@@ -638,10 +761,19 @@ describe("Pathfinder", () => {
       await clickPathfinderButton(/Continue to Review/i);
       expect(await screen.findByLabelText('Campaign Name')).toHaveValue('Learn Spanish');
       expect(screen.getByLabelText('Your Why')).toHaveValue('');
+      expect(screen.getByLabelText('Your Why')).toBeRequired();
+      expect(screen.getByRole('button', { name: 'Create Campaign' })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Your Why'), { target: { value: '   ' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Campaign' }));
+      expect(mocks.onCreateEpic).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText('Your Why'), { target: { value: '  I want to connect with my family.  ' } });
+      expect(screen.getByRole('button', { name: 'Create Campaign' })).toBeEnabled();
       fireEvent.click(screen.getByRole('button', { name: 'Create Campaign' }));
       await waitFor(() => expect(mocks.onCreateEpic).toHaveBeenCalledOnce());
       expect(mocks.onCreateEpic.mock.calls[0][0].target_days).toBe(differenceInCalendarDays(new Date(2026, 9, 1), new Date()));
       expect(mocks.onCreateEpic.mock.calls[0][0].target_days).toBe(11);
+      expect(mocks.onCreateEpic.mock.calls[0][0].description).toBe('I want to connect with my family.');
+      expect(mocks.onCreateEpic.mock.calls[0][0].is_public).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -656,6 +788,7 @@ describe("Pathfinder", () => {
     await clickPathfinderButton(/Continue with this plan/i);
     await clickPathfinderButton(/Continue to Review/i);
     await screen.findByLabelText('Campaign Name');
+    fireEvent.change(screen.getByLabelText('Your Why'), { target: { value: 'I want to connect with my family.' } });
     mocks.clearCampaignBuilderDraftSnapshot.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Create Campaign' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Your plan is still here');
@@ -719,6 +852,8 @@ describe("Pathfinder", () => {
   });
 
   it("submits integer milestone percents when the generated schedule has fractions", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 6, 1, 12));
     mocks.schedule = {
       feasibilityAssessment: null,
       phases: [
@@ -824,9 +959,7 @@ describe("Pathfinder", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Create Campaign/i }));
 
-    await waitFor(() => {
-      expect(mocks.onCreateEpic).toHaveBeenCalledTimes(1);
-    });
+    await waitFor(() => expect(mocks.onCreateEpic).toHaveBeenCalledTimes(1));
 
     const payload = mocks.onCreateEpic.mock.calls[0]?.[0] as {
       habits?: Array<{ preferred_time?: string | null; estimated_minutes?: number | null }>;

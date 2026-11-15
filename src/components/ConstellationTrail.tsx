@@ -307,12 +307,12 @@ const MysteryMilestonePopover = ({
             "group transition-all duration-200",
             "active:scale-90 active:bg-white/5" // Android touch feedback
           )}
-          aria-label={`Unlock milestone at ${milestone.milestone_percent}%`}
+          aria-label={`Unlock milestone at ${Math.round(milestone.milestone_percent)}%`}
         >
           <motion.div
             className={cn(
               "w-4 h-4 rounded-full flex items-center justify-center",
-              isPostcard ? "text-amber-400/70" : "text-purple-400/70",
+              isPostcard ? "text-amber-400/70" : "text-primary/70",
               "group-hover:scale-125 transition-transform"
             )}
             animate={{ 
@@ -336,7 +336,7 @@ const MysteryMilestonePopover = ({
           "supports-[backdrop-filter]:backdrop-blur-xl",
           isPostcard 
             ? "bg-gradient-to-br from-amber-950/98 via-yellow-950/95 to-slate-950/98 border-amber-500/20" 
-            : "bg-gradient-to-br from-purple-950/98 via-slate-950/95 to-slate-950/98 border-purple-500/20"
+            : "bg-gradient-to-br from-purple-950/98 via-slate-950/95 to-slate-950/98 border-primary/20"
         )}
         sideOffset={12}
         collisionPadding={{ top: 50, bottom: 50, left: 16, right: 16 }}
@@ -357,7 +357,7 @@ const MysteryMilestonePopover = ({
                 <motion.div
                   className={cn(
                     "absolute top-3 right-4",
-                    isPostcard ? "text-amber-400/40" : "text-purple-400/40"
+                    isPostcard ? "text-amber-400/40" : "text-primary/40"
                   )}
                   initial={{ opacity: 0, scale: 0 }}
                   animate={{ 
@@ -376,7 +376,7 @@ const MysteryMilestonePopover = ({
                 <motion.div
                   className={cn(
                     "absolute bottom-6 left-3",
-                    isPostcard ? "text-amber-400/25" : "text-purple-400/25"
+                    isPostcard ? "text-amber-400/25" : "text-primary/25"
                   )}
                   initial={{ opacity: 0, scale: 0 }}
                   animate={{ 
@@ -397,7 +397,7 @@ const MysteryMilestonePopover = ({
                 <motion.div
                   className={cn(
                     "absolute top-1/2 right-6 w-1.5 h-1.5 rounded-full",
-                    isPostcard ? "bg-amber-400/30" : "bg-purple-400/30"
+                    isPostcard ? "bg-amber-400/30" : "bg-primary/30"
                   )}
                   initial={{ opacity: 0 }}
                   animate={{ 
@@ -423,12 +423,12 @@ const MysteryMilestonePopover = ({
                   "w-8 h-8 rounded-full flex items-center justify-center",
                   isPostcard 
                     ? "bg-amber-500/20 text-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.3)]" 
-                    : "bg-purple-500/20 text-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.3)]"
+                    : "bg-primary/20 text-primary shadow-[0_0_12px_hsl(var(--primary)/0.3)]"
                 )}
                 animate={{ 
                   boxShadow: isPostcard 
                     ? ["0 0 12px rgba(251,191,36,0.3)", "0 0 20px rgba(251,191,36,0.5)", "0 0 12px rgba(251,191,36,0.3)"]
-                    : ["0 0 12px rgba(168,85,247,0.3)", "0 0 20px rgba(168,85,247,0.5)", "0 0 12px rgba(168,85,247,0.3)"]
+                    : ["0 0 12px hsl(var(--primary)/0.3)", "0 0 20px rgba(168,85,247,0.5)", "0 0 12px hsl(var(--primary)/0.3)"]
                 }}
                 transition={{ duration: 2, repeat: Infinity }}
               >
@@ -438,7 +438,7 @@ const MysteryMilestonePopover = ({
                 <h4 className="text-sm font-bold text-white leading-tight">Mystery Awaits...</h4>
                 <p className={cn(
                   "text-xs leading-tight",
-                  isPostcard ? "text-amber-400/80" : "text-purple-400/80"
+                  isPostcard ? "text-amber-400/80" : "text-primary/80"
                 )}>
                   {isPostcard ? "Postcard Milestone" : "Journey Milestone"}
                 </p>
@@ -448,7 +448,7 @@ const MysteryMilestonePopover = ({
             {/* Divider */}
             <div className={cn(
               "h-px w-full mb-3",
-              isPostcard ? "bg-amber-400/20" : "bg-purple-400/20"
+              isPostcard ? "bg-amber-400/20" : "bg-primary/20"
             )} />
 
             {/* Progress Ring */}
@@ -472,7 +472,7 @@ const MysteryMilestonePopover = ({
                     stroke="currentColor"
                     strokeWidth="2.5"
                     strokeLinecap="round"
-                    className={isPostcard ? "text-amber-400" : "text-purple-400"}
+                    className={isPostcard ? "text-amber-400" : "text-primary"}
                     initial={{ strokeDasharray: "0 100" }}
                     animate={{ strokeDasharray: `${progressPercent * 0.88} 100` }}
                     transition={{ duration: 0.8, ease: "easeOut" }}
@@ -480,7 +480,7 @@ const MysteryMilestonePopover = ({
                 </svg>
                 <span className={cn(
                   "absolute inset-0 flex items-center justify-center text-xs font-bold",
-                  isPostcard ? "text-amber-400" : "text-purple-400"
+                  isPostcard ? "text-amber-400" : "text-primary"
                 )}>
                   {Math.round(progressPercent)}%
                 </span>
@@ -489,9 +489,9 @@ const MysteryMilestonePopover = ({
                 <p className="text-xs text-white/60 leading-snug">Unlock at</p>
                 <p className={cn(
                   "text-lg font-bold leading-tight",
-                  isPostcard ? "text-amber-400" : "text-purple-400"
+                  isPostcard ? "text-amber-400" : "text-primary"
                 )}>
-                  {milestone.milestone_percent}%
+                  {Math.round(milestone.milestone_percent)}%
                 </p>
                 <p className="text-xs text-white/50 leading-snug">
                   {progressToMilestone > 0 ? `${Math.round(progressToMilestone)}% to go` : "Almost there!"}
@@ -510,7 +510,7 @@ const MysteryMilestonePopover = ({
                 {milestone.phase_name && (
                   <span className={cn(
                     "px-2 py-1 rounded-md text-[11px] font-medium",
-                    isPostcard ? "bg-amber-400/10 text-amber-400/70" : "bg-purple-400/10 text-purple-400/70"
+                    isPostcard ? "bg-amber-400/10 text-amber-400/70" : "bg-primary/10 text-primary/70"
                   )}>
                     {milestone.phase_name}
                   </span>
@@ -518,7 +518,7 @@ const MysteryMilestonePopover = ({
                 {milestone.target_date && (
                   <span className={cn(
                     "px-2 py-1 rounded-md text-[11px] font-medium",
-                    isPostcard ? "bg-amber-400/10 text-amber-400/70" : "bg-purple-400/10 text-purple-400/70"
+                    isPostcard ? "bg-amber-400/10 text-amber-400/70" : "bg-primary/10 text-primary/70"
                   )}>
                     Est. {format(new Date(milestone.target_date), "MMM d")}
                   </span>
@@ -568,7 +568,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute inset-0 rounded-full border-2",
-              isPostcard ? "border-amber-400" : "border-purple-400"
+              isPostcard ? "border-amber-400" : "border-primary"
             )}
             initial={{ scale: 0.5, opacity: 1 }}
             animate={{ scale: 4, opacity: 0 }}
@@ -586,7 +586,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute inset-0 rounded-full border",
-              isPostcard ? "border-amber-400/50" : "border-purple-400/50"
+              isPostcard ? "border-amber-400/50" : "border-primary/50"
             )}
             initial={{ scale: 0.5, opacity: 1 }}
             animate={{ scale: 5, opacity: 0 }}
@@ -604,7 +604,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute rounded-full",
-              isPostcard ? "bg-amber-400" : "bg-purple-400"
+              isPostcard ? "bg-amber-400" : "bg-primary"
             )}
             initial={{ scale: 0, opacity: 0.8 }}
             animate={{ scale: [0, 2.5, 0], opacity: [0.8, 0.4, 0] }}
@@ -628,7 +628,7 @@ const MilestoneRevealAnimation = ({
                 key={`particle-${i}`}
                 className={cn(
                   "absolute w-1.5 h-1.5 rounded-full",
-                  isPostcard ? "bg-amber-400" : "bg-purple-400"
+                  isPostcard ? "bg-amber-400" : "bg-primary"
                 )}
                 initial={{ 
                   x: 0, 
@@ -660,7 +660,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute",
-              isPostcard ? "text-amber-400" : "text-purple-400"
+              isPostcard ? "text-amber-400" : "text-primary"
             )}
             initial={{ scale: 0, rotate: 0, opacity: 1 }}
             animate={{ 
@@ -682,7 +682,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute",
-              isPostcard ? "text-yellow-300" : "text-purple-300"
+              isPostcard ? "text-yellow-300" : "text-primary"
             )}
             initial={{ scale: 0, rotate: 0, opacity: 1 }}
             animate={{ 
@@ -704,7 +704,7 @@ const MilestoneRevealAnimation = ({
           <motion.div
             className={cn(
               "absolute",
-              isPostcard ? "text-amber-300" : "text-purple-300"
+              isPostcard ? "text-amber-300" : "text-primary"
             )}
             initial={{ scale: 0, y: 0, opacity: 1 }}
             animate={{ 
@@ -827,7 +827,7 @@ const MilestoneStar = ({
           isCompleted 
             ? isPostcard
               ? "bg-gradient-to-br from-yellow-400 via-amber-300 to-yellow-500 shadow-[0_0_10px_rgba(250,204,21,0.5)]"
-              : "bg-gradient-to-br from-primary via-purple-400 to-primary shadow-[0_0_10px_rgba(167,108,255,0.5)]" 
+              : "bg-gradient-to-br from-primary via-primary to-primary shadow-[0_0_10px_hsl(var(--primary)/0.5)]"
             : "bg-muted/30 border border-muted/50"
         )}
         style={{
@@ -843,9 +843,9 @@ const MilestoneStar = ({
             "0 0 20px rgba(250,204,21,0.8)",
             "0 0 10px rgba(250,204,21,0.5)",
           ] : [
-            "0 0 10px rgba(167,108,255,0.5)",
+            "0 0 10px hsl(var(--primary)/0.5)",
             "0 0 20px rgba(167,108,255,0.8)",
-            "0 0 10px rgba(167,108,255,0.5)",
+            "0 0 10px hsl(var(--primary)/0.5)",
           ],
         } : {}}
         transition={isRevealing ? {
@@ -1547,7 +1547,7 @@ export const ConstellationTrail = memo(function ConstellationTrail({
         </div>
         <div className="w-8 h-1 bg-muted/20 rounded-full overflow-hidden">
           <motion.div
-            className="h-full bg-gradient-to-r from-primary to-purple-400"
+            className="h-full bg-gradient-to-r from-primary to-primary"
             initial={{ width: 0 }}
             animate={{ width: `${progress}%` }}
             transition={{ duration: 1 }}

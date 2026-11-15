@@ -25,7 +25,7 @@ export const useCompanionMoodSignal = (now: Date = new Date()): CompanionMoodSig
   const today = useMemo(() => formatLocalDate(now), [now]);
 
   const { data: todayCheckIn } = useQuery({
-    queryKey: ["morning-check-in", today, user?.id],
+    queryKey: ["morning-check-in", today, user?.id, "mood-only"],
     enabled: Boolean(user?.id),
     queryFn: async () => {
       if (!user?.id) return null;
@@ -44,7 +44,7 @@ export const useCompanionMoodSignal = (now: Date = new Date()): CompanionMoodSig
   });
 
   const { data: latestCheckIn } = useQuery({
-    queryKey: ["morning-check-in-latest", user?.id],
+    queryKey: ["morning-check-in-latest", user?.id, "mood-only"],
     enabled: Boolean(user?.id),
     queryFn: async () => {
       if (!user?.id) return null;

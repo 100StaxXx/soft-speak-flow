@@ -1,3 +1,6 @@
+import { QuestCredit, type QuestCreditFields } from "@/components/calendar/QuestCredit";
+import { useRef } from "react";
+import { visibleQuestCard } from "./agendaFeedback";
 import { addMinutes, format, isValid, parseISO } from "date-fns";
 import { Pencil, Check, Circle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,7 +10,7 @@ import { COMPANION_FROSTED_PLANNER_DARK_CLASS } from "@/lib/companionFrostedThem
 import type { TaskAttachment } from "@/types/questAttachments";
 import type { DailyTask } from "@/services/dailyTasksRemote";
 
-export interface QuestSummaryTask {
+export interface QuestSummaryTask extends QuestCreditFields {
   id: string;
   task_text: string;
   task_date?: string | null;
@@ -28,14 +31,36 @@ export interface QuestSummaryTask {
 export function QuestSummary({ task, onClose, onEdit }: {
   task: QuestSummaryTask; onClose: () => void; onEdit: () => void;
 }) {
+  const content = useRef<HTMLDivElement>(null);
+  const closing = useRef(false);
+  function morph(close: boolean) {
+    const panel = content.current;
+    const source = visibleQuestCard(task.id);
+    if (!panel || !source || !panel.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const from = source.getBoundingClientRect(), to = panel.getBoundingClientRect();
+    if (!to.height || !to.width) return;
+    const card = {
+      translate: `${from.left + from.width/2 - to.left - to.width/2}px ${from.top + from.height/2 - to.top - to.height/2}px`,
+      scale: `${Math.min(1, from.width/to.width)} ${Math.min(1, from.height/to.height)}`, opacity: 0.25
+    };
+    const full = { translate: "0px 0px", scale: "1 1", opacity: 1 };
+    return panel.animate(close ? [full, card] : [card, full], { duration: close ? 140 : 190, easing: "ease-out" });
+  }
+  function dismiss() {
+    if (closing.current) return;
+    closing.current = true;
+    const animation = morph(true);
+    if (animation) void animation.finished.then(onClose, onClose);
+    else onClose();
+  }
   const date = task.task_date ? parseISO(task.task_date) : null;
   const start = task.task_date && task.scheduled_time ? parseISO(`${task.task_date}T${task.scheduled_time}`) : null;
   const duration = task.estimated_duration;
   const time = duration === 1440 ? "All day" : start && isValid(start)
     ? `${format(start, "h:mm a")}${duration ? ` – ${format(addMinutes(start, duration), "h:mm a")} (${duration} min)` : ""}`
     : "Not scheduled";
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className={`${COMPANION_FROSTED_PLANNER_DARK_CLASS} max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl p-5`}>
+  return <Dialog open onOpenChange={open => { if (!open) dismiss(); }}>
+    <DialogContent ref={content} onOpenAutoFocus={() => morph(false)} className={`${COMPANION_FROSTED_PLANNER_DARK_CLASS} data-[state=open]:animate-none max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl p-5`}>
       <DialogHeader className="pr-7 text-left">
         <DialogDescription>Quest summary</DialogDescription>
         <DialogTitle className="break-words text-2xl font-semibold leading-tight">{task.task_text}</DialogTitle>
@@ -45,6 +70,7 @@ export function QuestSummary({ task, onClose, onEdit }: {
         <p className="text-muted-foreground">{time}</p>
         {task.completed && <p className="pt-2">Completed</p>}
       </div>
+      <QuestCredit task={task} detailed />
       {task.notes && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{task.notes}</p>}
       {task.location && <QuestLocationLink location={task.location} />}
       {!!task.subtasks?.length && <ul className="space-y-2 text-sm">{task.subtasks.map(subtask => <li key={subtask.id} className="flex items-center gap-2">

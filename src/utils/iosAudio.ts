@@ -157,15 +157,13 @@ export function createIOSOptimizedAudio(src?: string): HTMLAudioElement {
 export async function safePlay(audio: HTMLAudioElement): Promise<boolean> {
   if (!audio) return false;
   
-  // Ensure AudioContext is resumed on iOS
-  if (isIOS && !isAudioContextReady()) {
-    await resumeAudioContext();
-  } else if (sharedAudioContext?.state === "suspended") {
-    await resumeAudioContext();
-  }
-  
   try {
+    // Start the media element in the original tap handler. Its playback must not
+    // wait on a separate Web Audio context that iOS may leave suspended.
     const playPromise = audio.play();
+    if ((isIOS && !isAudioContextReady()) || sharedAudioContext?.state === "suspended") {
+      void resumeAudioContext();
+    }
     if (playPromise) {
       await playPromise;
     }
@@ -199,6 +197,7 @@ class IOSAudioStateManager {
     {
       pause: () => void;
       ended: () => void;
+      play: () => void;
     }
   >();
   
@@ -260,7 +259,14 @@ class IOSAudioStateManager {
   /**
    * Register an audio element for coordinated control
    */
+  hasActiveAudio(): boolean {
+    return [...this.audioElements].some(audio => !audio.paused && !audio.ended && !audio.muted && audio.volume > 0);
+  }
+
   registerAudio(audio: HTMLAudioElement) {
+    if (this.audioElements.has(audio)) return;
+    const handlePlay = () => window.dispatchEvent(new Event('cosmiq:stop-story-narration'));
+    audio.addEventListener('play',handlePlay);
     this.audioElements.add(audio);
     this.resumeCandidates.delete(audio);
     
@@ -284,6 +290,7 @@ class IOSAudioStateManager {
     this.audioElementListeners.set(audio, {
       pause: handlePause,
       ended: handleEnded,
+      play: handlePlay,
     });
   }
   
@@ -298,6 +305,7 @@ class IOSAudioStateManager {
     if (listeners) {
       audio.removeEventListener('pause', listeners.pause);
       audio.removeEventListener('ended', listeners.ended);
+      audio.removeEventListener('play', listeners.play);
       this.audioElementListeners.delete(audio);
     }
   }

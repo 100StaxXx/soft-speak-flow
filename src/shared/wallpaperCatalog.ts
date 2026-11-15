@@ -2,7 +2,7 @@ export const WALLPAPER_CATALOG_TIMEZONE = "America/Los_Angeles" as const;
 export const WALLPAPER_RESET_HOUR = 2 as const;
 export const WALLPAPER_HORIZON_DAYS = 4 as const;
 export const WALLPAPER_DEFAULT_CANDIDATE_COUNT = 3 as const;
-export const WALLPAPER_PROMPT_VERSION = 5 as const;
+export const WALLPAPER_PROMPT_VERSION = 7 as const;
 export const WALLPAPER_PORTRAIT_IMAGE_SIZE = "1024x1536" as const;
 export const WALLPAPER_PORTRAIT_IMAGE_WIDTH = 1024 as const;
 export const WALLPAPER_PORTRAIT_IMAGE_HEIGHT = 1536 as const;
@@ -129,7 +129,7 @@ const wallpaperPageDescriptions: Record<WallpaperPageKey, string> = {
   guide: "Calm cinematic observatory, rooftop, terrace, or reflective scenic backdrop for daily guidance and briefings.",
   quests: "Forward-motion scenery with a clear route and a sense of possibility across natural or quiet urban environments.",
   campaigns: "Large-scale strategic vista or monumental overlook for long-range momentum, ambition, and ritual building.",
-  companion: "Peaceful sanctuary backdrop across natural or refined built environments that leaves the companion card as the hero.",
+  companion: "Peaceful sanctuary scenery across natural or refined built environments with an open, gently shaded center.",
   profile: "Quiet premium observatory, skyline terrace, courtyard, or restrained scenic backdrop for settings and account surfaces.",
   pep_talk: "Wide scenic landscape backdrop for the daily pep talk section, with emotional intensity around the edges and a calm readable center behind the player card.",
 };
@@ -161,11 +161,12 @@ const WALLPAPER_SHARED_DIVERSITY_CLAUSE = [
 const WALLPAPER_SHARED_NEGATIVE_CLAUSE = [
   "No text, no letters, no numbers, no logos, no readable symbols, no watermarks.",
   "No app UI, no browser chrome, no forms, no buttons, no device frames, no mockup overlays.",
+  "Scenery only, edge to edge. Do not draw cards, panels, blank rectangles, rounded rectangles, opaque or translucent placeholders, or floating geometric backplates. A calm center means natural low-contrast scenery, never a painted shape covering it.",
   "Avoid abstract nebula mush, soft purple haze, tunnel effects, portal gimmicks, promo-art composition, or crowded city chaos.",
 ].join(" ");
 
 const WALLPAPER_SHARED_SAFE_ZONE_CLAUSE = [
-  "Keep the top header zone, center content zone, and bottom navigation zone readable for a dark translucent mobile app interface.",
+  "Keep the top, center, and bottom naturally calm through lighting and scenic composition. Any interface is added separately after this image; do not illustrate it or reserve space with a drawn panel.",
   "Avoid placing the brightest or busiest subject directly in the top bar or bottom 18 percent of the frame.",
 ].join(" ");
 
@@ -281,7 +282,7 @@ export const wallpaperGenerationSpecs: Record<WallpaperPageKey, WallpaperGenerat
     scenePrompt:
       "Show a serene sanctuary such as a glade, lagoon, meadow, courtyard, rooftop garden, oasis, wetland refuge, or snow field with a peaceful center, soft atmosphere, and gentle luminous beauty.",
     emphasisPrompt:
-      "Keep the center especially calm and uncluttered so the companion card remains the visual hero. Avoid bright competing subjects behind the card area.",
+      "Keep the center calm and uncluttered using continuous scenery, gentle natural shade, and low contrast. The landscape must remain visible through the entire center.",
     mobileFocus: { x: 50, y: 26 },
     desktopFocus: { x: 50, y: 30 },
   }),
@@ -396,6 +397,21 @@ const wallpaperRecipeFamilies = {
     "guide",
     [
       {
+        key: "cloud-sea-library",
+        title: "Cloud Sea Library",
+        scenePrompt: "Show a quiet ivory library terrace built on a floating island above an endless sea of clouds; distant islands and slender hanging gardens frame a generous calm sky. No books or writing in view. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "crystal-moon-observatory",
+        title: "Crystal Moon Observatory",
+        scenePrompt: "Show a silver observatory on a remote crystal moon, with translucent mineral spires at the edges and a distant ringed planet high above a dark, open terrace. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "tideglass-archive",
+        title: "Tideglass Archive",
+        scenePrompt: "Show an ancient pearl-stone archive courtyard sheltered beneath vast clear ocean arches; suspended ribbons of water and distant coral towers make a serene underwater world, with a spacious unlit center. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
         key: "aurora-observatory",
         title: "Aurora Observatory",
         scenePrompt: "Show a refined observatory or moonlit study terrace with subtle aurora color, elegant architecture, and a tranquil celestial sky.",
@@ -453,6 +469,21 @@ const wallpaperRecipeFamilies = {
   quests: createPromptRecipeFamily(
     "quests",
     [
+      {
+        key: "floating-garden-causeway",
+        title: "Floating Garden Causeway",
+        scenePrompt: "Show a continuous stone causeway winds through floating emerald gardens over a pale cloud ocean; small waterfalls spill from distant islands. Keep the route grounded, inviting, and easy to follow. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "crystal-cavern-walk",
+        title: "Crystal Cavern Walk",
+        scenePrompt: "Show a smooth dark walkway crosses an enormous sapphire crystal cavern above a still underground lake; restrained amber crystals light the outer walls, with crisp route visibility and an open center. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "twin-moon-shore",
+        title: "Twin-Moon Shore",
+        scenePrompt: "Show a quiet silver-sand shoreline path on a distant world beneath two small moons; a glassy teal ocean and sculpted shell-like rocks lead toward a low horizon. Keep both moons away from the header and center. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
       {
         key: "desert-trail",
         title: "Desert Trail",
@@ -516,6 +547,21 @@ const wallpaperRecipeFamilies = {
   campaigns: createPromptRecipeFamily(
     "campaigns",
     [
+      {
+        key: "cloud-citadel",
+        title: "Cloud Citadel",
+        scenePrompt: "Show a monumental brass-and-ivory city stands on separated islands above the clouds, linked by graceful bridges; the viewpoint is a broad empty terrace with enormous depth and restrained edge lighting. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "ringed-desert-world",
+        title: "Ringed Desert World",
+        scenePrompt: "Show a vast copper desert with stepped ancient terraces and impossible sandstone arches beneath a thin planetary ring; strong scale, fine wind-shaped texture, and an uncluttered distant horizon. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "emerald-reef-realm",
+        title: "Emerald Reef Realm",
+        scenePrompt: "Show a sweeping emerald reef world of immense coral-shaped stone islands in turquoise water; narrow waterfalls and elegant distant causeways create a grand expedition vista without busy foreground detail. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
       {
         key: "ocean-cliffs",
         title: "Ocean Cliffs",
@@ -585,6 +631,21 @@ const wallpaperRecipeFamilies = {
     "companion",
     [
       {
+        key: "moon-lily-sanctuary",
+        title: "Moon Lily Sanctuary",
+        scenePrompt: "Show a peaceful sanctuary of giant moon lilies around a still teal pool on a distant garden world; silver leaves and small luminous seeds sit at the edges, leaving a naturally shaded open center with continuous scenery. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "aurora-glass-garden",
+        title: "Aurora Glass Garden",
+        scenePrompt: "Show a sheltered garden of frosted glass trees on an ice moon, with a faint cyan aurora and warm stone paths; translucent branches frame the edges, while the center stays calm and spacious. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "sunstone-floating-grove",
+        title: "Sunstone Floating Grove",
+        scenePrompt: "Show a small floating grove of golden-leaf trees over a cloud sea, with weathered sunstone steps and tiny waterfalls at the edges; intimate, protective, and softly lit with a quiet center. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
         key: "alpine-sanctuary",
         title: "Alpine Sanctuary",
         scenePrompt: "Show a moonlit alpine lake sanctuary surrounded by mountains, gentle clouds, and soft starlight with a calm center.",
@@ -644,14 +705,29 @@ const wallpaperRecipeFamilies = {
       {
         key: "dawn-peace",
         title: "Dawn Peace",
-        atmospherePrompt: "Introduce faint dawn warmth at the edges while preserving a cool, peaceful center for the companion card.",
+        atmospherePrompt: "Introduce faint dawn warmth at the edges while preserving a cool, peaceful center of uninterrupted scenery.",
       },
     ],
-    "Keep the center especially calm and uncluttered so the companion card remains the visual hero. Avoid bright competing subjects behind the card area.",
+    "Keep the center calm and uncluttered using continuous scenery, gentle natural shade, and low contrast. The landscape must remain visible through the entire center.",
   ),
   profile: createPromptRecipeFamily(
     "profile",
     [
+      {
+        key: "starlit-shell-terrace",
+        title: "Starlit Shell Terrace",
+        scenePrompt: "Show a refined shell-stone terrace above a tranquil alien ocean with distant luminous reef islands; deep blue water, silver architecture and subtle amber lights frame a calm central field, readable even in a small widget crop. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "cloud-orchard-retreat",
+        title: "Cloud Orchard Retreat",
+        scenePrompt: "Show an elegant retreat in an orchard suspended above clouds, with jade leaves, pale stone arches, and warm distant windows; architectural details remain at the outer edges and the middle stays quiet for settings and widget text. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
+      {
+        key: "silver-dune-moonhouse",
+        title: "Silver Dune Moonhouse",
+        scenePrompt: "Show a serene crescent-shaped moonhouse overlooking silver dunes and a tiny distant blue planet; sculpted stone, fine sand and restrained gold accents surround a dark spacious center suited to a small widget crop. Preserve believable light, rich material detail, and the existing cinematic realism; make this feel like a place to explore, not a poster.",
+      },
       {
         key: "coastal-observatory",
         title: "Coastal Observatory",

@@ -11,21 +11,27 @@ interface ParallaxCardProps {
   damping?: number;
 }
 
-export const ParallaxCard = ({ 
-  children, 
-  offset = 20, 
-  stiffness = 100, 
+export const ParallaxCard = (props: ParallaxCardProps) => {
+  const prefersReducedMotion = useReducedMotion();
+  const isNativeIOS = useMemo(() =>
+    Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios", []);
+
+  // Do not subscribe to scroll or create springs for a static native surface.
+  // Keeping the hooks in a child also gives every scroll observer a real target.
+  if (prefersReducedMotion || isNativeIOS) {
+    return <div className={cn(props.className)}>{props.children}</div>;
+  }
+  return <AnimatedParallaxCard {...props} />;
+};
+
+const AnimatedParallaxCard = ({
+  children,
+  offset = 20,
+  stiffness = 100,
   damping = 30,
-  className 
+  className,
 }: ParallaxCardProps) => {
   const ref = useRef<HTMLDivElement>(null);
-  const prefersReducedMotion = useReducedMotion();
-  const isNativeIOS = useMemo(() => {
-    if (typeof window === "undefined") return false;
-    return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-  }, []);
-  const disableParallax = prefersReducedMotion || isNativeIOS;
-  
   const { scrollYProgress } = useScroll({
     target: ref,
     offset: ["start end", "end start"],
@@ -41,10 +47,6 @@ export const ParallaxCard = ({
   
   // Subtle opacity for depth
   const opacity = useTransform(scrollYProgress, [0, 0.3, 0.7, 1], [0.9, 1, 1, 0.9]);
-  
-  if (disableParallax) {
-    return <div className={cn(className)}>{children}</div>;
-  }
   
   return (
     <motion.div

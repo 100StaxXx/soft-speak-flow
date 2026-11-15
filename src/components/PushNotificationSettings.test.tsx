@@ -161,6 +161,20 @@ describe("PushNotificationSettings debug panel", () => {
     return { queryClient };
   };
 
+  it('shows every category enabled when preferences have not been stored', async () => {
+    mocks.profile = { ...mocks.defaultProfile, daily_push_enabled: undefined, daily_quote_push_enabled: undefined, habit_reminders_enabled: undefined, task_reminders_enabled: undefined, checkin_reminders_enabled: undefined };
+    renderWithClient();
+    await waitFor(() => expect(screen.getAllByRole('switch').every(toggle => toggle.getAttribute('aria-checked') === 'true')).toBe(true));
+    expect(mocks.profileUpdateMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps deliberately disabled categories off', async () => {
+    mocks.profile = { ...mocks.defaultProfile, daily_push_enabled: false, daily_quote_push_enabled: false, habit_reminders_enabled: false, task_reminders_enabled: false, checkin_reminders_enabled: false };
+    renderWithClient();
+    await waitFor(() => expect(screen.getAllByRole('switch').filter(toggle => toggle.getAttribute('aria-checked') === 'false')).toHaveLength(5));
+    expect(mocks.profileUpdateMock).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.hasActiveNativePushSubscription.mockResolvedValue(true);

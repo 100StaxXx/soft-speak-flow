@@ -1,0 +1,11 @@
+import { describe,it,expect } from 'vitest';
+import { episodeSpecialMoments,prioritizedEpisodeFacts,specialEpisodeBadge,validateStoryOccasions } from './episodeSpecialEvents';
+import type { EpisodeFact } from './seasonalEpisodes';
+const fact=(id:string,kind:EpisodeFact['kind'],campaign_id?:string):EpisodeFact=>({id,kind,title:id,completed_at:'2026-10-29T19:00:00Z',campaign_id});
+describe('Special Episode moments',()=>{
+ it('keeps an evolution ahead of more than sixty routine quests',()=>{const facts=[...Array.from({length:80},(_,i)=>fact(`q${i}`,'quest')),fact('evolved','evolution')];expect(prioritizedEpisodeFacts(facts)).toHaveLength(60);expect(prioritizedEpisodeFacts(facts)[0].id).toBe('evolved');expect(facts[0].id).toBe('q0');});
+ it('chooses one main and at most two supporting moments, without repeated campaign celebrations',()=>{const moments=episodeSpecialMoments([fact('m','milestone','c'),fact('joint','shared_milestone','c'),fact('done','campaign_complete','c'),fact('holiday','occasion'),fact('evolution','evolution'),fact('other','milestone','other')]);expect(moments.map(f=>f.id)).toEqual(['evolution','done','other']);});
+ it('uses the latest revealed form when more than one evolution happened',()=>{const first={...fact('first','evolution'),completed_at:'2026-10-29T18:00:00Z'},latest={...fact('latest','evolution'),completed_at:'2026-10-29T20:00:00Z'};expect(episodeSpecialMoments([first,latest]).map(f=>f.id)).toEqual(['latest']);});
+ it('adds a quiet badge only for verified special facts',()=>{expect(specialEpisodeBadge([fact('q','quest')])).toBeNull();expect(specialEpisodeBadge([fact('e','evolution')])).toBe('A new form');expect(specialEpisodeBadge([fact('s','shared_milestone')])).toBe('A shared milestone');});
+ it('accepts chosen leap-day occasions and rejects invalid dates, duplicate IDs and oversized lists',()=>{const o={id:'birthday',label:'My birthday',date:'2028-02-29',annual:true,kind:'birthday' as const};expect(()=>validateStoryOccasions([o])).not.toThrow();expect(()=>validateStoryOccasions([{...o,date:'2027-02-29'}])).toThrow();expect(()=>validateStoryOccasions([o,o])).toThrow();expect(()=>validateStoryOccasions(Array.from({length:13},(_,i)=>({...o,id:`id-${i}`})))).toThrow();expect(()=>validateStoryOccasions([{...o,label:' '}])).toThrow();});
+});

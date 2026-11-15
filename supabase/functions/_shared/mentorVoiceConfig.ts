@@ -68,7 +68,7 @@ export const ELEVENLABS_MENTOR_VOICES: Record<
     use_speaker_boost: true,
   },
   rival: {
-    voiceId: "V33LkP9pVLdcjeB2y5Na",
+    voiceId: "NxGA8X3YhTrnf3TRQf6Q",
     stability: 0.68,
     similarity_boost: 0.88,
     style_exaggeration: 0.84,

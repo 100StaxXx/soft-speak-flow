@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   },
   companion: {
     id: "companion-1",
+    user_id: "user-1",
     current_stage: 4,
     current_image_url: null as string | null,
     dormant_image_url: null as string | null,
@@ -84,6 +85,7 @@ vi.mock("@/hooks/useCompanion", () => ({
   useCompanion: () => ({
     companion: {
       id: mocks.companion.id,
+      user_id: mocks.companion.user_id,
       current_stage: mocks.companion.current_stage,
       current_image_url: mocks.companion.current_image_url,
       dormant_image_url: mocks.companion.dormant_image_url,
@@ -217,6 +219,7 @@ const installMockImageLoader = (shouldError: (src: string) => boolean) => {
 
 describe("CompanionDialogue", () => {
   beforeEach(() => {
+    localStorage.clear();
     mocks.dialogue.greeting = "Primary greeting";
     mocks.dialogue.bondDialogue = "Secondary bond line";
     mocks.dialogue.shimmerType = "none";
@@ -387,7 +390,7 @@ describe("CompanionDialogue", () => {
       await waitFor(() => {
         expect(screen.getByRole("img", { name: "Light Egg" })).toHaveAttribute(
           "src",
-          expect.stringContaining("/companion-eggs/v2/egg__t0_egg__normal__light.webp"),
+          expect.stringContaining("/companion-eggs/v3/egg__t0_egg__normal__light.webp"),
         );
       });
       expect(screen.getByRole("img", { name: "Light Egg" })).not.toHaveAttribute(
@@ -638,6 +641,14 @@ describe("CompanionDialogue", () => {
     const modalNearLine = screen.getByTestId("companion-near-evolution-line-modal");
     expect(modalNearLine).toBeInTheDocument();
     expect(modalNearLine.textContent).toEqual(nearLine.textContent);
+  });
+
+  it("hides near-evolution hints when the player has deferred evolution", () => {
+    mocks.companion.progressToNext = 99;
+    mocks.companion.canEvolve = false;
+    localStorage.setItem("cosmiq-evolution-deferred:user-1:companion-1", "true");
+    render(<CompanionDialogue />);
+    expect(screen.queryByTestId("companion-near-evolution-line")).not.toBeInTheDocument();
   });
 
   it("hides near-evolution line below threshold", () => {

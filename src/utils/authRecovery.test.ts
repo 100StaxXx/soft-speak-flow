@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AUTH_REQUEST_TIMEOUT_MS, createAuthRecoveryFetch } from "./authRecovery";
+import { AUTH_REFRESH_TIMEOUT_MS, AUTH_REQUEST_TIMEOUT_MS, createAuthRecoveryFetch } from "./authRecovery";
 
 const base = "https://auth-recovery.example.test";
 const authUrl = `${base}/auth/v1/token?grant_type=refresh_token`;
@@ -7,6 +7,27 @@ const authUrl = `${base}/auth/v1/token?grant_type=refresh_token`;
 afterEach(() => vi.useRealTimers());
 
 describe("bounded auth transport", () => {
+  it("allows a delayed Apple exchange without extending the session renewal deadline", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(async () => {
+      await new Promise(resolve => setTimeout(resolve, 24_000));
+      return new Response('{"access_token":"test-token"}');
+    });
+    const result = createAuthRecoveryFetch(base, request)(`${base}/auth/v1/token?grant_type=id_token`);
+    await vi.advanceTimersByTimeAsync(24_000);
+    expect(await (await result).json()).toEqual({ access_token: "test-token" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("still bounds an Apple exchange that never responds", async () => {
+    vi.useFakeTimers();
+    const request = vi.fn(() => new Promise<Response>(() => {}));
+    const rejected = expect(createAuthRecoveryFetch(base, request)(`${base}/auth/v1/token?grant_type=id_token`))
+      .rejects.toThrow("Sign-in connection timed out");
+    await vi.advanceTimersByTimeAsync(AUTH_REQUEST_TIMEOUT_MS);
+    await rejected;
+  });
+
   it("aborts a stalled request and rejects without fabricating a sign-out response", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
@@ -16,7 +37,7 @@ describe("bounded auth transport", () => {
     });
     const result = createAuthRecoveryFetch(base, request)(authUrl);
     const rejected = expect(result).rejects.toThrow("Sign-in connection timed out");
-    await vi.advanceTimersByTimeAsync(AUTH_REQUEST_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(AUTH_REFRESH_TIMEOUT_MS);
     await rejected;
     expect(signal?.aborted).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
@@ -28,7 +49,7 @@ describe("bounded auth transport", () => {
     vi.spyOn(response, "arrayBuffer").mockImplementation(() => new Promise(() => {}));
     const request = vi.fn().mockResolvedValue(response);
     const rejected = expect(createAuthRecoveryFetch(base, request)(authUrl)).rejects.toThrow("timed out");
-    await vi.advanceTimersByTimeAsync(AUTH_REQUEST_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(AUTH_REFRESH_TIMEOUT_MS);
     await rejected;
   });
 

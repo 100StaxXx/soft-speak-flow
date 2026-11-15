@@ -1,3 +1,5 @@
+import { guideInsightNavigation, type GuideQuestInsight } from '@/utils/guideQuestInsights';
+import { COSMIQ_PEP_TALK_CACHE_VERSION } from "@/lib/pepTalkContent";
 import { useEffect, useMemo, useCallback, useRef, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,7 +13,6 @@ import { MentorQuickChat } from "@/components/MentorQuickChat";
 import { CompanionErrorBoundary } from "@/components/CompanionErrorBoundary";
 import { TodaysPepTalk } from "@/components/TodaysPepTalk";
 import { MorningCheckIn } from "@/components/MorningCheckIn";
-import { MorningBriefing } from "@/components/MorningBriefing";
 import { EveningReflectionBanner } from "@/components/EveningReflectionBanner";
 import { WeeklyRecapCard } from "@/components/WeeklyRecapCard";
 import { DailyCoachPanel } from "@/components/DailyCoachPanel";
@@ -155,6 +156,7 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
   const isTutorialMorningCheckinStep = !isDesktop && isTutorialActive && tutorialStep === "morning_checkin";
   const shouldUseGuideTiffanyTheme = location.pathname === "/mentor";
   const {
+    hasCompletedToday: eveningReflectionSaved,
     shouldShowBanner: shouldShowEveningReflectionBanner,
     isDrawerOpen: isEveningReflectionDrawerOpen,
     setIsDrawerOpen: setEveningReflectionDrawerOpen,
@@ -217,7 +219,7 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
     isLoading: mentorPageDataLoading,
     isError: mentorPageDataError,
   } = useQuery({
-    queryKey: ['mentor-page-data', effectiveMentorId, pepTalkDate],
+    queryKey: ['mentor-page-data', COSMIQ_PEP_TALK_CACHE_VERSION, effectiveMentorId, pepTalkDate],
     queryFn: async () => {
       if (!effectiveMentorId) return null;
 
@@ -238,6 +240,8 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
       const { data: dailyPepTalk, error: pepTalkError } = await supabase
         .from("daily_pep_talks")
         .select("topic_category")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .eq("for_date", pepTalkDate)
         .eq("mentor_slug", mentorSlug)
         .maybeSingle();
@@ -450,15 +454,9 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
   }, [navigate]);
 
   // Memoized insight action handler - MUST be before early returns
-  const onInsightAction = useCallback((insight: { actionType?: string }) => {
-    switch (insight.actionType) {
-      case 'reschedule':
-      case 'add_break':
-      case 'simplify':
-      case 'celebrate':
-      default:
-        navigate('/journeys');
-    }
+  const onInsightAction = useCallback((insight:GuideQuestInsight) => {
+    const destination=guideInsightNavigation(insight);
+    navigate(destination.to,{state:destination.state});
   }, [navigate]);
 
   // Redirect accounts that still need onboarding once profile and companion state are resolved.
@@ -500,7 +498,6 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background p-4">
         <div className="text-center space-y-4 max-w-md rounded-lg border border-border bg-card p-6 text-card-foreground shadow-lg">
-          <div className="h-12 w-12 mx-auto rounded-full border-4 border-primary border-t-transparent animate-spin" />
           <div>
             <h2 className="text-xl font-bold mb-2">Still loading your setup</h2>
             <p className="text-muted-foreground mb-4">
@@ -585,15 +582,11 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
         </ErrorBoundary>
       </ParallaxCard>
 
-      <ParallaxCard offset={12}>
-        <ErrorBoundary>
-          <MorningBriefing />
-        </ErrorBoundary>
-      </ParallaxCard>
 
       <ParallaxCard offset={10}>
         <ErrorBoundary>
           <EveningReflectionBanner
+            saved={eveningReflectionSaved}
             shouldShowBanner={shouldShowEveningReflectionBanner}
             isDrawerOpen={isEveningReflectionDrawerOpen}
             setIsDrawerOpen={setEveningReflectionDrawerOpen}
@@ -618,7 +611,7 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
 
       <ParallaxCard offset={8}>
         <ErrorBoundary>
-          <TodaysPepTalk />
+          <div data-tour="daily-guide-message" className="scroll-mt-28"><TodaysPepTalk /></div>
         </ErrorBoundary>
       </ParallaxCard>
 
@@ -735,12 +728,6 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
           </ErrorBoundary>
         </ParallaxCard>
 
-        <ParallaxCard offset={12}>
-          <ErrorBoundary>
-            <MorningBriefing />
-          </ErrorBoundary>
-        </ParallaxCard>
-
         <ParallaxCard offset={10}>
           <ErrorBoundary>
             <DailyCoachPanel
@@ -752,13 +739,14 @@ const Index = ({ enableOnboardingGuard = false }: IndexProps) => {
 
         <ParallaxCard offset={9}>
           <ErrorBoundary>
-            <TodaysPepTalk />
+            <div data-tour="daily-guide-message" className="scroll-mt-28"><TodaysPepTalk /></div>
           </ErrorBoundary>
         </ParallaxCard>
 
         <ParallaxCard offset={8}>
           <ErrorBoundary>
             <EveningReflectionBanner
+              saved={eveningReflectionSaved}
               shouldShowBanner={shouldShowEveningReflectionBanner}
               isDrawerOpen={isEveningReflectionDrawerOpen}
               setIsDrawerOpen={setEveningReflectionDrawerOpen}

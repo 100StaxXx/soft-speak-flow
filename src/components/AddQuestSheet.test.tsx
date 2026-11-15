@@ -175,6 +175,16 @@ vi.mock("@/hooks/use-toast", () => ({
 
 describe("AddQuestSheet", () => {
   const selectedDate = new Date(2026, 0, 15);
+  it("preserves the open composer and draft when overlap review is canceled", async () => {
+    const onAdd = vi.fn().mockResolvedValue(false);
+    const onClose = vi.fn();
+    render(<AddQuestSheet open selectedDate={selectedDate} prefilledTime="09:00" onAdd={onAdd} onOpenChange={onClose} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Quest title" }), { target: { value: "Keep my draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Quest" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalledWith(false);
+    expect(screen.getByRole("textbox", { name: "Quest title" })).toHaveValue("Keep my draft");
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -220,8 +230,8 @@ describe("AddQuestSheet", () => {
     expect(screen.queryByText("Step 1 · Name your quest")).not.toBeInTheDocument();
     expect(screen.queryByText("Step 2 · Pick a time")).not.toBeInTheDocument();
     expect(screen.queryByText("Step 3 · Add quest")).not.toBeInTheDocument();
-    expect(screen.getByText("30 min")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Time" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End time" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start time" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add Quest" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add to Inbox instead" })).toBeInTheDocument();
     expect(screen.queryByText(/Name your quest.*Select a time/i)).not.toBeInTheDocument();
@@ -234,6 +244,36 @@ describe("AddQuestSheet", () => {
     );
     expect(screen.queryByText("Link to Contact")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /next/i })).not.toBeInTheDocument();
+  });
+
+  it("uses the scoped storybook header and accessible difficulty controls on mobile", () => {
+    render(<AddQuestSheet open onOpenChange={vi.fn()} selectedDate={selectedDate} onAdd={vi.fn()} />);
+    expect(screen.getByTestId("add-quest-mobile-sheet")).toHaveClass("quest-storybook");
+    expect(screen.getByText("New quest")).toHaveClass("quest-storybook-title");
+    expect(screen.getByText("A small step. A little momentum.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Quest title" })).toHaveClass("text-base", "h-11");
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Hard" }));
+    expect(screen.getByRole("button", { name: "Hard" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Add to Inbox instead" })).toHaveClass("h-11");
+  });
+
+  it("keeps the Campaign handoff and scheduled save behavior in the upgraded desktop composer", async () => {
+    const onCreateCampaign = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<AddQuestSheet open onOpenChange={onOpenChange} selectedDate={selectedDate} onAdd={vi.fn()}
+      onCreateCampaign={onCreateCampaign} presentation="desktop-panel" prefilledTime="09:00" />);
+    expect(screen.getByTestId("add-quest-desktop-panel")).toHaveClass("quest-storybook");
+    const title = screen.getByRole("textbox", { name: "Quest title" });
+    expect(title).toHaveClass("text-base");
+    expect(screen.getByRole("button", { name: "Add Quest" })).toBeDisabled();
+    fireEvent.change(title, { target: { value: "A little progress" } });
+    expect(screen.getByRole("button", { name: "Add Quest" })).toHaveClass("quest-storybook-primary");
+    fireEvent.click(screen.getByRole("button", { name: /Or create a Campaign/ }));
+    expect(onCreateCampaign).toHaveBeenCalledOnce();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("renders the desktop panel presentation when requested", () => {
@@ -293,7 +333,29 @@ describe("AddQuestSheet", () => {
     );
   });
 
+  it.each([undefined, "desktop-panel"] as const)("shows Location outside Advanced and saves it for %s", async (presentation) => {
+    mocks.connections = [{ provider: "google" }];
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    render(<AddQuestSheet open presentation={presentation} selectedDate={selectedDate} prefilledTime="09:00" onAdd={onAdd} onOpenChange={vi.fn()} />);
+    const location = screen.getByRole("textbox", { name: "Location" });
+    expect(location).toBeVisible();
+    expect(screen.getByRole("button", { name: /Advanced Settings/i })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.change(location, { target: { value: "1 Ferry Building, San Francisco, CA" } });
+    fireEvent.click(screen.getByRole("button", { name: /Advanced Settings/i }));
+    expect(screen.getAllByRole("textbox", { name: "Location" })).toHaveLength(1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Quest title" }), { target: { value: "Visit the Ferry Building" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Quest" }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ location: "1 Ferry Building, San Francisco, CA" })));
+  });
+
+  it("does not leave an empty Advanced menu when no calendar is connected", () => {
+    render(<AddQuestSheet open selectedDate={selectedDate} onAdd={vi.fn()} onOpenChange={vi.fn()} />);
+    expect(screen.getByRole("textbox", { name: "Location" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Advanced Settings/i })).not.toBeInTheDocument();
+  });
+
   it("renders Advanced Settings below Photo / Files", () => {
+    mocks.connections = [{ provider: "google" }];
     render(
       <AddQuestSheet
         open
@@ -309,7 +371,7 @@ describe("AddQuestSheet", () => {
     expect(relation & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
-  it("renders duration below time controls and above subtasks", () => {
+  it("renders start and end controls above subtasks", () => {
     render(
       <AddQuestSheet
         open
@@ -319,8 +381,8 @@ describe("AddQuestSheet", () => {
       />
     );
 
-    const timeButton = screen.getByRole("button", { name: "Time" });
-    const durationButton = screen.getByRole("button", { name: "30 min" });
+    const timeButton = screen.getByRole("button", { name: "Start time" });
+    const durationButton = screen.getByRole("button", { name: "End time" });
     const addSubtaskButton = screen.getByRole("button", { name: "Add Subtask" });
 
     expect(timeButton.compareDocumentPosition(durationButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -330,6 +392,7 @@ describe("AddQuestSheet", () => {
   it.each([undefined, "desktop-panel"] as const)(
     "shows Early Reminder above Add Subtask and Advanced Settings after a time is selected for %s presentation",
     (presentation) => {
+      mocks.connections = [{ provider: "google" }];
       render(
         <AddQuestSheet
           open
@@ -342,7 +405,7 @@ describe("AddQuestSheet", () => {
 
       expect(screen.queryByText("Early Reminder")).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "Time" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start time" }));
 
       const reminderLabel = screen.getByText("Early Reminder");
       const addSubtaskButton = screen.getByRole("button", { name: "Add Subtask" });
@@ -367,7 +430,7 @@ describe("AddQuestSheet", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     fireEvent.click(getEarlyReminderControls().getByRole("button", { name: "None" }));
 
     expect(screen.getByRole("button", { name: "Custom" })).toBeInTheDocument();
@@ -517,7 +580,7 @@ describe("AddQuestSheet", () => {
     });
     expect(createButton).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     expect(createButton).toBeEnabled();
   });
 
@@ -534,7 +597,7 @@ describe("AddQuestSheet", () => {
     fireEvent.change(screen.getByPlaceholderText("Quest Title"), {
       target: { value: "Take a quick walk" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     fireEvent.click(screen.getByRole("button", { name: "Easy" }));
 
     const createButton = screen.getByRole("button", { name: "Add Quest" });
@@ -555,7 +618,7 @@ describe("AddQuestSheet", () => {
     fireEvent.change(screen.getByPlaceholderText("Quest Title"), {
       target: { value: "Plan the weekly sprint" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     fireEvent.click(screen.getByRole("button", { name: "Medium" }));
 
     const createButton = screen.getByRole("button", { name: "Add Quest" });
@@ -582,7 +645,7 @@ describe("AddQuestSheet", () => {
     const createButton = screen.getByRole("button", { name: "Add Quest" });
     expect(createButton).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
 
     expect(dispatchSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: "add-quest-time-selected" }));
     expect(createButton).toBeEnabled();
@@ -611,7 +674,7 @@ describe("AddQuestSheet", () => {
     fireEvent.blur(titleInput);
     expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "add-quest-title-entered" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     expect(dispatchSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: "add-quest-time-selected" }));
 
     fireEvent.blur(screen.getByLabelText("Custom quest time"));
@@ -707,7 +770,9 @@ describe("AddQuestSheet", () => {
     expect(screen.getByDisplayValue("Protect focus and silence notifications.")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Choose one priority")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Silence notifications")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "1.5h" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
+    fireEvent.change(screen.getByLabelText("Custom quest time"), { target: { value: "09:00" } });
+    expect(screen.getByRole("button", { name: "End time" })).toHaveTextContent("10:30 AM");
   });
 
   it("opens the template browser on the Yours tab from See all", () => {
@@ -1110,80 +1175,25 @@ describe("AddQuestSheet", () => {
     expect(screen.getByRole("button", { name: /Deep work block/i })).toBeInTheDocument();
   });
 
-  it("keeps custom duration input open while typing preset-matching values", () => {
-    render(
-      <AddQuestSheet
-        open
-        onOpenChange={vi.fn()}
-        selectedDate={selectedDate}
-        onAdd={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "30 min" }));
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-
-    const durationInput = screen.getByPlaceholderText("Minutes");
-    fireEvent.change(durationInput, { target: { value: "1" } });
-
-    expect(screen.getByPlaceholderText("Minutes")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Minutes")).toHaveValue(1);
+  it("requires a start before choosing an end", () => {
+    render(<AddQuestSheet open onOpenChange={vi.fn()} selectedDate={selectedDate} onAdd={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "End time" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
+    expect(screen.getByRole("button", { name: "End time" })).toBeEnabled();
   });
 
-  it("closes custom duration input when a preset chip is selected", () => {
-    render(
-      <AddQuestSheet
-        open
-        onOpenChange={vi.fn()}
-        selectedDate={selectedDate}
-        onAdd={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "30 min" }));
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-    fireEvent.change(screen.getByPlaceholderText("Minutes"), { target: { value: "17" } });
-    fireEvent.click(screen.getByRole("button", { name: "15m" }));
-
-    expect(screen.queryByPlaceholderText("Minutes")).not.toBeInTheDocument();
-  });
-
-  it("resets custom duration mode after close and reopen", () => {
+  it.each([
+    ["09:00", "10:15", 75],
+    ["23:30", "00:15", 45],
+  ])("saves the range %s to %s using the existing duration field", async (start, end, duration) => {
     const onAdd = vi.fn().mockResolvedValue(undefined);
-    const onOpenChange = vi.fn();
-    const { rerender } = render(
-      <AddQuestSheet
-        open
-        onOpenChange={onOpenChange}
-        selectedDate={selectedDate}
-        onAdd={onAdd}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "30 min" }));
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-    expect(screen.getByPlaceholderText("Minutes")).toBeInTheDocument();
-
-    rerender(
-      <AddQuestSheet
-        open={false}
-        onOpenChange={onOpenChange}
-        selectedDate={selectedDate}
-        onAdd={onAdd}
-      />
-    );
-    rerender(
-      <AddQuestSheet
-        open
-        onOpenChange={onOpenChange}
-        selectedDate={selectedDate}
-        onAdd={onAdd}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "30 min" }));
-    expect(screen.queryByPlaceholderText("Minutes")).not.toBeInTheDocument();
+    render(<AddQuestSheet open onOpenChange={vi.fn()} selectedDate={selectedDate} prefilledTime={start} onAdd={onAdd} />);
+    fireEvent.change(screen.getByPlaceholderText("Quest Title"), {target:{value:"A timed quest"}});
+    fireEvent.click(screen.getByRole("button", {name:"End time"}));
+    fireEvent.change(screen.getByLabelText("Custom quest end time"), {target:{value:end}});
+    if (end < start) expect(screen.getByText("End time (next day)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name:"Add Quest"}));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({scheduledTime:start,estimatedDuration:duration})));
   });
 
   it("closes the date picker after selecting a new date", async () => {
@@ -1225,11 +1235,11 @@ describe("AddQuestSheet", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
 
-    expect(screen.getByText("12:00 AM")).toBeInTheDocument();
-    expect(screen.getByText("12:30 AM")).toBeInTheDocument();
-    expect(screen.getByText("11:30 PM")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "12:00 AM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "12:30 AM" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "11:30 PM" })).toBeInTheDocument();
   });
 
   it("keeps time picker scrolling local and does not call scrollIntoView", () => {
@@ -1253,7 +1263,7 @@ describe("AddQuestSheet", () => {
         />
       );
 
-      fireEvent.click(screen.getByRole("button", { name: "Time" }));
+      fireEvent.click(screen.getByRole("button", { name: "Start time" }));
       fireEvent.change(screen.getByLabelText("Custom quest time"), {
         target: { value: "11:17" },
       });
@@ -1293,7 +1303,7 @@ describe("AddQuestSheet", () => {
     fireEvent.change(screen.getByPlaceholderText("Quest Title"), {
       target: { value: "Custom time quest" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     const customTimeInput = screen.getByLabelText("Custom quest time");
     expect(customTimeInput).toHaveClass("text-base");
     fireEvent.change(customTimeInput, {
@@ -1447,11 +1457,11 @@ describe("AddQuestSheet", () => {
     expect(titleInput).toHaveValue("Voice planned quest");
     expect(screen.getByRole("button", { name: "Jan 16" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "3:00 PM" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "1h" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End time" })).toHaveTextContent("4:00 PM");
     expect(screen.getByDisplayValue("Bring roadmap")).toBeInTheDocument();
     expect(screen.getByText("30 minutes before")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Advanced Settings/i }));
+    expect(screen.getByRole("textbox", { name: "Location" })).toBeVisible();
 
     fireEvent.change(titleInput, {
       target: { value: "Edited voice quest" },
@@ -1558,7 +1568,7 @@ describe("AddQuestSheet", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Advanced Settings/i }));
+    expect(screen.queryByRole("button", { name: /Advanced Settings/i })).not.toBeInTheDocument();
 
     expect(screen.queryByTestId("add-quest-external-calendar-section")).not.toBeInTheDocument();
     expect(screen.queryByText(/Send to .* Calendar after create/i)).not.toBeInTheDocument();
@@ -1630,7 +1640,7 @@ describe("AddQuestSheet", () => {
     fireEvent.keyDown(titleInput, { key: "Enter" });
     expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "add-quest-title-entered" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Time" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start time" }));
     expect(dispatchSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: "add-quest-time-selected" }));
     expect(document.querySelector('[data-tour="add-quest-time-panel"]')).not.toBeNull();
 
@@ -1739,6 +1749,20 @@ describe("AddQuestSheet", () => {
         recurrenceDays: [3], // 2026-01-15 is Thursday (Mon=0)
       }),
     );
+  });
+
+  it("does not offer to restore its own active draft when a parent recreates the selected Date", async () => {
+    const onAdd=vi.fn().mockResolvedValue(undefined);
+    const props={open:true,onOpenChange:vi.fn(),onAdd};
+    const view=render(<AddQuestSheet {...props} selectedDate={new Date(2026,9,28)} />);
+    fireEvent.change(screen.getByPlaceholderText("Quest Title"),{target:{value:"Finish entering this quest"}});
+    await waitFor(()=>expect(mocks.safeLocalStorage.getItem(getQuestDraftStorageKey("user-1"))).toContain("Finish entering this quest"));
+    view.rerender(<AddQuestSheet {...props} selectedDate={new Date(2026,9,28)} />);
+    expect(screen.queryByText("Restore saved quest draft?")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Quest Title")).toHaveValue("Finish entering this quest");
+    view.rerender(<AddQuestSheet {...props} selectedDate={new Date(2026,9,29)} />);
+    expect(screen.queryByText("Restore saved quest draft?")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Quest Title")).toHaveValue("Finish entering this quest");
   });
 
   it("persists a quest draft across close and lets the user restore it", async () => {

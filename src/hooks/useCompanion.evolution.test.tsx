@@ -1,3 +1,5 @@
+import { milestoneCelebrations } from "@/lib/milestoneCelebrations";
+import {getUniversalEggGenerationUrl} from '@/config/companionEggArtwork';
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -47,8 +49,10 @@ const aiEggGenerationFixture = {
 };
 
 const mocks = vi.hoisted(() => {
+  const authState = { user: { id: "user-1" } as { id: string } | null };
   const rpcMock = vi.fn();
   const invokeMock = vi.fn();
+  const requireAvailable = vi.fn();
   const fromMock = vi.fn();
   const generateWithValidationMock = vi.fn();
   const setIsEvolvingLoadingMock = vi.fn();
@@ -66,8 +70,10 @@ const mocks = vi.hoisted(() => {
   const companionEvolutionListResponses: Array<{ data: unknown; error: unknown }> = [];
 
   return {
+    authState,
     rpcMock,
     invokeMock,
+    requireAvailable,
     fromMock,
     generateWithValidationMock,
     setIsEvolvingLoadingMock,
@@ -105,8 +111,12 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 vi.mock("./useAuth", () => ({
   useAuth: () => ({
-    user: { id: "user-1" },
+    user: mocks.authState.user,
   }),
+}));
+
+vi.mock("@/services/companionEvolutionAvailability", () => ({
+  requireCompanionEvolutionAvailable: mocks.requireAvailable,
 }));
 
 vi.mock("./useAchievements", () => ({
@@ -272,7 +282,10 @@ const renderUseCompanion = async (queryClient?: QueryClient) => {
 
 describe("useCompanion evolveCompanion", () => {
   beforeEach(() => {
+    vi.spyOn(milestoneCelebrations, "enqueue").mockImplementation(() => {});
     vi.clearAllMocks();
+    mocks.authState.user = { id: "user-1" };
+    mocks.requireAvailable.mockReset().mockResolvedValue(undefined);
     mocks.userCompanionResponses.length = 0;
     mocks.userCompanionUpdateResponses.length = 0;
     mocks.userCompanionUpdatePayloads.length = 0;
@@ -307,6 +320,22 @@ describe("useCompanion evolveCompanion", () => {
     });
   });
 
+  it.each(["user-2", null])("does not carry a previous companion into auth state %s", async (nextUserId) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(({ enabled }) => useCompanion({ enabled }), {
+      initialProps: { enabled: true }, wrapper: createWrapper(client),
+    });
+    await waitFor(() => expect(result.current.companion?.id).toBe(companionFixture.id));
+    mocks.authState.user = nextUserId ? { id: nextUserId } : null;
+    // Auth has changed but the next account's companion has not loaded yet.
+    rerender({ enabled: false });
+    expect(result.current.companion).toBeFalsy();
+    expect(result.current.canEvolve).toBe(false);
+    // The original account's warm cache remains available only to that account.
+    expect(client.getQueryData(["companion", "user-1"])).toEqual(expect.objectContaining({ user_id: "user-1" }));
+    client.clear();
+  });
+
   it("queues a companion evolution job and invalidates companion queries", async () => {
     const queryClient = new QueryClient({
       defaultOptions: {
@@ -332,6 +361,7 @@ describe("useCompanion evolveCompanion", () => {
       status: "queued",
     });
     expect(mocks.rpcMock).toHaveBeenCalledWith("request_companion_evolution_job");
+    expect(mocks.requireAvailable).toHaveBeenCalledOnce();
     expect(mocks.invokeMock).toHaveBeenCalledWith("process-companion-evolution-job", {
       body: { jobId: "evolution-job-1" },
     });
@@ -341,6 +371,30 @@ describe("useCompanion evolveCompanion", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["current-evolution-card"] });
     expect(mocks.setIsEvolvingLoadingMock).toHaveBeenCalledWith(true);
     expect(mocks.setIsEvolvingLoadingMock).not.toHaveBeenCalledWith(false);
+  });
+
+  it.each([[100, false], [450, true]])("respects paced-growth eligibility at %i XP", async (xp, ready) => {
+    mocks.userCompanionResponses.splice(0, 1, { data: {
+      ...companionFixture,
+      current_stage: 1,
+      current_xp: xp,
+      progression_policy_version: "cosmiq_paced_growth_v2",
+    }, error: null });
+    const { result } = await renderUseCompanion();
+    expect(result.current.canEvolve).toBe(ready);
+  });
+
+  it("does not use another account's cached companion when awarding XP", async () => {
+    const { result, queryClient } = await renderUseCompanion();
+    const otherCompanion = { ...companionFixture, user_id: "different-user" };
+    act(() => { queryClient.setQueryData(["companion", "user-1"], otherCompanion); });
+    await waitFor(() => expect(result.current.companion?.user_id).toBe("different-user"));
+    mocks.userCompanionResponses.push({ data: otherCompanion, error: null });
+    await act(async () => {
+      await expect(result.current.awardXP.mutateAsync({ xpAmount: 4, eventType: "check_in", metadata: {} }))
+        .rejects.toThrow("No companion found");
+    });
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith("award_xp_v2", expect.anything());
   });
 
   it("surfaces queue RPC terminal errors with a clear user message", async () => {
@@ -368,6 +422,21 @@ describe("useCompanion evolveCompanion", () => {
       expect.objectContaining({ duration: MAX_TOAST_DURATION_MS }),
     );
     expect(mocks.setIsEvolvingLoadingMock).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    "Evolution is temporarily paused. Your XP and earned form are safe.",
+    "Evolution availability could not be checked. Your progress is safe. Try again when connected.",
+  ])("does not enqueue or kick evolution when availability rejects: %s", async (message) => {
+    mocks.requireAvailable.mockRejectedValue(new Error(message));
+    const { result } = await renderUseCompanion();
+    await act(async () => {
+      await expect(result.current.evolveCompanion.mutateAsync({ newStage: 1, currentXP: 14 }))
+        .rejects.toThrow(message);
+    });
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith("request_companion_evolution_job");
+    expect(mocks.invokeMock).not.toHaveBeenCalledWith("process-companion-evolution-job", expect.anything());
+    expect(mocks.setIsEvolvingLoadingMock).toHaveBeenLastCalledWith(false);
   });
 
   it("does not fail queued evolution when the immediate processor kick fails", async () => {
@@ -614,9 +683,8 @@ describe("useCompanion evolveCompanion", () => {
       });
     });
 
-    expect(mocks.toastSuccessMock).toHaveBeenCalledWith(
-      "Your companion is ready to hatch.",
-      expect.objectContaining({ duration: MAX_TOAST_DURATION_MS }),
+    expect(milestoneCelebrations.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "level", level: 1, unlockMessage: "Your companion is ready to hatch." }),
     );
     expect(mocks.checkCompanionAchievementsMock).not.toHaveBeenCalled();
   });
@@ -653,10 +721,16 @@ describe("useCompanion evolveCompanion", () => {
       });
     });
 
-    expect(mocks.toastSuccessMock).toHaveBeenCalledWith(
-      "Level 2 reached!",
-      expect.objectContaining({ duration: MAX_TOAST_DURATION_MS }),
+    expect(milestoneCelebrations.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "level", level: 2 }),
     );
+  });
+
+  it("does not celebrate a zero-XP replay even if its response contains a historical level increase", async () => {
+    mocks.rpcMock.mockResolvedValueOnce({ data: [{ xp_awarded: 0, xp_before: 21, xp_after: 30, cap_applied: false, level_before: 1, level_after: 2, earned_level_after: 2, claimed_stage_after: 1 }], error: null });
+    const { result } = await renderUseCompanion();
+    await act(async () => { await result.current.awardXP.mutateAsync({ eventType: "focus_session", xpAmount: 9 }); });
+    expect(milestoneCelebrations.enqueue).not.toHaveBeenCalled();
   });
 
   it("counts every pending visual boundary when XP jumps across multiple stages", async () => {
@@ -700,9 +774,8 @@ describe("useCompanion evolveCompanion", () => {
         pendingEvolutionCount: 2,
       }),
     );
-    expect(mocks.toastSuccessMock).toHaveBeenCalledWith(
-      "2 new companion forms are ready.",
-      expect.objectContaining({ duration: MAX_TOAST_DURATION_MS }),
+    expect(milestoneCelebrations.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "level", level: 13, unlockMessage: "2 new companion forms are ready." }),
     );
   });
 
@@ -1244,12 +1317,12 @@ describe("useCompanion evolveCompanion", () => {
         p_eye_color: "",
         p_fur_color: "",
         p_preset_id: "wolf",
-        p_current_image_url: "/companion-eggs/v2/egg__t0_egg__normal__fire.webp",
-        p_current_image_focal_x: 0.5,
-        p_current_image_focal_y: 0.520556,
-        p_initial_image_url: "/companion-eggs/v2/egg__t0_egg__normal__fire.webp",
-        p_initial_image_focal_x: 0.5,
-        p_initial_image_focal_y: 0.520556,
+        p_current_image_url: getUniversalEggGenerationUrl("fire"),
+        p_current_image_focal_x: null,
+        p_current_image_focal_y: null,
+        p_initial_image_url: getUniversalEggGenerationUrl("fire"),
+        p_initial_image_focal_x: null,
+        p_initial_image_focal_y: null,
       }),
     );
   });
@@ -1356,7 +1429,7 @@ describe("useCompanion evolveCompanion", () => {
   });
 
   it("can defer AI egg image generation so onboarding creates the companion immediately", async () => {
-    const bundledIceEggUrl = "/companion-eggs/v2/egg__t0_egg__normal__ice.webp";
+    const bundledIceEggUrl = getUniversalEggGenerationUrl("ice");
     let resolveGeneratedImage: ((value: { data: unknown; error: unknown }) => void) | null = null;
     const generatedImagePromise = new Promise<{ data: unknown; error: unknown }>((resolve) => {
       resolveGeneratedImage = resolve;
@@ -1842,6 +1915,18 @@ describe("useCompanion evolveCompanion", () => {
     });
     expect(mocks.rpcMock).not.toHaveBeenCalledWith("hatch_companion_with_preset", expect.anything());
     expect(mocks.setIsEvolvingLoadingMock).toHaveBeenCalledWith(true);
+  });
+
+  it("does not enqueue a preset egg when the authoritative hatch availability check rejects", async () => {
+    const egg = { ...companionFixture, preset_id: "dragon", current_stage: 0, current_xp: 14 };
+    mocks.userCompanionResponses.length = 0;
+    mocks.userCompanionResponses.push({ data: egg, error: null }, { data: egg, error: null });
+    mocks.requireAvailable.mockRejectedValue(new Error("Evolution is temporarily paused. Your XP and earned form are safe."));
+    const { result } = await renderUseCompanion();
+    await act(async () => { await result.current.triggerManualEvolution(); });
+    await waitFor(() => expect(mocks.requireAvailable).toHaveBeenCalledOnce());
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith("request_companion_evolution_job");
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith("hatch_companion_with_preset", expect.anything());
   });
 
   it("routes AI eggs through the queued evolution job instead of the preset hatch RPC", async () => {

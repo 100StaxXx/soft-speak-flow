@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   warmDailyTasksQueryFromRemote: vi.fn().mockResolvedValue([]),
   warmEpicsQueryFromRemote: vi.fn().mockResolvedValue([]),
   hapticsLight: vi.fn(),
-  companion: null as { id: string } | null,
+  companion: null as { id: string; current_stage?: number } | null,
   canEvolve: false,
   selectedMentor: {
     slug: "atlas",
@@ -112,6 +112,7 @@ const renderBottomNav = (initialPath: string) =>
 
 describe("BottomNav", () => {
   beforeEach(() => {
+    localStorage.clear();
     mocks.warmDailyTasksQueryFromRemote.mockClear();
     mocks.warmEpicsQueryFromRemote.mockClear();
     mocks.hapticsLight.mockClear();
@@ -172,7 +173,7 @@ describe("BottomNav", () => {
     renderBottomNav("/mentor");
 
     fireEvent.pointerDown(screen.getByText("Agenda"));
-    fireEvent.pointerDown(screen.getByText("Goals"));
+    fireEvent.pointerDown(screen.getByText("Journey"));
 
     expect(mocks.warmDailyTasksQueryFromRemote).toHaveBeenCalledWith(expect.any(Object), "user-1", expect.any(String));
     expect(mocks.warmEpicsQueryFromRemote).toHaveBeenCalledWith(expect.any(Object), "user-1");
@@ -204,7 +205,7 @@ describe("BottomNav", () => {
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
       "Guide",
       "Agenda",
-      "Goals",
+      "Journey",
       "Companion",
     ]);
   });
@@ -212,7 +213,7 @@ describe("BottomNav", () => {
   it("navigates to campaigns through the goals tab", async () => {
     renderBottomNav("/mentor");
 
-    fireEvent.click(screen.getByText("Goals"));
+    fireEvent.click(screen.getByText("Journey"));
 
     await waitFor(() => {
       expect(screen.getByTestId("pathname")).toHaveTextContent("/campaigns");
@@ -235,6 +236,19 @@ describe("BottomNav", () => {
 
     renderBottomNav("/mentor");
 
+    expect(screen.getByText("!")).toBeInTheDocument();
+  });
+
+  it("hides evolution badge after Not now and restores it when re-enabled", () => {
+    mocks.companion = { id: "companion-1", current_stage: 1 };
+    mocks.canEvolve = true;
+    localStorage.setItem("cosmiq-evolution-deferred:user-1:companion-1", "true");
+    renderBottomNav("/mentor");
+    expect(screen.queryByText("!")).not.toBeInTheDocument();
+    act(() => {
+      localStorage.setItem("cosmiq-evolution-deferred:user-1:companion-1", "false");
+      window.dispatchEvent(new Event("cosmiq-evolution-preference-changed"));
+    });
     expect(screen.getByText("!")).toBeInTheDocument();
   });
 

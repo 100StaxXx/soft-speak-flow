@@ -1,3 +1,4 @@
+import { useRitualScheduleReview } from "@/hooks/useRitualScheduleReview";
 import { useState, useEffect, memo, type CSSProperties } from "react";
 import { Repeat, Loader2, Brain, Dumbbell, Flame, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,11 +32,13 @@ import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
 import { DurationPickerField, TimePickerField, getNextTimeForStep } from "@/components/scheduling";
 import type { ParsedTask } from "@/features/tasks/hooks";
-import { inferCustomPeriod } from "@/utils/habitSchedule";
+import { estimateOccurrencesPerWeek, inferCustomPeriod } from "@/utils/habitSchedule";
 import { useRitualUpdate } from "@/hooks/useRitualUpdate";
 import { plannerPathfinderTheme } from "@/components/companion/plannerPathfinderTheme";
 import { usePlannerPathfinderAppearance } from "@/hooks/usePlannerPathfinderAppearance";
 import { QUEST_FORM_STYLES } from "@/components/quest-shared";
+import type { QuestRecurrenceRule } from "@/utils/questRecurrence";
+import { getDefaultWeekdaysForFrequency, getDefaultMonthDaysForFrequency } from "@/utils/habitSchedule";
 
 type HabitCategory = 'mind' | 'body' | 'soul';
 type Difficulty = 'easy' | 'medium' | 'hard';
@@ -74,6 +77,7 @@ interface EditRitualSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaveComplete?: () => void;
+  reviewSchedule?: (draft: QuestRecurrenceRule & { title: string; time: string | null; duration: number | null; habitId: string }) => Promise<{ time: string | null } | null>;
   onDelete?: (habitId: string) => Promise<void>;
   isDeleting?: boolean;
   companionFrostedThemeStyle?: CSSProperties;
@@ -85,16 +89,22 @@ const categoryConfig: Record<HabitCategory, { icon: typeof Brain; label: string 
   soul: { icon: Flame, label: 'Soul' },
 };
 
-export const EditRitualSheet = memo(function EditRitualSheet({
+export const EditRitualSheet = memo(function EditRitualSheet(props: EditRitualSheetProps) {
+  return props.open ? <OpenRitualEditor {...props} /> : null;
+});
+
+function OpenRitualEditor({
   ritual,
   open,
   onOpenChange,
   onSaveComplete,
+  reviewSchedule,
   onDelete,
   isDeleting,
   companionFrostedThemeStyle,
 }: EditRitualSheetProps) {
   const { saveRitual } = useRitualUpdate();
+  const scheduleReview = useRitualScheduleReview(open && !reviewSchedule, ritual?.habitId);
   const { themeModeClassName } = usePlannerPathfinderAppearance();
   
   // Form state
@@ -137,7 +147,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
           }),
       );
       setReminderEnabled(ritual.reminder_enabled || false);
-      setReminderMinutesBefore(ritual.reminder_minutes_before || 15);
+      setReminderMinutesBefore(ritual.reminder_minutes_before ?? 15);
       setShowAdvanced(!!ritual.reminder_enabled);
     }
   }, [ritual]);
@@ -188,6 +198,14 @@ export const EditRitualSheet = memo(function EditRitualSheet({
     
     setSaving(true);
     try {
+      const schedule = await (reviewSchedule ?? scheduleReview.review)({ title, time: preferredTime || null,
+        duration: estimatedMinutes, habitId: ritual.habitId,
+        recurrence_pattern: frequency === "5x_week" ? "weekdays" : frequency === "3x_week" ? "custom" : frequency,
+        recurrence_days: recurrenceDays.length ? recurrenceDays : getDefaultWeekdaysForFrequency(frequency),
+        recurrence_month_days: recurrenceMonthDays,
+        recurrence_custom_period: customPeriod,
+      });
+      if (!schedule) return;
       const result = await saveRitual({
         habitId: ritual.habitId,
         title,
@@ -195,7 +213,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
         frequency,
         estimatedMinutes,
         difficulty,
-        preferredTime: preferredTime || null,
+        preferredTime: schedule.time,
         category,
         customDays: recurrenceDays,
         customMonthDays: recurrenceMonthDays,
@@ -204,13 +222,14 @@ export const EditRitualSheet = memo(function EditRitualSheet({
         reminderMinutesBefore,
       });
 
-      const scheduleChangeCount = result.createdCount + result.updatedCount + result.deletedCount;
-      toast.success(result.queued ? "Ritual saved offline" : "Ritual updated", {
-        description: result.queued
-          ? "Your schedule changes will sync when you're back online."
-          : scheduleChangeCount > 0
-            ? `Updated ${scheduleChangeCount} upcoming ritual ${scheduleChangeCount === 1 ? "instance" : "instances"}.`
-            : "Your ritual details are up to date.",
+      const saved = result.normalizedSchedule;
+      const monthly = saved.customPeriod === "month";
+      const days = monthly
+        ? saved.custom_month_days ?? getDefaultMonthDaysForFrequency(saved.frequency)
+        : saved.custom_days ?? getDefaultWeekdaysForFrequency(saved.frequency);
+      const labels = days.map(day => monthly ? String(day) : ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"][day]);
+      toast.success(result.queued ? "Ritual saved on this device" : "Ritual schedule saved", {
+        description: <span className="ritual-saved-days">{monthly && "Monthly · "}{labels.length ? labels.join(" · ") : saved.frequency}{result.queued && " · Waiting to sync"}</span>,
       });
 
       onSaveComplete?.();
@@ -231,6 +250,8 @@ export const EditRitualSheet = memo(function EditRitualSheet({
   };
 
   return (
+    <>
+    {scheduleReview.conflictDialog}
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
@@ -238,16 +259,15 @@ export const EditRitualSheet = memo(function EditRitualSheet({
         className={cn(
           themeModeClassName,
           plannerPathfinderTheme.shell,
-          "fixed flex h-[88dvh] max-h-[88dvh] flex-col overflow-hidden rounded-t-[2.25rem] px-0 pb-0 pt-0",
+          "story-menu story-surface story-ritual-editor fixed flex h-[88dvh] max-h-[88dvh] flex-col overflow-hidden rounded-t-[2.25rem] px-0 pb-0 pt-0",
         )}
         style={companionFrostedThemeStyle}
       >
-        <div className={plannerPathfinderTheme.shellGloss} />
-        <div className={plannerPathfinderTheme.shellGlow} />
+
 
         <SheetHeader className="relative z-10 shrink-0 px-4 pt-4 text-left sm:px-5 sm:pt-5">
-          <div className={plannerPathfinderTheme.headerBar}>
-            <div className={cn(plannerPathfinderTheme.heroIcon, "h-12 w-12 shrink-0 rounded-[1rem]")}>
+          <div className={"story-panel flex min-w-0 items-center gap-3 px-4 py-3"}>
+            <div className={cn("story-medallion inline-flex items-center justify-center", "h-12 w-12 shrink-0 rounded-[1rem]")}>
               <Repeat className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1 text-left">
@@ -265,7 +285,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
               type="button"
               size="icon"
               variant="outline"
-              className={cn("h-10 w-10 shrink-0", plannerPathfinderTheme.headerIconButton)}
+              className={cn("h-10 w-10 shrink-0", "story-choice text-amber-100")}
               onClick={() => onOpenChange(false)}
               aria-label="Close Edit Ritual"
             >
@@ -274,11 +294,11 @@ export const EditRitualSheet = memo(function EditRitualSheet({
           </div>
         </SheetHeader>
 
-        <ScrollArea className={plannerPathfinderTheme.scrollWell}>
+        <ScrollArea className={"relative z-10 mx-4 mt-3 min-h-0 flex-1 rounded-2xl border border-white/10 text-foreground sm:mx-5"}>
           <div className="space-y-5 px-4 pb-10 pt-4 text-foreground sm:px-5" data-vaul-no-drag>
             <NaturalLanguageEditor onApply={handleNaturalLanguageApply} visualStyle="quest-soft" />
 
-            <section className={cn(plannerPathfinderTheme.raisedPanel, "space-y-4 p-4")}>
+            <section className={cn("story-panel", "space-y-4 p-4")}>
               <div className="space-y-2">
                 <Label htmlFor="ritual-title" className={QUEST_FORM_STYLES.label}>Ritual Name</Label>
                 <Input
@@ -308,7 +328,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
               </div>
             </section>
 
-            <section className={cn(plannerPathfinderTheme.raisedPanel, "space-y-4 p-4")}>
+            <section className={cn("story-panel", "space-y-4 p-4")}>
               <HabitDifficultySelector
                 value={difficulty}
                 onChange={setDifficulty}
@@ -337,7 +357,8 @@ export const EditRitualSheet = memo(function EditRitualSheet({
               </div>
             </section>
             
-            <section className={cn(plannerPathfinderTheme.mutedPanel, "space-y-3 p-4")}>
+            <section className={cn("story-panel", "space-y-3 p-4")}>
+              <p className="rounded-xl bg-primary/10 p-3 text-sm" role="status">About {Math.round(estimateOccurrencesPerWeek({ frequency, custom_days: recurrenceDays, custom_month_days: recurrenceMonthDays, customPeriod }) * (estimatedMinutes ?? 15))} minutes per week{estimatedMinutes == null ? " · assumes 15 minutes per occurrence" : ""}. Completed history stays saved.</p>
               <FrequencyPresets
                 frequency={frequency === '3x_week' ? 'custom' : frequency as 'daily' | '5x_week' | 'weekly' | 'monthly' | 'custom'}
                 customDays={recurrenceDays}
@@ -353,7 +374,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
               />
             </section>
 
-            <section className={cn(plannerPathfinderTheme.raisedPanel, "space-y-3 p-4")}>
+            <section className={cn("story-panel", "space-y-3 p-4")}>
               <Label className={QUEST_FORM_STYLES.label}>Attribute Boost</Label>
               <div className="grid grid-cols-3 gap-2">
                 {(Object.keys(categoryConfig) as HabitCategory[]).map((cat) => {
@@ -383,7 +404,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
               </p>
             </section>
 
-            <section className={cn(plannerPathfinderTheme.mutedPanel, "space-y-3 p-4")}>
+            <section className={cn("story-panel", "space-y-3 p-4")}>
               <Button
                 variant="ghost"
                 size="sm"
@@ -460,7 +481,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
           </div>
         </ScrollArea>
 
-        <SheetFooter className={cn(plannerPathfinderTheme.footerBar, "relative z-10 flex shrink-0 flex-col gap-3 px-4 pb-safe pt-4 sm:flex-row sm:px-5 sm:space-x-0")}>
+        <SheetFooter className={cn("border-t border-amber-100/15 bg-slate-950/70 p-4", "relative z-10 flex shrink-0 flex-col gap-3 px-4 pb-safe pt-4 sm:flex-row sm:px-5 sm:space-x-0")}>
           <Button
             type="button"
             variant="outline"
@@ -472,7 +493,7 @@ export const EditRitualSheet = memo(function EditRitualSheet({
           </Button>
           <Button
             type="button"
-            className={cn("flex-1 gap-2", plannerPathfinderTheme.primaryButton)}
+            className={cn("story-action flex-1 gap-2", plannerPathfinderTheme.primaryButton)}
             onClick={handleSave}
             disabled={saving || !title.trim()}
           >
@@ -509,5 +530,6 @@ export const EditRitualSheet = memo(function EditRitualSheet({
         </AlertDialogContent>
       </AlertDialog>
     </Sheet>
+    </>
   );
-});
+}

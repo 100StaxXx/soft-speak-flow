@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT } from "@/utils/guidedTutorial";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,11 +11,15 @@ const authState = vi.hoisted(() => ({
 
 const profileState = vi.hoisted(() => ({
   profile: {
+    id: "user-1",
+    onboarding_completed: true,
     created_at: "2026-02-01T00:00:00.000Z",
     onboarding_data: {
       guided_tutorial: { completed: false },
     },
   } as {
+    id: string;
+    onboarding_completed: boolean;
     created_at: string;
     onboarding_data: Record<string, unknown>;
   },
@@ -69,6 +74,7 @@ const renderRoute = () =>
 
 describe("ProtectedRoute post-tutorial gating", () => {
   beforeEach(() => {
+    localStorage.clear();
     authState.user = { id: "user-1" };
     authState.loading = false;
     authState.status = "authenticated";
@@ -83,11 +89,25 @@ describe("ProtectedRoute post-tutorial gating", () => {
 
     profileState.loading = false;
     profileState.profile = {
+      id: "user-1",
+      onboarding_completed: true,
       created_at: "2026-02-01T00:00:00.000Z",
       onboarding_data: {
-        guided_tutorial: { completed: false },
+        walkthrough_completed: true,
+        guided_tutorial: { version: 2, eligible: true, completed: false },
       },
     };
+  });
+
+  it.each([{ completed: true }, { dismissed: true }])("opens checkout immediately from a local tutorial exit %j while the server save is pending", (progress) => {
+    renderRoute();
+    expect(screen.getByText("Tutorial Complete Screen")).toBeInTheDocument();
+    act(() => {
+      localStorage.setItem("guided_tutorial_progress_user-1", JSON.stringify(progress));
+      window.dispatchEvent(new Event(GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT));
+    });
+    expect(screen.getByText("Paywall:pre_trial_signup")).toBeInTheDocument();
+    expect(screen.queryByText("Tutorial Complete Screen")).not.toBeInTheDocument();
   });
 
   it("shows pre-trial gate right after final closeout completion is persisted", async () => {
@@ -127,7 +147,7 @@ describe("ProtectedRoute post-tutorial gating", () => {
     expect(screen.queryByText("Tutorial Complete Screen")).not.toBeInTheDocument();
   });
 
-  it("keeps protected content visible for bare tutorial completion before final closeout", () => {
+  it("shows checkout for older completed tutorials without a closeout marker", () => {
     profileState.profile = {
       ...profileState.profile,
       onboarding_data: {
@@ -137,8 +157,8 @@ describe("ProtectedRoute post-tutorial gating", () => {
 
     renderRoute();
 
-    expect(screen.getByText("Tutorial Complete Screen")).toBeInTheDocument();
-    expect(screen.queryByText("Paywall:pre_trial_signup")).not.toBeInTheDocument();
+    expect(screen.queryByText("Tutorial Complete Screen")).not.toBeInTheDocument();
+    expect(screen.getByText("Paywall:pre_trial_signup")).toBeInTheDocument();
   });
 
   it("still renders trial-expired gate when tutorial is not complete and trial is expired", () => {

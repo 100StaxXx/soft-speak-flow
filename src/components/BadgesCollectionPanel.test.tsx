@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   user: { id: "user-1" },
   achievements: [] as Array<{ achievement_type: string; earned_at: string }>,
   achievementsError: null as null | { code?: string; message?: string; details?: string | null; hint?: string | null },
+  rpc: vi.fn(),
 }));
 
 vi.mock("@/hooks/useAuth", () => ({
@@ -14,6 +15,7 @@ vi.mock("@/hooks/useAuth", () => ({
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc: (...args: unknown[]) => mocks.rpc(...args),
     from: (table: string) => {
       if (table === "achievements") {
         return {
@@ -48,6 +50,7 @@ describe("BadgesCollectionPanel", () => {
   beforeEach(() => {
     mocks.achievements = [];
     mocks.achievementsError = null;
+    mocks.rpc.mockReset().mockResolvedValue({ data: null, error: null });
   });
 
   afterEach(() => {
@@ -87,5 +90,37 @@ describe("BadgesCollectionPanel", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("img")).toHaveClass("h-40", "w-40");
     expect(within(dialog).getByRole("img")).toHaveAttribute("src", "/badges-v2/starpaths.webp");
+  });
+
+  it("preserves the eight starter goals when expanded collections are unavailable", async () => {
+    renderPanel();
+    await screen.findByText("Your Badges");
+    expect(screen.getAllByRole("button").filter(button => button.getAttribute('aria-label')?.includes(':'))).toHaveLength(8);
+    expect(screen.getByText('Journey Finisher')).toBeInTheDocument();
+    expect(screen.queryByText('???')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fortnight Force')).not.toBeInTheDocument();
+    expect(mocks.rpc).toHaveBeenCalledWith('sync_core_badges');
+  });
+
+  it("keeps earned retired badges and recognizes legacy aliases", async () => {
+    mocks.achievements = [
+      { achievement_type: 'two_week_streak', earned_at: '2026-09-20' },
+      { achievement_type: 'first_mission', earned_at: '2026-09-20' },
+    ];
+    renderPanel();
+    await screen.findByText('Earlier badges (1)');
+    expect(screen.getByRole('button', { name: 'Quest Beginner, bronze' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Earlier badges (1)'));
+    expect(screen.getByRole('button', { name: 'Fortnight Force, gold' })).toBeInTheDocument();
+  });
+
+  it("keeps the accessible badge detail usable when its bundled art fails", async () => {
+    mocks.achievements = [{ achievement_type: 'first_epic', earned_at: '2026-09-20' }];
+    renderPanel();
+    const tile = await screen.findByRole('button', { name: 'Epic Starter, bronze' });
+    fireEvent.error(within(tile).getByRole('img'));
+    expect(within(tile).queryByRole('img')).not.toBeInTheDocument();
+    fireEvent.click(tile);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Epic Starter');
   });
 });

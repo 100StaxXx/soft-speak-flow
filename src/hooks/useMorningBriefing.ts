@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfile } from "@/hooks/useProfile";
@@ -20,13 +20,16 @@ export interface MorningBriefing {
   dismissed_at: string | null;
 }
 
+const generating = new Map<string, Promise<MorningBriefing | null>>();
 export const useMorningBriefing = () => {
   const { user } = useAuth();
   const { profile } = useProfile();
   const queryClient = useQueryClient();
+  const [dayClock,setDayClock] = useState(Date.now());
+  useEffect(()=>{const tick=()=>setDayClock(Date.now());const timer=setInterval(tick,60_000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick);};},[]);
   const today = useMemo(
     () => getEffectiveDailyDate(profile?.timezone ?? undefined),
-    [profile?.timezone],
+    [profile?.timezone,dayClock],
   );
 
   // Fetch today's briefing
@@ -52,13 +55,17 @@ export const useMorningBriefing = () => {
 
   // Generate a new briefing (only if none exists for today)
   const generateBriefing = useMutation({
+    retry: false,
     mutationFn: async () => {
+      const key = `${user?.id}:${today}`;
+      if(generating.has(key))return generating.get(key)!;
+      const request = (async () => {
       if (!user?.id) return null;
 
       // Double-check we don't already have one (prevents race conditions)
       const { data: existing, error: existingError } = await supabase
         .from('morning_briefings')
-        .select('id')
+.select('*')
         .eq('user_id', user.id)
         .eq('briefing_date', today)
         .maybeSingle();
@@ -67,8 +74,7 @@ export const useMorningBriefing = () => {
       
       if (existing) {
         // Refetch to get full data
-        await refetch();
-        return null;
+        return existing as MorningBriefing;
       }
       
       const { data, error } = await supabase.functions.invoke('generate-morning-briefing');
@@ -77,8 +83,12 @@ export const useMorningBriefing = () => {
       if (data?.error) throw new Error(data.error);
       
       return (data?.briefing ?? null) as MorningBriefing | null;
+      })();
+      generating.set(key,request);
+      try{return await request;}finally{if(generating.get(key)===request)generating.delete(key);}
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if(data)queryClient.setQueryData(['morning-briefing',data.briefing_date,data.user_id],data);
       queryClient.invalidateQueries({ queryKey: ['morning-briefing'] });
     },
   });

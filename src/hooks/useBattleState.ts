@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { 
   BattleState, 
   DamageEvent, 
@@ -42,6 +42,9 @@ export function useBattleState({
   const isPlayerDefeated = playerHP <= 0;
   const isAdversaryDefeated = adversaryHP <= 0;
   
+  useEffect(() => { if (isPlayerDefeated) callbacksRef.current.onPlayerDefeated?.(); }, [isPlayerDefeated]);
+  useEffect(() => { if (isAdversaryDefeated) callbacksRef.current.onAdversaryDefeated?.(); }, [isAdversaryDefeated]);
+
   const battleState: BattleState = useMemo(() => ({
     playerHP: Math.max(0, playerHP),
     playerMaxHP: config.playerHP,
@@ -55,7 +58,7 @@ export function useBattleState({
   
   const dealDamage = useCallback((event: DamageEvent) => {
     // Don't process damage if battle is already over
-    if (isPlayerDefeated || isAdversaryDefeated) return;
+    if (isPlayerDefeated || (event.target === 'adversary' && isAdversaryDefeated)) return;
     
     setDamageEvents(prev => [...prev, event]);
     callbacksRef.current.onDamageDealt?.(event);
@@ -67,17 +70,14 @@ export function useBattleState({
           if (playerFloorHP > 0) {
             return playerFloorHP;
           }
-          // Use setTimeout to avoid state update during render
-          setTimeout(() => callbacksRef.current.onPlayerDefeated?.(), 0);
+
         }
         return Math.max(0, newHP);
       });
     } else {
       setAdversaryHP(prev => {
         const newHP = prev - event.amount;
-        if (newHP <= 0) {
-          setTimeout(() => callbacksRef.current.onAdversaryDefeated?.(), 0);
-        }
+
         return Math.max(0, newHP);
       });
     }

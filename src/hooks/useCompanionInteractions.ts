@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   COMPANION_BEHAVIORS,
+  COMPANION_TAP_LINES,
   getCompanionAmbientBehavior,
   getCompanionInteractionMoment,
   type CompanionBehaviorId,
@@ -13,10 +14,20 @@ import { haptics } from "@/utils/haptics";
 import { logger } from "@/utils/logger";
 import { useCompanionMotionSafe } from "@/contexts/CompanionMotionContext";
 
-const AMBIENT_MIN_DELAY_MS = 7_000;
-const AMBIENT_DELAY_VARIANCE_MS = 5_000;
+const FIRST_ACTION_DELAY_MS = 3_000;
+const AMBIENT_MIN_DELAY_MS = 4_500;
+const AMBIENT_DELAY_VARIANCE_MS = 2_000;
 const BUBBLE_DISMISS_MS = 7_000;
 const log = logger.scope("CompanionInteractions");
+const tapCaptionStorageKey = (companionId: string) => `companion-tap-caption-v1:${companionId}`;
+const readTapCaptionIndex = (companionId: string): number => {
+  try {
+    const value = Number(window.localStorage.getItem(tapCaptionStorageKey(companionId)));
+    return Number.isSafeInteger(value) && value >= 0 ? value % COMPANION_TAP_LINES.length : 0;
+  } catch {
+    return 0;
+  }
+};
 
 interface CompanionInteractionBubble {
   message: string;
@@ -35,23 +46,41 @@ export const useCompanionInteractions = ({
   companionId,
   currentStage,
   prefersReducedMotion,
+  active = true,
 }: {
   companionId: string | null | undefined;
   currentStage: number;
   prefersReducedMotion: boolean;
+  active?: boolean;
 }) => {
   const { triggerEvent } = useCompanionMotionSafe();
   const [activeBehaviorId, setActiveBehaviorId] = useState<CompanionBehaviorId | null>(null);
   const [bubble, setBubble] = useState<CompanionInteractionBubble | null>(null);
   const [interactionCount, setInteractionCount] = useState(0);
+  const [pageVisible, setPageVisible] = useState(document.visibilityState !== "hidden");
+  const canAnimate = active && pageVisible && !prefersReducedMotion && Boolean(companionId);
   const ambientCycleRef = useRef(0);
+  const tapCaptionRef = useRef({ companionId: "", index: 0 });
+  const ambientTimerRef = useRef<number | null>(null);
+  const behaviorFrameRef = useRef<number | null>(null);
   const behaviorTimerRef = useRef<number | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
 
   const clearBehaviorTimer = useCallback(() => {
+    if (behaviorFrameRef.current !== null) {
+      window.cancelAnimationFrame(behaviorFrameRef.current);
+      behaviorFrameRef.current = null;
+    }
     if (behaviorTimerRef.current !== null) {
       window.clearTimeout(behaviorTimerRef.current);
       behaviorTimerRef.current = null;
+    }
+  }, []);
+
+  const clearAmbientTimer = useCallback(() => {
+    if (ambientTimerRef.current !== null) {
+      window.clearTimeout(ambientTimerRef.current);
+      ambientTimerRef.current = null;
     }
   }, []);
 
@@ -63,17 +92,20 @@ export const useCompanionInteractions = ({
   }, []);
 
   const playBehavior = useCallback((behaviorId: CompanionBehaviorId) => {
+    clearAmbientTimer();
     clearBehaviorTimer();
     setActiveBehaviorId(null);
+    if (!canAnimate) return;
 
-    window.requestAnimationFrame(() => {
+    behaviorFrameRef.current = window.requestAnimationFrame(() => {
+      behaviorFrameRef.current = null;
       setActiveBehaviorId(behaviorId);
       behaviorTimerRef.current = window.setTimeout(() => {
         setActiveBehaviorId(null);
         behaviorTimerRef.current = null;
       }, COMPANION_BEHAVIORS[behaviorId].durationMs);
     });
-  }, [clearBehaviorTimer]);
+  }, [canAnimate, clearAmbientTimer, clearBehaviorTimer]);
 
   const showBubble = useCallback((nextBubble: CompanionInteractionBubble) => {
     clearBubbleTimer();
@@ -117,39 +149,75 @@ export const useCompanionInteractions = ({
   }, [companionId, currentStage]);
 
   useEffect(() => {
-    setBubble(null);
-    setInteractionCount(0);
-  }, [companionId, currentStage]);
+    const update = () => setPageVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
 
   useEffect(() => {
-    if (prefersReducedMotion || !companionId || document.visibilityState === "hidden") return;
+    clearBehaviorTimer();
+    clearBubbleTimer();
+    ambientCycleRef.current = 0;
+    setActiveBehaviorId(null);
+    setBubble(null);
+    setInteractionCount(0);
+  }, [companionId, currentStage, clearBehaviorTimer, clearBubbleTimer]);
 
-    const delay = AMBIENT_MIN_DELAY_MS
+  useEffect(() => {
+    if (canAnimate) return;
+    clearBehaviorTimer();
+    ambientCycleRef.current = 0;
+    setActiveBehaviorId(null);
+  }, [canAnimate, clearBehaviorTimer]);
+
+  useEffect(() => {
+    // Start the clock only when the portrait can actually show the action.
+    // Direct interactions interrupt ambient motion, never the other way around.
+    if (!canAnimate || activeBehaviorId) return;
+
+    const delay = ambientCycleRef.current === 0 ? FIRST_ACTION_DELAY_MS : AMBIENT_MIN_DELAY_MS
       + ((ambientCycleRef.current * 1_733 + currentStage * 811) % AMBIENT_DELAY_VARIANCE_MS);
-    const timer = window.setTimeout(() => {
-      ambientCycleRef.current += 1;
+    ambientTimerRef.current = window.setTimeout(() => {
+      ambientTimerRef.current = null;
       playBehavior(getCompanionAmbientBehavior({
         level: currentStage,
         hour: new Date().getHours(),
         cycle: ambientCycleRef.current,
       }));
+      ambientCycleRef.current += 1;
     }, delay);
 
-    return () => window.clearTimeout(timer);
-  }, [activeBehaviorId, companionId, currentStage, playBehavior, prefersReducedMotion]);
+    return clearAmbientTimer;
+  }, [activeBehaviorId, canAnimate, companionId, currentStage, playBehavior, clearAmbientTimer]);
 
   useEffect(() => () => {
     clearBehaviorTimer();
+    clearAmbientTimer();
     clearBubbleTimer();
-  }, [clearBehaviorTimer, clearBubbleTimer]);
+  }, [clearBehaviorTimer, clearAmbientTimer, clearBubbleTimer]);
 
   const interact = useCallback((gesture: CompanionGesture) => {
     const nextCount = interactionCount + 1;
     setInteractionCount(nextCount);
+    // Keep tap captions independent of pet/hold gestures, tab remounts and evolution.
+    // Advance synchronously so rapid taps do not reuse a stale React render count.
+    if (companionId && tapCaptionRef.current.companionId !== companionId) {
+      tapCaptionRef.current = { companionId, index: readTapCaptionIndex(companionId) };
+    }
+    const tapLineIndex = tapCaptionRef.current.index;
+    if (companionId && currentStage > 0 && (gesture === "tap" || gesture === "keyboard")) {
+      tapCaptionRef.current.index = (tapLineIndex + 1) % COMPANION_TAP_LINES.length;
+      try {
+        window.localStorage.setItem(tapCaptionStorageKey(companionId), String(tapCaptionRef.current.index));
+      } catch {
+        // Captions still rotate in this mounted session when storage is unavailable.
+      }
+    }
     const moment = getCompanionInteractionMoment({
       level: currentStage,
       gesture,
       interactionCount: nextCount,
+      tapLineIndex,
     });
 
     playBehavior(moment.behaviorId);
@@ -172,6 +240,7 @@ export const useCompanionInteractions = ({
 
     showBubble({ message: moment.message, prompt: null });
   }, [
+    companionId,
     currentStage,
     interactionCount,
     playBehavior,
@@ -207,8 +276,9 @@ export const useCompanionInteractions = ({
   }, [companionId, currentStage, playBehavior, recordInteraction, showBubble, triggerEvent]);
 
   return {
+    interactionCount,
     activeBehaviorId,
-    activeBehaviorClassName: activeBehaviorId && !prefersReducedMotion
+    activeBehaviorClassName: activeBehaviorId && canAnimate
       ? COMPANION_BEHAVIORS[activeBehaviorId].className
       : "",
     bubble,

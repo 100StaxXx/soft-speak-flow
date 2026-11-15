@@ -1,4 +1,5 @@
-import { getDate, lastDayOfMonth } from "date-fns";
+import { ritualScheduledOnDate } from "../shared/ritualSchedule";
+import { format, getDate, lastDayOfMonth } from "date-fns";
 
 export type HabitFrequency =
   | "daily"
@@ -11,6 +12,7 @@ export type HabitFrequency =
 export type HabitCustomPeriod = "week" | "month";
 
 export interface HabitSchedule {
+  ritual_settings?: import("./ritualPlan").RitualSettings | null;
   frequency?: string | null;
   custom_days?: number[] | null;
   custom_month_days?: number[] | null;
@@ -89,34 +91,7 @@ export function getClampedMonthDays(monthDays: number[] | null | undefined, targ
 }
 
 export function isHabitScheduledForDate(schedule: HabitSchedule, targetDate: Date, weekdayIndex: number): boolean {
-  const frequency = schedule.frequency?.toLowerCase();
-  const customDays = normalizeNumberList(schedule.custom_days);
-  const monthDays = getClampedMonthDays(schedule.custom_month_days, targetDate);
-  const dayOfMonth = getDate(targetDate);
-  const customPeriod = inferCustomPeriod(schedule);
-
-  switch (frequency) {
-    case "daily":
-      return true;
-    case "weekly":
-      return (customDays[0] ?? 0) === weekdayIndex;
-    case "weekdays":
-    case "5x_week":
-      return weekdayIndex >= 0 && weekdayIndex <= 4;
-    case "weekends":
-      return weekdayIndex === 5 || weekdayIndex === 6;
-    case "3x_week":
-      return (customDays.length > 0 ? customDays : [0, 2, 4]).includes(weekdayIndex);
-    case "monthly":
-      return (monthDays.length > 0 ? monthDays : [1]).includes(dayOfMonth);
-    case "custom":
-      if (customPeriod === "month") {
-        return (monthDays.length > 0 ? monthDays : [1]).includes(dayOfMonth);
-      }
-      return customDays.includes(weekdayIndex);
-    default:
-      return true;
-  }
+  return ritualScheduledOnDate(schedule, format(targetDate, "yyyy-MM-dd"), weekdayIndex);
 }
 
 export function formatScheduleSelectionShort(schedule: HabitSchedule): string {

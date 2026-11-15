@@ -84,7 +84,7 @@ describe("JourneysCompanionLauncher", () => {
     expect(screen.getByRole("img", { name: "Nova" })).toHaveAttribute("data-companion-image-fit", "contain");
   });
 
-  it("uses cover framing for non-preset inline avatar art", () => {
+  it("uses neutral Planner identity instead of inline pet avatar art", () => {
     render(
       <JourneysCompanionLauncher
         variant="inline"
@@ -93,7 +93,8 @@ describe("JourneysCompanionLauncher", () => {
       />,
     );
 
-    expect(screen.getByRole("img", { name: "Nova" })).toHaveAttribute("data-companion-image-fit", "cover");
+    expect(screen.queryByRole("img", { name: "Nova" })).not.toBeInTheDocument();
+    expect(screen.getByText("Open Planner")).toBeInTheDocument();
   });
 
   it("can suppress image fallback and render a neutral placeholder", () => {

@@ -1,3 +1,8 @@
+import { defeatedResult } from './gameLifecycle';
+import { FinishRunButton } from './FinishRunButton';
+import { gradeRound } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MiniGameResult } from '@/types/astralEncounters';
@@ -251,10 +256,11 @@ const LevelCompleteOverlay = memo(({
   totalScore: number;
   onContinue: () => void;
 }) => {
+  const { registerTimeout, clearTimer } = useTimerRegistry();
   useEffect(() => {
-    const timer = setTimeout(onContinue, 2500);
-    return () => clearTimeout(timer);
-  }, [onContinue]);
+    const timer = registerTimeout(onContinue, 2500);
+    return () => clearTimer(timer);
+  }, [onContinue, registerTimeout, clearTimer]);
 
   return (
     <motion.div
@@ -512,14 +518,14 @@ const OrbComponent = memo(({
       style={{
         width: orbSize,
         height: orbSize,
-        background: colorConfig.gradient,
+        background: `radial-gradient(circle at 28% 20%, #ffffff80, transparent 42%), ${colorConfig.gradient}`,
         border: specialStyle.border,
         transform: `translate(${x}px, ${y}px) scale(${scale})`,
         boxShadow: isSelected || isInPath 
           ? `0 8px 20px rgba(0,0,0,0.4), 0 0 15px ${colorConfig.glow}` 
           : orb.special !== 'normal'
             ? `0 4px 15px rgba(0,0,0,0.4), 0 0 20px ${colorConfig.glow}, 0 0 30px ${orb.special === 'cosmic_nova' ? 'rgba(236,72,153,0.5)' : 'rgba(255,215,0,0.3)'}`
-            : `0 4px 10px rgba(0,0,0,0.3), 0 0 10px ${colorConfig.glow}`,
+            : `0 4px 7px #0006, inset 0 -4px 7px #0004, inset 0 1px 1px #ffffff70`,
         animation: specialStyle.animation,
         '--start-y': `${-cellSize * 2}px`,
       } as React.CSSProperties}
@@ -563,17 +569,17 @@ const OrbComponent = memo(({
 OrbComponent.displayName = 'OrbComponent';
 
 // Main Game Component
-export const OrbMatchGame = ({
+const OrbMatchGameContent = ({
   companionStats, onComplete, onDamage, tierAttackDamage, difficulty = 'medium', questIntervalScale = 0, maxTimer, isPractice = false, compact = false,
 }: OrbMatchGameProps) => {
   const mountedRef = useMountedRef();
   const { completeOnce } = useSingleCompletion(onComplete);
   const { registerTimeout, registerInterval, clearTimer } = useTimerRegistry();
-  const [gameState, setGameState] = useState<'countdown' | 'playing' | 'paused' | 'levelComplete' | 'complete'>('countdown');
+  const [gameState, setGameState] = useGameState<'countdown' | 'playing' | 'paused' | 'levelComplete' | 'complete'>('countdown');
   const [orbs, setOrbs] = useState<Orb[]>([]);
   const [selectedOrb, setSelectedOrb] = useState<Orb | null>(null);
   const [dragPath, setDragPath] = useState<string[]>([]);
-  const [timeLeft, setTimeLeft] = useState(0);
+  const { remaining: timeLeft, duration: effectiveTimeLimit } = useRoundTimer(gameState, () => setGameState('complete'), maxTimer, isPractice);
   const [moveTimeLeft, setMoveTimeLeft] = useState(0);
   const [score, setScore] = useState(0); // Current level score
   const [totalScore, setTotalScore] = useState(0); // Cumulative score across all levels
@@ -591,7 +597,7 @@ export const OrbMatchGame = ({
   const [isShuffling, setIsShuffling] = useState(false);
   const [showPerfect, setShowPerfect] = useState(false);
   const [revertingOrbs, setRevertingOrbs] = useState<Set<string>>(new Set());
-  const [showAccessibility, setShowAccessibility] = useState(false);
+  const [showAccessibility, setShowAccessibility] = useState(true);
   const [specialEffects, setSpecialEffects] = useState<SpecialEffect[]>([]);
   
   const gridRef = useRef<HTMLDivElement>(null);
@@ -600,13 +606,15 @@ export const OrbMatchGame = ({
   const isDraggingRef = useRef(false);
   const orbsRef = useRef<Orb[]>(orbs);
   const lastSwapRef = useRef<SwapState | null>(null);
+  const selectedOrbRef = useRef<Orb | null>(null);
+  const resolvingRef = useRef(false);
   const gameStateRef = useRef(gameState);
   const processRunIdRef = useRef(0);
   
   useEffect(() => { orbsRef.current = orbs; }, [orbs]);
   useEffect(() => {
     gameStateRef.current = gameState;
-    if (gameState !== 'playing') {
+    if (gameState !== 'playing' && gameState !== 'paused') {
       processRunIdRef.current += 1;
     }
   }, [gameState]);
@@ -628,7 +636,6 @@ export const OrbMatchGame = ({
       moveTime: Math.max(3, cfg.moveTime - questIntervalScale * 0.5 + soulBonus * 1.5),
     };
   }, [level, difficultyMod, questIntervalScale, soulBonus]);
-  const effectiveTimeLimit = maxTimer ?? levelConfig.timeLimit;
 
   const availableColors = useMemo((): OrbColor[] => {
     const allColors: OrbColor[] = ['fire', 'water', 'earth', 'light', 'dark', 'cosmic'];
@@ -667,7 +674,7 @@ export const OrbMatchGame = ({
     setIsShuffling(true);
     triggerHaptic('medium');
     // Deal tier-based damage to player for no valid moves
-    onDamage?.({ target: 'player', amount: tierAttackDamage || 15, source: 'no_moves' });
+    // A generated board without legal moves reshuffles without a player penalty.
     registerTimeout(() => {
       if (!mountedRef.current) return;
       setOrbs(currentOrbs => {
@@ -716,7 +723,6 @@ export const OrbMatchGame = ({
 
   const handleCountdownComplete = useCallback(() => {
     setGameState('playing');
-    setTimeLeft(effectiveTimeLimit);
     startRound();
   }, [effectiveTimeLimit, startRound]);
 
@@ -1150,59 +1156,65 @@ export const OrbMatchGame = ({
 
   const swapOrbs = useCallback((orb1: Orb, orb2: Orb) => {
     lastSwapRef.current = { orb1: { id: orb1.id, row: orb1.row, col: orb1.col }, orb2: { id: orb2.id, row: orb2.row, col: orb2.col } };
-    setOrbs(currentOrbs => {
-      const newOrbs = currentOrbs.map(orb => {
+    const newOrbs = orbsRef.current.map(orb => {
         if (orb.id === orb1.id) return { ...orb, row: orb2.row, col: orb2.col };
         if (orb.id === orb2.id) return { ...orb, row: orb1.row, col: orb1.col };
         return orb;
       });
-      orbsRef.current = newOrbs;
-      return newOrbs;
-    });
+    orbsRef.current = newOrbs;
+    setOrbs(newOrbs);
   }, []);
 
   const handleDragStart = useCallback((clientX: number, clientY: number) => {
-    if (gameState !== 'playing' || moveTimeLeft <= 0 || isShuffling) return;
+    if (gameState !== 'playing' || moveTimeLeft <= 0 || isShuffling || resolvingRef.current) return;
     const cell = getCellFromPosition(clientX, clientY);
     if (!cell) return;
-    const orb = orbs.find(o => o.row === cell.row && o.col === cell.col);
+    const orb = orbsRef.current.find(o => o.row === cell.row && o.col === cell.col);
     if (orb) {
+      lastSwapRef.current = null; selectedOrbRef.current = orb;
       setSelectedOrb(orb); setDragPath([orb.id]); isDraggingRef.current = true;
       triggerHaptic('light'); setHint(null);
     }
-  }, [gameState, moveTimeLeft, isShuffling, getCellFromPosition, orbs]);
+  }, [gameState, moveTimeLeft, isShuffling, getCellFromPosition]);
 
   const handleDragMove = useCallback((clientX: number, clientY: number) => {
-    if (!isDraggingRef.current || !selectedOrb || gameState !== 'playing') return;
+    if (!isDraggingRef.current || !selectedOrbRef.current || gameState !== 'playing') return;
     const cell = getCellFromPosition(clientX, clientY);
     if (!cell) return;
-    const currentOrb = orbs.find(o => o.id === selectedOrb.id);
+    const currentOrb = orbsRef.current.find(o => o.id === selectedOrbRef.current?.id);
     if (!currentOrb) return;
     const rowDiff = Math.abs(cell.row - currentOrb.row);
     const colDiff = Math.abs(cell.col - currentOrb.col);
     if ((rowDiff === 1 && colDiff === 0) || (rowDiff === 0 && colDiff === 1)) {
-      const targetOrb = orbs.find(o => o.row === cell.row && o.col === cell.col);
-      if (targetOrb && targetOrb.id !== selectedOrb.id) {
+      const targetOrb = orbsRef.current.find(o => o.row === cell.row && o.col === cell.col);
+      if (targetOrb && targetOrb.id !== selectedOrbRef.current.id) {
         swapOrbs(currentOrb, targetOrb);
         setDragPath(prev => [...prev, targetOrb.id]);
         triggerHaptic('light');
-        setSelectedOrb({ ...currentOrb, row: cell.row, col: cell.col });
+        selectedOrbRef.current = { ...currentOrb, row: cell.row, col: cell.col };
+        setSelectedOrb(selectedOrbRef.current);
       }
     }
-  }, [selectedOrb, gameState, getCellFromPosition, orbs, swapOrbs]);
+  }, [gameState, getCellFromPosition, swapOrbs]);
 
   const handleDragEnd = useCallback(async () => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
-    if (dragPath.length > 1) {
-      clearTimer(moveTimerRef.current);
-      moveTimerRef.current = null;
-      const matchCount = await processMatches(orbsRef.current);
-      if (matchCount === 0 && lastSwapRef.current) revertSwap(lastSwapRef.current);
-      lastSwapRef.current = null;
+    // A move and release can arrive in the same native frame, before React publishes dragPath.
+    resolvingRef.current = true;
+    try {
+      if (lastSwapRef.current) {
+        clearTimer(moveTimerRef.current);
+        moveTimerRef.current = null;
+        const matchCount = await processMatches(orbsRef.current);
+        if (matchCount === 0 && lastSwapRef.current) revertSwap(lastSwapRef.current);
+      }
+    } finally {
+      resolvingRef.current = false;
+      lastSwapRef.current = null; selectedOrbRef.current = null;
+      if (mountedRef.current) { setSelectedOrb(null); setDragPath([]); resetHintTimer(); }
     }
-    setSelectedOrb(null); setDragPath([]); resetHintTimer();
-  }, [dragPath, processMatches, revertSwap, resetHintTimer, clearTimer]);
+  }, [processMatches, revertSwap, resetHintTimer, clearTimer, mountedRef]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => handleDragStart(e.clientX, e.clientY), [handleDragStart]);
   const handleMouseMove = useCallback((e: React.MouseEvent) => handleDragMove(e.clientX, e.clientY), [handleDragMove]);
@@ -1238,15 +1250,6 @@ export const OrbMatchGame = ({
     };
   }, [gameState, moveTimeLeft, handleDragEnd, levelConfig.moveTime, registerInterval, clearTimer]);
 
-  // Game timer
-  useEffect(() => {
-    if (gameState !== 'playing') return;
-    const timer = registerInterval(() => {
-      setTimeLeft(prev => { if (prev <= 1) { setGameState('complete'); return 0; } return prev - 1; });
-    }, 1000);
-    return () => clearTimer(timer);
-  }, [gameState, registerInterval, clearTimer]);
-
   useEffect(() => {
     if (gameState === 'playing') resetHintTimer();
     return () => {
@@ -1268,7 +1271,7 @@ export const OrbMatchGame = ({
     if (gameState !== 'playing') return;
     if (score >= levelConfig.targetScore) {
       // Level complete!
-      const timeBonus = timeLeft * 5;
+      const timeBonus = isPractice ? timeLeft * 5 : 0;
       const levelScoreWithBonus = score + timeBonus;
       
       // Store for display
@@ -1276,11 +1279,8 @@ export const OrbMatchGame = ({
       setLastTimeBonus(timeBonus);
       setTotalScore(prev => prev + levelScoreWithBonus);
       setLevelsCompleted(prev => prev + 1);
+      setScore(0);
 
-      if (isPractice) {
-        setGameState('complete');
-        return;
-      }
       
       // Deal milestone damage
       onDamage?.({ target: 'adversary', amount: GAME_DAMAGE_VALUES.orb_match.scoreTarget, source: 'level_complete' });
@@ -1288,10 +1288,11 @@ export const OrbMatchGame = ({
       triggerHaptic('heavy');
       setGameState('levelComplete');
     }
-  }, [score, levelConfig.targetScore, gameState, timeLeft, onDamage, isPractice]);
+  }, [score, levelConfig.targetScore, gameState, timeLeft, onDamage,isPractice]);
 
   // Handle advancing to next level
   const advanceToNextLevel = useCallback(() => {
+    if (gameStateRef.current !== 'levelComplete') return;
     const nextLevel = level + 1;
     setLevel(nextLevel);
     setScore(0);
@@ -1307,29 +1308,31 @@ export const OrbMatchGame = ({
     const allColors: OrbColor[] = ['fire', 'water', 'earth', 'light', 'dark', 'cosmic'];
     const nextLevelColors = allColors.slice(0, nextLevelCfg.colors);
     
-    setTimeLeft(maxTimer ?? nextLevelCfg.timeLimit);
     initializeGrid(nextLevelColors);
     setMoveTimeLeft(nextLevelCfg.moveTime);
     setGameState('playing');
   }, [level, difficultyMod, initializeGrid, maxTimer, registerTimeout, mountedRef]);
 
+  const defeatedRef = useRef(false);
+  useGameDefeat(() => {
+    if (gameStateRef.current === 'complete') return;
+    defeatedRef.current = true;
+    gameStateRef.current = 'complete';
+    processRunIdRef.current += 1;
+    setGameState('complete');
+  });
+
   // Game over logic
   useEffect(() => {
     if (gameState === 'complete') {
       const finalScore = totalScore + score; // Include any partial level score
-      const passed = levelsCompleted >= 1;
-      
-      if (levelsCompleted >= 3) { setShowPerfect(true); triggerHaptic('heavy'); }
-      
-      const comboBonus = Math.min(maxCombo * 2, 15);
-      const levelBonus = levelsCompleted * 5;
-      const accuracy = passed 
-        ? Math.round(Math.min(100, 50 + levelBonus + comboBonus))
-        : Math.round(Math.min(50, (score / levelConfig.targetScore) * 50));
-      const result: 'perfect' | 'good' | 'fail' = levelsCompleted >= 5 ? 'perfect' : passed ? 'good' : 'fail';
-      
+      // Give partial levels credit; five complete levels is not a fair target for a short round.
+      const progress = levelsCompleted + Math.min(1, score / levelConfig.targetScore);
+      const { accuracy, result, success: passed } = gradeRound(progress, isPractice ? 1.5 * effectiveTimeLimit / 40 : 1.5);
+      if (!defeatedRef.current && result === 'perfect') { setShowPerfect(true); triggerHaptic('heavy'); }
+
       registerTimeout(() => {
-        completeOnce({
+        const outcome: MiniGameResult = {
           success: passed,
           accuracy,
           result,
@@ -1342,19 +1345,20 @@ export const OrbMatchGame = ({
             time: timeLeft,
             timeBonus: lastTimeBonus,
           },
-        });
-      }, levelsCompleted >= 3 ? 1200 : 400);
+        };
+        completeOnce(defeatedRef.current ? defeatedResult(outcome) : outcome);
+      }, defeatedRef.current ? 0 : result === 'perfect' ? 1200 : 400);
     }
-  }, [gameState, score, totalScore, levelsCompleted, level, levelConfig.targetScore, maxCombo, timeLeft, lastTimeBonus, registerTimeout, completeOnce]);
+  }, [gameState, score, totalScore, levelsCompleted, level, levelConfig.targetScore, maxCombo, timeLeft, lastTimeBonus, registerTimeout, completeOnce, effectiveTimeLimit,isPractice]);
 
   const removeExplosion = useCallback((id: string) => setExplosions(prev => prev.filter(e => e.id !== id)), []);
   const removeSpecialEffect = useCallback((id: string) => setSpecialEffects(prev => prev.filter(e => e.id !== id)), []);
   const scoreProgress = score / levelConfig.targetScore;
-  const isUrgent = timeLeft <= 5 && gameState === 'playing';
+  const isUrgent = isPractice && timeLeft <= 5 && gameState === 'playing';
 
   return (
     <div className="w-full h-full flex flex-col items-center relative flex-1 min-h-0">
-      {gameState === 'countdown' && <CountdownOverlay count={3} onComplete={handleCountdownComplete} />}
+      {gameState === 'countdown' && <CountdownOverlay title="Orb Match" hint="Swap neighbors. Match three of a kind." count={3} onComplete={handleCountdownComplete} />}
       <AnimatePresence>{gameState === 'paused' && <PauseOverlay onResume={() => setGameState('playing')} />}</AnimatePresence>
       <AnimatePresence>
         {gameState === 'levelComplete' && (
@@ -1382,20 +1386,7 @@ export const OrbMatchGame = ({
         <div className="absolute right-0 top-0">
           <ScoreProgressRing progress={scoreProgress} isComplete={score >= levelConfig.targetScore} />
         </div>
-        {gameState === 'playing' && (
-          <div className="pt-8">
-            <div className="h-2 bg-muted rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all duration-150 ${moveTimeLeft < 2 ? 'animate-pulse' : ''}`}
-                style={{ 
-                  width: `${(moveTimeLeft / levelConfig.moveTime) * 100}%`,
-                  background: moveTimeLeft < 2 ? 'linear-gradient(90deg, #ef4444, #f87171)' : 'linear-gradient(90deg, hsl(var(--primary)), hsl(var(--accent)))',
-                }}
-              />
-            </div>
-            <p className="text-xs text-center text-muted-foreground mt-1">Move: {moveTimeLeft.toFixed(1)}s</p>
-          </div>
-        )}
+
       </div>
 
       {!compact && (
@@ -1473,6 +1464,7 @@ export const OrbMatchGame = ({
         </>
       )}
 
+      {!isPractice&&<FinishRunButton onFinish={()=>{gameStateRef.current='complete';processRunIdRef.current+=1;setGameState('complete');}} disabled={gameState==='countdown'||gameState==='complete'||gameState==='paused'}/>}
       <style>{`
         .orb-base {
           transition: transform 120ms ease-out, box-shadow 100ms ease-out;
@@ -1613,3 +1605,5 @@ export const OrbMatchGame = ({
     </div>
   );
 };
+
+export const OrbMatchGame = withGameSession(OrbMatchGameContent, "orb_match");

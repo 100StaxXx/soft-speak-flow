@@ -259,6 +259,7 @@ const sanitizeTaskLikeEntry = (
     scheduledTime: asNullableString(entry.scheduledTime),
     estimatedDuration: asNullableNumber(entry.estimatedDuration),
     actualDurationMinutes: asNullableNumber(entry.actualDurationMinutes),
+    confirmedSkip: entry.confirmedSkip === true,
     actualTimeSpent: asNullableNumber(entry.actualTimeSpent),
     notes: asNullableString(entry.notes),
     subtaskTitles: asStringArray(entry.subtaskTitles),

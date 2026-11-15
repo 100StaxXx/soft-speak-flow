@@ -3,7 +3,7 @@ import { buildWellbeingVideoPrompt, WELLBEING_CATEGORIES, WELLBEING_OPTIONS, WEL
 describe("Wellbeing prompts", () => {
   it("versions expressive motion and requires a visible action between matching endpoints", () => {
     expect(WELLBEING_PROMPT_VERSION).toBe(4);
-    for (const stage of [1,5,13,21,36,56,81]) for (const category of COMPANION_VIDEO_CATEGORIES) {
+    for (const stage of [1,5,13,21,36,56,81]) for (const category of COMPANION_VIDEO_CATEGORIES.filter(category => !category.startsWith("focus_"))) {
       const prompt = buildWellbeingVideoPrompt(stage, category, "nature");
       expect(prompt).toContain("clearly visible full-body excursion");
       expect(prompt).toContain("Only the endpoints match");
@@ -51,4 +51,25 @@ describe("Wellbeing prompts", () => {
     }));
     expect(new Set(prompts).size).toBe(28);
   });
+});
+
+it("focus movies preserve identity and stay calm rather than using the energetic idle prompt", () => {
+  for (const stage of [1,5,13,21,36,56,81]) for (const category of ["focus_settle","focus_idle"] as const) {
+    const prompt=buildWellbeingVideoPrompt(stage,category,"ice");
+    expect(prompt).toContain("Exactly 5 seconds");
+    expect(prompt).toContain("current form exactly");
+    expect(prompt).toContain("No hopping");
+    expect(prompt).not.toContain("full-body excursion");
+  }
+});
+
+it("all motion categories retain the reference colors across every elemental setting", () => {
+  for (const element of ["fire", "ice", "storm", "nature", "void", "light"]) {
+    for (const stage of [1, 5, 13, 21, 36, 56, 81]) {
+      for (const category of COMPANION_VIDEO_CATEGORIES) {
+        const prompt = buildWellbeingVideoPrompt(stage, category, element);
+        expect(prompt).toMatch(/Preserve .*colors/);
+      }
+    }
+  }
 });

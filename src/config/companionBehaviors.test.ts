@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   COMPANION_BEHAVIORS,
+  COMPANION_ENCOURAGING_TAP_LINES,
+  COMPANION_PLAYFUL_TAP_LINES,
+  COMPANION_TAP_LINES,
   getCompanionAmbientBehavior,
   getCompanionInteractionMoment,
   getCompanionInteractionPrompt,
@@ -8,6 +11,23 @@ import {
 } from "./companionBehaviors";
 
 describe("companion behaviors", () => {
+  it("offers 50 unique short captions, alternating encouragement and humor for every hatched form", () => {
+    expect(COMPANION_ENCOURAGING_TAP_LINES).toHaveLength(25);
+    expect(COMPANION_PLAYFUL_TAP_LINES).toHaveLength(25);
+    expect(new Set(COMPANION_TAP_LINES).size).toBe(50);
+    for (const level of [1, 5, 13, 21, 36, 56, 81]) {
+      const lines = Array.from({ length: 50 }, (_, index) => getCompanionInteractionMoment({
+        level, gesture: index % 2 ? "keyboard" : "tap", interactionCount: index + 1,
+      }).message);
+      expect(lines).toEqual(COMPANION_TAP_LINES);
+      lines.forEach((line, index) => {
+        expect(line.length).toBeLessThanOrEqual(75);
+        expect(index % 2 ? COMPANION_PLAYFUL_TAP_LINES : COMPANION_ENCOURAGING_TAP_LINES).toContain(line);
+      });
+      expect(getCompanionInteractionMoment({ level, gesture: "tap", interactionCount: 51 }).message).toBe(lines[0]);
+    }
+  });
+
   it("gives every visual form a distinct signature behavior", () => {
     expect([
       getCompanionStageSignatureBehavior(0),

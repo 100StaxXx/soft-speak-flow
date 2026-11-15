@@ -66,6 +66,8 @@ describe('JourneyWizard TimelineView', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/overlap_early/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/parallelizable/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Target date')).toBeInTheDocument();
+    expect(screen.queryByText('Goal Complete!')).not.toBeInTheDocument();
   });
 
   it('applies supplied companion frosted variables to standalone timeline chrome', () => {
@@ -90,4 +92,9 @@ describe('JourneyWizard TimelineView', () => {
     expect(container.innerHTML).toContain('rgba(var(--primary-rgb),0.44)');
     expect(container.innerHTML).not.toContain('rgba(28,87,135');
   });
+});
+
+it.each([[85 / 60, '1.4'], [2, '2'], [0.25, '0.3']])('formats %s weekly hours without long decimals', (hours, label) => {
+  render(<TimelineView feasibilityAssessment={feasibilityAssessment} phases={phases} milestones={milestones} rituals={rituals} weeklyHoursEstimate={hours} deadline="2026-04-28" />);
+  expect(screen.getByText(`~${label} hrs/week`)).toBeInTheDocument();
 });

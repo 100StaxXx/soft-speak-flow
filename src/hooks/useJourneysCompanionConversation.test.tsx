@@ -432,7 +432,7 @@ describe("useJourneysCompanionConversation", () => {
 
     await waitFor(() => {
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Companion Talk isn't live in this environment yet. Please try again after the backend is updated.",
+        "Planner isn't live in this environment yet. Please try again after the backend is updated.",
       );
     });
 

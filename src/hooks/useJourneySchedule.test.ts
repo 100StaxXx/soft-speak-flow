@@ -53,3 +53,20 @@ describe("normalizeJourneySchedule", () => {
     }));
   });
 });
+
+
+it("keeps AI phases chronological and caps celebrations without deleting milestone goals", () => {
+  const result = normalizeJourneySchedule({ ...baseSchedule,
+    phases: [
+      {id:"end",name:"Finish",description:"",startDate:"2026-11-20",endDate:"2026-11-28",phaseOrder:1},
+      {id:"start",name:"Begin",description:"",startDate:"2026-10-29",endDate:"2026-11-19",phaseOrder:2},
+    ],
+    milestones: Array.from({length:9},(_,i)=>({id:`m${i}`,title:`Goal ${i}`,description:"",targetDate:`2026-11-${String(i+20).padStart(2,"0")}`,phaseOrder:1,phaseName:"Finish",isPostcardMilestone:true,milestonePercent:(i+1)*10})),
+  });
+  expect(result.phases.map(p=>p.id)).toEqual(["start","end"]);
+  expect(result.milestones).toHaveLength(9);
+  expect(result.milestones.every(m=>m.phaseOrder===2)).toBe(true);
+  expect(result.milestones.filter(m=>m.isPostcardMilestone)).toHaveLength(7);
+  expect(result.milestones[8].isPostcardMilestone).toBe(true);
+  expect(result.milestones[8].targetDate).toBe("2026-11-28");
+});

@@ -1,0 +1,17 @@
+/* Local contrast floor: backgrounds stay decorative, never behind low-contrast copy. */
+.resist-panel .resist-surface {
+  background: #142b3a !important;
+  border-color: #526878 !important;
+  color: #f5f7fa;
+  --foreground: 216 33% 97%;
+  --muted-foreground: 211 28% 83%;
+  box-shadow: 0 8px 22px #06101c30;
+}
+.resist-panel .resist-surface h4 { color: #f5f7fa; }
+.resist-panel .resist-surface .text-muted-foreground { color: #c7d4e5; }
+
+.resist-panel .resist-play-button {
+  background: #f6d571;
+  color: #142b3a;
+}
+.resist-panel .resist-play-button:hover { background: #ffe49b; }

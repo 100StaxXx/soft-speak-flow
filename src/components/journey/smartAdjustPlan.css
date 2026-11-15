@@ -1,0 +1,55 @@
+/* Scoped to Smart Adjust Plan. The advisor keeps its existing theme elsewhere. */
+.smart-adjust-plan.companion-frosted-planner-dark {
+  --muted-foreground: 219 18% 78%;
+  --ring: 43 65% 74%;
+  width: min(100%, 640px);
+  margin-inline: auto;
+  max-height: 90dvh;
+  overflow: hidden;
+  border: 1px solid #e8d09b55;
+  border-bottom: 0;
+  border-radius: 28px 28px 0 0;
+  color: #f4f0e7;
+  background: radial-gradient(ellipse at 95% 8%, #367b762b, transparent 60%), linear-gradient(145deg, #202139e8, #101c29ed 65%, #201b32ed);
+  box-shadow: inset 0 1px 0 #fff4cf1a, 0 -20px 80px #0008;
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+.smart-adjust-plan .smart-adjust-header { flex: none; padding: 18px 22px; text-align: left; border-bottom: 1px solid #e8d09b20; }
+.smart-adjust-plan .smart-adjust-eyebrow { color: #dec994; font-size: 10px; letter-spacing: .2em; text-transform: uppercase; }
+.smart-adjust-plan .smart-adjust-title { font-size: clamp(22px, 5.8vw, 28px); line-height: 1.2; font-weight: 600; color: #fff0be; letter-spacing: 0; }
+.smart-adjust-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 22px 4px; scrollbar-width: thin; scrollbar-color: #e8d09b55 transparent; }
+.smart-adjust-plan .smart-adjust-panel, .smart-adjust-plan .smart-adjust-suggestion {
+  background: linear-gradient(135deg, #ffffff08, #07132335);
+  border: 1px solid #e8d09b30;
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 #fff7df08;
+}
+.smart-adjust-plan .smart-adjust-suggestion.is-selected { background: #e8d09b12; border-color: #e8d09b99; }
+.smart-adjust-plan .smart-adjust-suggestion:hover { border-color: #e8d09b80; }
+.smart-adjust-plan .smart-adjust-comparison { border-color: #e8d09b70; background: #e8d09b0c; }
+.smart-adjust-plan .smart-adjust-field { border: 1px solid #e8d09b40; border-radius: 18px; background: #080f204d; color: #f4f0e7; padding: 14px; font-size: 16px; line-height: 1.6; }
+.smart-adjust-plan .smart-adjust-field::placeholder { color: #aab3c3; }
+.smart-adjust-plan .smart-adjust-field:focus-visible { outline: 2px solid #ead296; outline-offset: 2px; box-shadow: none; }
+.smart-adjust-plan .smart-adjust-footer { flex: none; border-top: 1px solid #e8d09b30; background: #08112245; padding: 16px 22px max(16px, env(safe-area-inset-bottom)); }
+.smart-adjust-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.smart-adjust-plan .smart-adjust-primary, .smart-adjust-plan .smart-adjust-secondary { min-width: 0; min-height: 48px; height: auto; padding: 12px 14px; border-radius: 999px; white-space: normal; line-height: 1.3; }
+.smart-adjust-plan .smart-adjust-primary { border: 1px solid #fff0bb; background: linear-gradient(110deg, #fff1bd, #efd08d); color: #30283a; box-shadow: inset 0 1px 0 #fffc, 0 5px 20px #e4c78318; }
+.smart-adjust-plan .smart-adjust-primary:hover { filter: brightness(1.06); }
+.smart-adjust-plan .smart-adjust-primary:disabled { opacity: .5; box-shadow: none; }
+.smart-adjust-plan .smart-adjust-secondary { color: #eadbb5; border: 1px solid #e8d09b50; background: #ffffff06; box-shadow: none; }
+.smart-adjust-plan .smart-adjust-secondary:hover { background: #e8d09b10; }
+.smart-adjust-plan button:focus-visible, .smart-adjust-plan [role="checkbox"]:focus-visible { outline: 2px solid #ead296; outline-offset: 3px; }
+.smart-adjust-plan .smart-adjust-error { margin-bottom: 16px; padding: 12px; border: 1px solid #eeb09a60; border-radius: 14px; background: #9f493418; color: #ffd8c7; font-size: 14px; }
+.smart-adjust-advisor .ritual-advisor-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.smart-adjust-advisor .ritual-advisor-action { border: 1px solid #e8d09b50; border-radius: 18px; padding: 14px; background: #ffffff06; box-shadow: none; }
+.smart-adjust-advisor .ritual-advisor-action:hover { border-color: #e8d09b99; background: #e8d09b0c; }
+.smart-adjust-advisor .ritual-advisor-icon { background: #e8d09b15; border-radius: 50%; padding: 8px; }
+.smart-adjust-advisor .text-purple-400 { color: #ead296; }
+.smart-adjust-advisor .ritual-advisor-description { display: block; overflow: visible; -webkit-line-clamp: unset; line-height: 1.6; }
+@media (max-width: 359px) {
+  .smart-adjust-plan .smart-adjust-header, .smart-adjust-plan .smart-adjust-footer { padding-inline: 16px; }
+  .smart-adjust-body { padding-inline: 16px; }
+  .smart-adjust-actions { grid-template-columns: 1fr; }
+  .smart-adjust-actions .smart-adjust-primary { grid-row: 1; }
+}

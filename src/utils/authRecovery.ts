@@ -3,6 +3,9 @@
 // so aborting at 15 seconds strands a valid sign-in. Keep this bound to avoid
 // an indefinite wait, but allow enough time for the auth exchange to finish.
 export const AUTH_REQUEST_TIMEOUT_MS = 60_000;
+// Renewal holds the SDK session lock. Keep its transport deadline below the
+// bootstrap deadline so a stalled renewal can release the lock and be retried.
+export const AUTH_REFRESH_TIMEOUT_MS = 15_000;
 export const AUTH_SESSION_CHECK_TIMEOUT_MS = 35_000;
 
 /** A waiting SDK queue must not keep the app's bootstrap promise alive forever. */
@@ -46,6 +49,11 @@ export const createAuthRecoveryFetch = (
       return fetchRequest(input, init);
     }
 
+    const timeoutMs = url.pathname === `${authUrl.pathname}token` &&
+      url.searchParams.get("grant_type") === "refresh_token"
+      ? AUTH_REFRESH_TIMEOUT_MS
+      : AUTH_REQUEST_TIMEOUT_MS;
+
     const controller = new AbortController();
     const upstreamSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
     const abort = () => controller.abort(upstreamSignal?.reason);
@@ -69,7 +77,7 @@ export const createAuthRecoveryFetch = (
             // Fetch errors are retryable to the SDK, preserving saved tokens.
             // Do not synthesize an unauthorized response or clear storage.
             reject(new Error("Sign-in connection timed out. Please retry."));
-          }, AUTH_REQUEST_TIMEOUT_MS);
+          }, timeoutMs);
         }),
       ]);
     } finally {

@@ -1,21 +1,19 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Award, Gift, MapPin, Sparkles } from "lucide-react";
+import { Award, Gift, Sparkles } from "lucide-react";
 import { BadgesCollectionPanel } from "@/components/BadgesCollectionPanel";
 import { EvolutionMomentsPanel } from "@/components/companion/EvolutionMomentsPanel";
-import { CompanionPostcards } from "@/components/companion/CompanionPostcards";
 import { RewardInventory } from "@/components/RewardInventory";
 import { cn } from "@/lib/utils";
 import type { CompanionLayoutMode } from "@/hooks/useCompanionLayoutMode";
 
-type CollectionSection = "badges" | "moments" | "postcards" | "loot";
+type CollectionSection = "badges" | "moments" | "loot";
 
-const COLLECTION_SECTIONS: CollectionSection[] = ["badges", "moments", "postcards", "loot"];
+const COLLECTION_SECTIONS: CollectionSection[] = ["badges", "moments", "loot"];
 
 const INITIAL_MOUNTED_SECTIONS: Record<CollectionSection, boolean> = {
   badges: true,
   moments: false,
-  postcards: false,
   loot: false,
 };
 
@@ -63,11 +61,11 @@ export const CollectionTab = memo(({ layoutMode = "mobile" }: CollectionTabProps
 
     if (idleWindow.requestIdleCallback) {
       idleHandle = idleWindow.requestIdleCallback(() => {
-        setMountedSections({ badges: true, moments: true, postcards: true, loot: true });
+        setMountedSections({ badges: true, moments: true, loot: true });
       }, { timeout: 1200 });
     } else {
       timeoutId = window.setTimeout(() => {
-        setMountedSections({ badges: true, moments: true, postcards: true, loot: true });
+        setMountedSections({ badges: true, moments: true, loot: true });
       }, 400);
     }
 
@@ -86,25 +84,21 @@ export const CollectionTab = memo(({ layoutMode = "mobile" }: CollectionTabProps
       <Tabs value={activeSection} onValueChange={handleSectionChange}>
         <TabsList
           className={cn(
-            "grid grid-cols-4 h-10",
+            "grid grid-cols-3 h-10",
             isDesktop ? "inline-grid w-auto min-w-[520px]" : "w-full",
           )}
         >
-          <TabsTrigger value="badges" className="flex items-center gap-2">
+          <TabsTrigger value="badges" aria-label="Badges" className="flex items-center gap-2">
             <Award className="h-4 w-4" />
             <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Badges</span>
           </TabsTrigger>
-          <TabsTrigger value="moments" className="flex items-center gap-2">
+          <TabsTrigger value="moments" aria-label="Moments" className="flex items-center gap-2">
             <Sparkles className="h-4 w-4" />
             <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Moments</span>
           </TabsTrigger>
-          <TabsTrigger value="postcards" className="flex items-center gap-2">
-            <MapPin className="h-4 w-4" />
-            <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Postcards</span>
-          </TabsTrigger>
-          <TabsTrigger value="loot" className="flex items-center gap-2">
+          <TabsTrigger value="loot" aria-label="Keepsakes" className="flex items-center gap-2">
             <Gift className="h-4 w-4" />
-            <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Loot</span>
+            <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Keepsakes</span>
           </TabsTrigger>
         </TabsList>
 
@@ -114,10 +108,6 @@ export const CollectionTab = memo(({ layoutMode = "mobile" }: CollectionTabProps
 
         <TabsContent value="moments" forceMount className="mt-4 data-[state=inactive]:hidden">
           {mountedSections.moments && <EvolutionMomentsPanel layoutMode={layoutMode} />}
-        </TabsContent>
-
-        <TabsContent value="postcards" forceMount className="mt-4 data-[state=inactive]:hidden">
-          {mountedSections.postcards && <CompanionPostcards layoutMode={layoutMode} />}
         </TabsContent>
 
         <TabsContent value="loot" forceMount className="mt-4 data-[state=inactive]:hidden">

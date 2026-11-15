@@ -950,6 +950,7 @@ const serializeTaskContext = (task: {
   recurrence_pattern: string | null;
   recurrence_end_date?: string | null;
   completed?: boolean | null;
+  session_outcome?: string | null;
   completed_at?: string | null;
   priority?: string | null;
   source?: string | null;
@@ -977,6 +978,7 @@ const serializeTaskContext = (task: {
   deadlineAt: task.deadline_at ?? null,
   recurrencePattern: task.recurrence_pattern,
   recurrenceEndDate: task.recurrence_end_date ?? null,
+  confirmedSkip: task.session_outcome === "skipped",
   completed: task.completed ?? null,
   completedAt: task.completed_at ?? null,
   priority: task.priority ?? null,
@@ -1626,7 +1628,7 @@ const collectLocalComingUpMissedItems = (
 
   return collectLocalPlannerTasks(request)
     .filter((task) =>
-      task.completed !== true &&
+      task.confirmedSkip === true && task.completed !== true &&
       task.taskDate === request.currentDate &&
       Boolean(task.scheduledTime)
     )
@@ -1922,6 +1924,7 @@ export function useCompanionPlanner({
   });
   const today = new Date();
   const todayIso = format(today, "yyyy-MM-dd");
+  const commitmentCalendarEvents = useMemo<PlannerContextCalendarEvent[]>(() => [], []);
   const plannerGreeting = useMemo(
     () => getCompanionPlannerOpener({ userId: user?.id ?? null }),
     [user?.id],
@@ -2247,7 +2250,7 @@ export function useCompanionPlanner({
         supabase
           .from("daily_tasks")
           .select(
-            "id, task_text, task_date, category, difficulty, priority, flexibility, energy_type, must_calendar_block, deadline_at, completed, scheduled_time, completed_at, actual_time_spent, contact_id, habit_source_id",
+            "id, task_text, task_date, category, difficulty, priority, flexibility, energy_type, must_calendar_block, deadline_at, session_outcome, completed, scheduled_time, completed_at, actual_time_spent, contact_id, habit_source_id",
           )
           .eq("user_id", user.id)
           .is("excluded_from_planner_at", null)
@@ -2276,7 +2279,7 @@ export function useCompanionPlanner({
       const { data, error } = await supabase
         .from("daily_tasks")
         .select(
-          "id, task_text, task_date, category, difficulty, priority, flexibility, energy_type, must_calendar_block, deadline_at, completed, scheduled_time, completed_at, estimated_duration, actual_time_spent, notes, recurrence_pattern, recurrence_end_date, source, contact_id, habit_source_id, epic_id",
+          "id, task_text, task_date, category, difficulty, priority, flexibility, energy_type, must_calendar_block, deadline_at, session_outcome, completed, scheduled_time, completed_at, estimated_duration, actual_time_spent, notes, recurrence_pattern, recurrence_end_date, source, contact_id, habit_source_id, epic_id",
         )
         .eq("user_id", user.id)
         .is("excluded_from_planner_at", null)
@@ -2584,7 +2587,7 @@ export function useCompanionPlanner({
     () =>
       buildCompanionPlannerScheduleInsights({
         tasks: activePlannerTasks,
-        calendarEvents: EMPTY_CALENDAR_EVENTS,
+        calendarEvents: commitmentCalendarEvents,
         horizon,
         selectedDate: todayIso,
         currentDateTime: formatCurrentDateTimeWithOffset(today),
@@ -2592,6 +2595,7 @@ export function useCompanionPlanner({
       }, deletedPlannerEntitiesQuery.data ?? []),
     [
       activePlannerTasks,
+      commitmentCalendarEvents,
       horizon,
       plannerMemory,
       today,
@@ -2650,6 +2654,7 @@ export function useCompanionPlanner({
         scheduledTime: task.scheduled_time,
         completedAt: task.completed_at,
         contactId: task.contact_id,
+        confirmedSkip: task.session_outcome === "skipped",
         habitSourceId: task.habit_source_id,
       })),
       reflectionSignals: reflectionSignalsQuery.data ?? [],
@@ -2716,7 +2721,7 @@ export function useCompanionPlanner({
         inboxTasks: inboxPlannerTasks,
         activeEpics: mapEpicsToContext(activeEpics, todayIso),
         rituals: baseRituals,
-        calendarEvents: EMPTY_CALENDAR_EVENTS,
+        calendarEvents: commitmentCalendarEvents,
         contactsNeedingAttention: contactsAttentionQuery.data ?? [],
         reflectionSignals: reflectionSignalsQuery.data ?? [],
         careSignals,
@@ -2736,6 +2741,7 @@ export function useCompanionPlanner({
       careSignals,
       contactsAttentionQuery.data,
       contextPlannerTasks,
+      commitmentCalendarEvents,
       effectivePlannerMemory,
       inboxPlannerTasks,
       plannerAISignals,
@@ -2765,7 +2771,7 @@ export function useCompanionPlanner({
           ? { pendingLocalHabitIds: pendingPlannerCreateIds.habitIds }
           : {}),
         rituals: ritualsQuery.data ?? baseRituals,
-        calendarEvents: EMPTY_CALENDAR_EVENTS,
+        calendarEvents: commitmentCalendarEvents,
         contactsNeedingAttention: contactsAttentionQuery.data ?? [],
         reflectionSignals: reflectionSignalsQuery.data ?? [],
         careSignals,
@@ -2782,6 +2788,7 @@ export function useCompanionPlanner({
       careSignals,
       contactsAttentionQuery.data,
       contextPlannerTasks,
+      commitmentCalendarEvents,
       effectivePlannerMemory,
       inboxPlannerTasks,
       habitsQuery.data,

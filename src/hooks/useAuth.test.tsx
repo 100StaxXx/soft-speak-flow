@@ -96,7 +96,7 @@ describe("useAuth provider", () => {
       data: { subscription: { unsubscribe: mocks.unsubscribeMock } },
       };
     });
-    mocks.signOutMock.mockResolvedValue(undefined);
+    mocks.signOutMock.mockResolvedValue({ error: null });
   });
 
   it("settles a stuck bootstrap without clearing the saved account or queuing repeated reads", async () => {
@@ -321,8 +321,8 @@ describe("useAuth provider", () => {
     let resolveSignOut: (() => void) | null = null;
     mocks.signOutMock.mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          resolveSignOut = resolve;
+        new Promise<{ error: null }>((resolve) => {
+          resolveSignOut = () => resolve({ error: null });
         }),
     );
 
@@ -353,6 +353,27 @@ describe("useAuth provider", () => {
       await firstSignOut!;
     });
 
+    expect(mocks.clearAuthScopedClientStateMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["returned", "thrown"])("keeps the session after a %s logout failure and allows retry", async (failure) => {
+    const session = { user: { id: "user-1", email: "first@example.com" } } as Session;
+    mocks.getSessionMock.mockResolvedValue({ data: { session }, error: null });
+    const error = new Error("Network unavailable");
+    if (failure === "returned") mocks.signOutMock.mockResolvedValueOnce({ error });
+    else mocks.signOutMock.mockRejectedValueOnce(error);
+    const { result } = renderHook(() => useAuth(), { wrapper: createWrapper() });
+    await waitFor(() => expect(result.current.status).toBe("authenticated"));
+
+    await act(async () => {
+      await expect(result.current.signOut()).rejects.toThrow("Network unavailable");
+    });
+    expect(result.current.user?.id).toBe("user-1");
+    expect(result.current.status).toBe("authenticated");
+    expect(mocks.clearAuthScopedClientStateMock).not.toHaveBeenCalled();
+
+    await act(async () => { await result.current.signOut(); });
+    expect(result.current.status).toBe("unauthenticated");
     expect(mocks.clearAuthScopedClientStateMock).toHaveBeenCalledTimes(1);
   });
 

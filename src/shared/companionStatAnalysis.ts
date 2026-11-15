@@ -43,6 +43,9 @@ export interface CompanionStatBreakdown {
 }
 
 export interface CompanionStatActivitySnapshot {
+  plannedTasks?: number;
+  completedTasks?: number;
+  campaignTaskCompletions?: number;
   activityStartDate: string;
   activityEndDate: string;
   provenanceStartDate: string;
@@ -63,6 +66,10 @@ export interface CompanionStatActivitySnapshot {
 }
 
 export interface CompanionStatAnalysis {
+  /** Current chosen class, attached by the client without regenerating the saved stats. */
+  characterClass?: import('./characterClass').CharacterClassId;
+  classProgression?: import('./classProgression').PersonalClassProgression;
+  classProgressionUnavailable?: boolean;
   analysisDate: string;
   timezone: string;
   generatedAt: string;
@@ -93,12 +100,19 @@ export interface CompanionStatAnalysis {
   strongestRecentDrivers: CompanionStatDriver[];
   statBreakdowns: CompanionStatBreakdown[];
   summary: string;
+  /** Concise fantasy-to-real-life reading; absent on legacy saved reports. */
+  characterReflection?: string;
   suggestedAction: string;
 }
 
 export interface CompanionStatAnalysisResponse {
   analysis: CompanionStatAnalysis;
   cached: boolean;
+  nextAvailableAt?: string | null;
+  serverNow?: string;
+  isGenerating?: boolean;
+  /** Client-only clock adjustment captured when the server response arrives. */
+  serverClockOffsetMs?: number;
 }
 
 interface ValidationSuccess<T> {
@@ -552,6 +566,12 @@ function validateActivitySnapshot(
     }
   }
 
+  for (const key of ["plannedTasks", "completedTasks", "campaignTaskCompletions"] as const) {
+    if (value[key] === undefined) continue;
+    const count = toFiniteNumber(value[key]);
+    if (count === null || count < 0 || !Number.isInteger(count)) return failure(`${path}.${key} must be a nonnegative integer`);
+    normalizedSnapshot[key] = count;
+  }
   return success(normalizedSnapshot);
 }
 
@@ -729,6 +749,7 @@ export function validateCompanionStatAnalysis(value: unknown): ValidationResult<
 
   return success({
     ...(value as unknown as CompanionStatAnalysis),
+    characterReflection: typeof value.characterReflection === "string" ? value.characterReflection : undefined,
     activitySnapshot: activitySnapshotValidation.data,
     statProfile: statProfileValidation.data,
     statNeeds: statNeedsValidation.data,
@@ -755,9 +776,19 @@ export function validateCompanionStatAnalysisResponse(
     return failure(`analysis.${analysisValidation.error}`);
   }
 
+  if (value.nextAvailableAt != null && (typeof value.nextAvailableAt !== "string" || !Number.isFinite(Date.parse(value.nextAvailableAt)))) {
+    return failure("nextAvailableAt must be a valid timestamp or null");
+  }
+  if (value.serverNow !== undefined && (typeof value.serverNow !== "string" || !Number.isFinite(Date.parse(value.serverNow)))) {
+    return failure("serverNow must be a valid timestamp");
+  }
+  if (value.isGenerating !== undefined && typeof value.isGenerating !== "boolean") return failure("isGenerating must be a boolean");
   return success({
     analysis: analysisValidation.data,
     cached: value.cached,
+    ...(value.nextAvailableAt !== undefined ? { nextAvailableAt: value.nextAvailableAt as string | null } : {}),
+    ...(typeof value.serverNow === "string" ? { serverNow: value.serverNow } : {}),
+    ...(typeof value.isGenerating === "boolean" ? { isGenerating: value.isGenerating } : {}),
   });
 }
 

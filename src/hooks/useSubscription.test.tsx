@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     access_source: "subscription" | "promo_code" | "trial" | "manual" | "none";
     trial_ends_at: string | null;
     subscribed: boolean;
+    verification_pending?: boolean;
     status?: string;
     plan?: string;
     subscription_end?: string;
@@ -140,4 +141,33 @@ describe("useSubscription", () => {
     expect(mocks.refreshEntitlement).toHaveBeenCalledTimes(1);
     expect(mocks.refetchAccessState).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps local Apple access separate from completed server activation", () => {
+    mocks.accessState = { has_access: true, subscribed: true, access_source: "subscription", trial_ends_at: null, verification_pending: true };
+    const { result, rerender } = renderHook(() => useSubscription());
+    expect(result.current.isActive).toBe(true);
+    expect(result.current.isVerifiedActive).toBe(false);
+    mocks.accessState = { ...mocks.accessState, verification_pending: false };
+    rerender();
+    expect(result.current.isVerifiedActive).toBe(true);
+  });
+  it("recognizes server lifetime access without inventing an Apple subscription or billing date", () => {
+    mocks.accessState = { has_access: true, access_source: "manual", subscribed: true, trial_ends_at: null };
+    mocks.storeKit.expirationDate = new Date("2099-01-01");
+    const { result } = renderHook(() => useSubscription());
+    expect(result.current.hasPremium).toBe(true);
+    expect(result.current.hasLifetimeAccess).toBe(true);
+    expect(result.current.subscription).toBeNull();
+    expect(result.current.nextBillingDate).toBeNull();
+    expect(result.current.planPrice).toBeNull();
+  });
+
+  it('treats the automatic trial as premium access without inventing an Apple subscription',()=>{
+    mocks.accessState={has_access:true,access_source:'trial',trial_ends_at:'2026-11-12T21:00:00Z',subscribed:false};
+    const {result}=renderHook(()=>useSubscription());
+    expect(result.current.hasPremium).toBe(true);expect(result.current.isInTrial).toBe(true);
+    expect(result.current.subscription).toBeNull();expect(result.current.isActive).toBe(false);
+    expect(result.current.trialEndsAt).toBe('2026-11-12T21:00:00Z');
+  });
+
 });

@@ -4,6 +4,7 @@ import { Crown, CheckCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useSubscription } from "@/hooks/useSubscription";
+import { useAppleSubscription } from "@/hooks/useAppleSubscription";
 import Confetti from "react-confetti";
 import { PREMIUM_BENEFITS } from "@/config/premiumBenefits";
 
@@ -15,9 +16,10 @@ export default function PremiumSuccess() {
   const [searchParams] = useSearchParams();
   const {
     refetch: refetchSubscription,
-    isActive,
+    isVerifiedActive: isActive,
     isLoading,
   } = useSubscription();
+  const { handleRestore, loading: restoring, isAvailable } = useAppleSubscription();
   const [showConfetti, setShowConfetti] = useState(false);
   const [hasCheckedActivation, setHasCheckedActivation] = useState(false);
   const [activationTimedOut, setActivationTimedOut] = useState(false);
@@ -42,10 +44,13 @@ export default function PremiumSuccess() {
 
   const checkActivation = useCallback(async () => {
     setActivationTimedOut(false);
-    await refetchSubscription();
-    setHasCheckedActivation(true);
-    if (!activeRef.current) {
-      setActivationTimedOut(true);
+    try {
+      await refetchSubscription();
+    } catch {
+      // A failed check is still unresolved, not a reason to open checkout again.
+    } finally {
+      setHasCheckedActivation(true);
+      if (!activeRef.current) setActivationTimedOut(true);
     }
   }, [refetchSubscription]);
 
@@ -72,7 +77,11 @@ export default function PremiumSuccess() {
         }
         if (cancelled || activeRef.current) return;
 
-        await refetchSubscription();
+        try {
+          await refetchSubscription();
+        } catch {
+          // Continue the bounded checks, then leave manual recovery available.
+        }
         if (cancelled || activeRef.current) return;
 
         setHasCheckedActivation(true);
@@ -110,15 +119,23 @@ export default function PremiumSuccess() {
           <Loader2 className="h-12 w-12 animate-spin text-primary mx-auto mb-4" />
           <h2 className="text-xl font-semibold mb-2">Still activating your subscription</h2>
           <p className="text-muted-foreground text-sm mb-6">
-            Apple completed checkout, but your access is still syncing.
+            Your access hasn't been confirmed yet. If Apple completed checkout, restore your purchase; you don't need to buy again.
           </p>
 
           <div className="space-y-3">
-            <Button onClick={checkActivation} className="w-full">
+            <Button onClick={checkActivation} disabled={restoring} className="w-full">
               Check Again
             </Button>
-            <Button variant="outline" onClick={() => navigate("/profile")} className="w-full">
-              View Subscription Details
+            <Button variant="outline" disabled={!isAvailable || restoring} onClick={async () => {
+              await handleRestore("premium_success");
+              await checkActivation();
+            }} className="w-full">
+              {restoring ? "Restoring..." : "Restore Purchases"}
+            </Button>
+            <Button variant="ghost" onClick={() => navigate("/support/report", {
+              state: { defaultCategory: "billing", defaultMessage: "My Apple purchase completed, but subscription activation is still unresolved." },
+            })} className="w-full">
+              Contact support
             </Button>
           </div>
         </Card>

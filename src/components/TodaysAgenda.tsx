@@ -1,3 +1,5 @@
+import { QuestCredit, type QuestCreditFields } from "@/components/calendar/QuestCredit";
+import { isSeriesTask } from "@/shared/taskItems";
 import { useMemo, useRef, useState, useEffect, useLayoutEffect, useCallback, memo, type CSSProperties, type MouseEvent as ReactMouseEvent, type TouchEvent as ReactTouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,7 +83,8 @@ import { TimelineTaskRow } from "@/components/TimelineTaskRow";
 import { ProgressRing } from "@/features/tasks/components/ProgressRing";
 import { useMotionProfile } from "@/hooks/useMotionProfile";
 import type { JourneysLayoutMode } from "@/hooks/useJourneysLayoutMode";
-import { buildTaskConflictMap, getTaskConflictSetForTask } from "@/utils/taskTimeConflicts";
+import { buildVisibleQuestConflictMap, type ScheduleQuest } from "@/utils/questScheduleConflicts";
+import { QuestOverlapIndicator } from "@/components/calendar/QuestOverlapIndicator";
 import { buildTaskTimelineFlow } from "@/utils/taskTimelineFlow";
 import {
   SHARED_TIMELINE_DRAG_INTERACTION_PROFILE,
@@ -102,6 +105,7 @@ import type { CompanionPlannerLaunchIntent } from "@/types/companionPlanner";
 import { createPlanDayCompanionLaunchIntent } from "@/utils/companionPlannerLaunchContext";
 import type { Habit } from "@/features/habits/types";
 import { durationMinutesToPixels } from "@/utils/taskDurationLayout";
+import { ScheduledQuestCard } from "@/components/calendar/ScheduledQuestCard";
 import type { ExternalCalendarEvent } from "@/types/externalCalendar";
 import { externalCalendarEventKey } from "@/types/externalCalendar";
 import { ExternalEventDetails } from "@/components/calendar/ExternalEventDetails";
@@ -132,7 +136,7 @@ const JOURNEYS_QUEST_CARD_SHELL_STANDARD_TONE_CLASS_NAME =
 const JOURNEYS_QUEST_CARD_SHELL_ACTIVE_CLASS_NAME = "journeys-quest-card-shell--active";
 const JOURNEYS_QUEST_CARD_SHELL_READABLE_CLASS_NAME = "journeys-quest-card-shell--readable";
 
-interface Task {
+interface Task extends QuestCreditFields {
   id: string;
   task_text: string;
   completed: boolean | null;
@@ -141,6 +145,8 @@ interface Task {
   scheduled_time?: string | null;
   is_main_quest?: boolean | null;
   difficulty?: string | null;
+  parent_template_id?: string | null;
+  manual_series_id?: string | null;
   habit_source_id?: string | null;
   epic_id?: string | null;
   epic_title?: string | null;
@@ -228,9 +234,12 @@ const patchSubtaskCompletionInTaskList = <T extends { id: string; subtasks?: Tas
 };
 
 interface TodaysAgendaProps {
+
+
   calendarOnly?: boolean;
   compactCalendar?: boolean;
   tasks: Task[];
+  conflictTasks?: ScheduleQuest[];
   primaryMissionTaskId?: string | null;
   externalEvents?: ExternalCalendarEvent[];
   connectedCalendarCount?: number;
@@ -258,6 +267,7 @@ interface TodaysAgendaProps {
   currentStreak?: number;
   onUndoToggle?: (taskId: string, xpReward: number) => void;
   onEditQuest?: (task: Task) => void;
+  onStartFocus?: (task: Task) => void;
   onViewQuest?: (task: Task) => void;
   weekTasks?: CalendarTask[];
   activeEpics?: Array<{
@@ -304,6 +314,7 @@ interface TimelineTaskRenderContext {
   isScheduledTimeline?: boolean;
   heightPx?: number;
   isCompact?: boolean;
+  isNarrow?: boolean;
 }
 
 // Helper to format time in 12-hour format
@@ -344,7 +355,7 @@ const MOBILE_TIMELINE_HOUR_HEIGHT_PX = 72;
 const OUTLOOK_TIMELINE_GUTTER_WIDTH_PX = 64;
 const OUTLOOK_TIMELINE_EVENT_GAP_PX = 4;
 const OUTLOOK_TIMELINE_MIN_EVENT_HEIGHT_PX = 52;
-const COMPACT_TIMELINE_ROW_MAX_HEIGHT_PX = OUTLOOK_TIMELINE_MIN_EVENT_HEIGHT_PX;
+const MOBILE_TIMELINE_MIN_EVENT_HEIGHT_PX = 64;
 const NOW_MARKER_VIEWPORT_TARGET = 0.45;
 const DEFAULT_BOTTOM_NAV_SAFE_OFFSET_PX = 104;
 const MOBILE_FAB_SCROLL_CLEARANCE_PX = QUEST_LAUNCHER_SCROLL_CLEARANCE_PX;
@@ -538,6 +549,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
   calendarOnly = false,
   compactCalendar = false,
   tasks,
+  conflictTasks,
   primaryMissionTaskId = null,
   externalEvents = [],
   connectedCalendarCount = 0,
@@ -567,6 +579,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
   currentStreak = 0,
   onUndoToggle,
   onEditQuest,
+  onStartFocus,
   onViewQuest,
   weekTasks = [],
   activeEpics = [],
@@ -762,6 +775,15 @@ export const TodaysAgenda = memo(function TodaysAgenda({
   const [sortBy, setSortBy] = useState<'custom' | 'time' | 'priority' | 'xp'>('custom');
   const [untimedDrawerOpen, setUntimedDrawerOpen] = useState(false);
   const [justCompletedTasks, setJustCompletedTasks] = useState<Set<string>>(new Set());
+  const completionAnimationTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = completionAnimationTimersRef.current;
+    return () => {
+      timers.forEach(timer => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
   const [optimisticCompleted, setOptimisticCompleted] = useState<Set<string>>(new Set());
   const [comboCount, setComboCount] = useState(0);
   const [showComboFx, setShowComboFx] = useState(false);
@@ -1128,10 +1150,6 @@ export const TodaysAgenda = memo(function TodaysAgenda({
     [scheduledItems, anytimeItems],
   );
 
-  const draggableTimelineItems = baseTimelineItems.filter(
-    (task) => !task.is_external_calendar_event,
-  );
-
   const timelineDrag = useTimelineDrag({
     containerRef: timelineDragContainerRef,
     enabled: isDesktopTimelineDragEnabled,
@@ -1140,11 +1158,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
     pixelsPerMinute: timelinePxPerMinute,
     postActivationDeadzonePx: 0,
     onDrop: (taskId, newTime) => {
-      const overlapCount = getTaskConflictSetForTask(taskId, draggableTimelineItems, { [taskId]: newTime }).size;
       onUpdateScheduledTime?.(taskId, newTime);
-      if (overlapCount > 0) {
-        toast(`Overlap: ${overlapCount} quest${overlapCount === 1 ? "" : "s"}`);
-      }
     },
   });
   const dragVisualOffsetY = (timelineDrag.dragVisualOffsetY ?? timelineDrag.dragOffsetY) as MotionValue<number>;
@@ -1474,8 +1488,14 @@ export const TodaysAgenda = memo(function TodaysAgenda({
   }, [isTodaySelected, selectedDate]);
 
   const scheduledFlow = useMemo(
-    () => buildTaskTimelineFlow(scheduledItems),
-    [scheduledItems],
+    () => buildTaskTimelineFlow(scheduledItems, undefined, {
+      minimumVisualDurationMinutes: (isDesktopLayout
+        ? useMacDurationSizedDesktopTimelineRows ? DESKTOP_TIMELINE_DURATION_BASE_HEIGHT_PX : OUTLOOK_TIMELINE_MIN_EVENT_HEIGHT_PX
+        : MOBILE_TIMELINE_MIN_EVENT_HEIGHT_PX) / timelinePxPerMinute,
+      durationScale: isDesktopLayout && useMacDurationSizedDesktopTimelineRows ? 2 / timelinePxPerMinute : 1,
+      fallbackMinutes: timedTaskDurationFallbackMinutes,
+    }),
+    [scheduledItems, isDesktopLayout, useMacDurationSizedDesktopTimelineRows, timelinePxPerMinute, timedTaskDurationFallbackMinutes],
   );
 
   const scheduledItemsById = useMemo(
@@ -1503,18 +1523,14 @@ export const TodaysAgenda = memo(function TodaysAgenda({
     flowOrderedScheduledItems
       .map((task) => {
         const flow = scheduledFlow.byTaskId.get(task.id);
-        const startMinute = flow?.startMinute ?? parseTimeToMinute(task.scheduled_time);
-        if (startMinute === null) return null;
+        if (!flow) return null;
+        const startMinute = flow.startMinute;
 
         const laneCount = Math.max(1, flow?.laneCount ?? 1);
         const laneIndex = Math.min(laneCount - 1, Math.max(0, flow?.laneIndex ?? 0));
         const widthPercent = 100 / laneCount;
         const leftPercent = laneIndex * widthPercent;
-        const heightPx = durationMinutesToPixels(task.estimated_duration, {
-          fallbackMinutes: timedTaskDurationFallbackMinutes,
-          minHeightPx: OUTLOOK_TIMELINE_MIN_EVENT_HEIGHT_PX,
-          pxPerMinute: timelinePxPerMinute,
-        });
+        const heightPx = Math.round((flow.visualEndMinute - startMinute) * timelinePxPerMinute * 1000) / 1000;
 
         return {
           task,
@@ -1625,8 +1641,8 @@ export const TodaysAgenda = memo(function TodaysAgenda({
   }, [centerNowRequestKey, getTimelineTopPx, hasRenderableNowMarker, isTodaySelected, isVisible, timelineBodyHeightPx, timelineIsDragging]);
 
   const baseTimelineConflictMap = useMemo(
-    () => buildTaskConflictMap(draggableTimelineItems),
-    [draggableTimelineItems],
+    () => buildVisibleQuestConflictMap([...(conflictTasks ?? []), ...tasks], externalEvents, format(selectedDate, "yyyy-MM-dd")),
+    [conflictTasks, tasks, externalEvents, selectedDate],
   );
 
   const timelineConflictMap = baseTimelineConflictMap;
@@ -2312,13 +2328,17 @@ export const TodaysAgenda = memo(function TodaysAgenda({
         playStrikethrough();
         // Track for strikethrough animation
         setJustCompletedTasks(prev => new Set(prev).add(task.id));
-        setTimeout(() => {
+        const previousTimer = completionAnimationTimersRef.current.get(task.id);
+        if (previousTimer !== undefined) window.clearTimeout(previousTimer);
+        const completionTimer = window.setTimeout(() => {
+          completionAnimationTimersRef.current.delete(task.id);
           setJustCompletedTasks(prev => {
             const next = new Set(prev);
             next.delete(task.id);
             return next;
           });
         }, 600);
+        completionAnimationTimersRef.current.set(task.id, completionTimer);
 
         onToggle(task.id, !isComplete, effectiveTaskXP);
       }
@@ -2331,6 +2351,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
         <div
           data-quest-card-shell="true"
           data-quest-complete={isComplete}
+          data-agenda-quest-id={task.id}
           data-quest-dragging={isDragging}
           className={cn(
             JOURNEYS_QUEST_CARD_SHELL_CLASS_NAME,
@@ -2379,9 +2400,10 @@ export const TodaysAgenda = memo(function TodaysAgenda({
             }}
             hasCalendarLink={hasCalendarLink?.(task.id)}
             onEdit={onEditQuest}
+            onStartFocus={onStartFocus}
             onDelete={onDeleteQuest ? (currentTask) => onDeleteQuest(currentTask.id) : undefined}
             onMoveQuestToNextDay={
-              onMoveQuestToNextDay && !isRitual
+              onMoveQuestToNextDay && !task.completed
                 ? (currentTask) => onMoveQuestToNextDay(currentTask.id)
                 : undefined
             }
@@ -2419,7 +2441,9 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                     >
                       {task.task_text}
                     </p>
+                    {overlapCount > 0 && <QuestOverlapIndicator count={overlapCount} />}
                   </div>
+                  <QuestCredit task={task} />
                   {isCampaignRitual ? (
                     <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-wide text-primary/80">
                       Campaign Ritual - {campaignTitle}
@@ -2433,6 +2457,36 @@ export const TodaysAgenda = memo(function TodaysAgenda({
       );
     }
 
+    if (isScheduledTimelineItem) {
+      return <ScheduledQuestCard creditTask={task} id={task.id} title={task.task_text} timeLabel={formatTime(task.scheduled_time!)}
+        completed={isComplete} ritual={isRitual} campaignTitle={isCampaignRitual ? campaignTitle : undefined}
+        xp={effectiveTaskXP} overlaps={overlapCount} narrow={timelineContext?.isNarrow === true}
+        compact={(timelineContext?.heightPx ?? 64) < 52}
+        active={isMobileDetailOpen} onComplete={handleCheckboxClick}
+        className={cn(JOURNEYS_QUEST_CARD_SHELL_CLASS_NAME,
+          readableQuestCardsEnabled && JOURNEYS_QUEST_CARD_SHELL_READABLE_CLASS_NAME,
+          isCampaignRitual && CAMPAIGN_RITUAL_CARD_CLASS_NAME)}
+        titleClassName={cn(isComplete && "text-muted-foreground", isComplete && (justCompletedTasks.has(task.id) ? "animate-strikethrough" : "line-through"))}
+        actions={!isComplete && !isDragging && !isActivated && (onStartFocus || onEditQuest || onSendToCalendar || onDeleteQuest || onMoveQuestToNextDay) ? (
+          <DropdownMenu open={isActionMenuOpen} onOpenChange={open => setOpenActionMenuTaskId(current => open ? task.id : current === task.id ? null : current)}>
+            <DropdownMenuTrigger asChild>
+              <Button data-interactive="true" data-tap-control="true" aria-label="Quest actions" variant="ghost" size="icon"
+                className="h-11 w-11 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100 transition-opacity touch-manipulation"
+                onClick={event => event.stopPropagation()}><MoreHorizontal className="h-4 w-4" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className={cn(COMPANION_FROSTED_PLANNER_DARK_CLASS, "w-44")}
+              data-testid={`quest-action-menu-${task.id}`} style={companionFrostedThemeStyle}>
+              {onStartFocus && <DropdownMenuItem onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onStartFocus(task); }}>Start focus</DropdownMenuItem>}
+              {onEditQuest && <DropdownMenuItem onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onEditQuest(task); }}>Edit quest</DropdownMenuItem>}
+              {onSendToCalendar && <DropdownMenuItem onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onSendToCalendar(task.id); }}>{hasCalendarLink?.(task.id) ? "Re-send to calendar" : "Send to calendar"}</DropdownMenuItem>}
+              {onMoveQuestToNextDay && !task.completed && <DropdownMenuItem onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onMoveQuestToNextDay(task.id); }}>{isSeriesTask(task) ? "Move just this session" : "Move to tomorrow"}</DropdownMenuItem>}
+              {onDeleteQuest && <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onDeleteQuest(task.id); }}>Delete quest</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+        onOpen={() => { if (onViewQuest) onViewQuest(task); else setMobileDetailTaskId(task.id); }} />;
+    }
+
     const isMobileQuestShellActive = isInlineExpanded || isMobileDetailOpen || (isActivated && !isDragging);
     const taskContent = (
       <Collapsible
@@ -2444,6 +2498,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
           data-quest-card-shell="true"
           data-scheduled-timeline-card={isScheduledTimelineItem ? "true" : undefined}
           data-quest-complete={isComplete}
+          data-agenda-quest-id={task.id}
           data-quest-dragging={isDragging}
           data-compact-timeline-card={isCompactTimelineItem ? "true" : undefined}
           data-timeline-card-height-px={timelineContext?.heightPx ?? undefined}
@@ -2596,7 +2651,9 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                       isComplete && (justCompletedTasks.has(task.id) ? "animate-strikethrough" : "line-through")
                     )}
                   />
+                  {overlapCount > 0 && isCompactTimelineItem && <QuestOverlapIndicator count={overlapCount} />}
                 </div>
+                <QuestCredit task={task} />
                 {isCampaignRitual && !isCompactTimelineItem && (
                   <span className="mt-1 inline-flex max-w-full items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
                     <span className="truncate">Campaign Ritual - {campaignTitle}</span>
@@ -2620,7 +2677,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                 data-testid={`mobile-quest-actions-${task.id}`}
               >
                 {/* Quest action menu */}
-                {!isComplete && !isDragging && !isActivated && (onEditQuest || onSendToCalendar || onDeleteQuest || onMoveQuestToNextDay) && (
+                {!isComplete && !isDragging && !isActivated && (onStartFocus || onEditQuest || onSendToCalendar || onDeleteQuest || onMoveQuestToNextDay) && (
                   <DropdownMenu
                     open={isActionMenuOpen}
                     onOpenChange={(open) => {
@@ -2649,6 +2706,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                       data-testid={`quest-action-menu-${task.id}`}
                       style={companionFrostedThemeStyle}
                     >
+                      {onStartFocus && <DropdownMenuItem onClick={event => { event.stopPropagation(); setOpenActionMenuTaskId(null); onStartFocus(task); }}>Start focus</DropdownMenuItem>}
                       {onEditQuest && (
                         <DropdownMenuItem
                           onClick={(e) => {
@@ -2673,7 +2731,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                           {hasCalendarLink?.(task.id) ? "Re-send to calendar" : "Send to calendar"}
                         </DropdownMenuItem>
                       )}
-                      {onMoveQuestToNextDay && !isRitual && (
+                      {onMoveQuestToNextDay && !task.completed && (
                         <DropdownMenuItem
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2682,7 +2740,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                           }}
                         >
                           <CalendarArrowUp className="w-4 h-4 mr-2" />
-                          Move to tomorrow
+                          {isSeriesTask(task) ? "Move just this session" : "Move to tomorrow"}
                         </DropdownMenuItem>
                       )}
                       {onDeleteQuest && (
@@ -2711,7 +2769,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                     Mission
                   </Badge>
                 )}
-                <span className="text-sm font-bold text-stardust-gold/80">+{effectiveTaskXP}</span>
+                <span className="text-sm font-bold text-stardust-gold/80">~{effectiveTaskXP}</span>
 
                 {/* Chevron for expandable details - scheduled rows open a drawer to avoid changing timeline height */}
                 {canOpenQuestDetails && (
@@ -2765,6 +2823,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
     primaryMissionTaskId,
     onUndoToggle,
     onEditQuest,
+  onStartFocus,
     onViewQuest,
     onSendToCalendar,
     hasCalendarLink,
@@ -2785,6 +2844,8 @@ export const TodaysAgenda = memo(function TodaysAgenda({
     clearTouchCheckboxClickSuppression,
     suppressNativeContextMenu,
     openActionMenuTaskId,
+    companionFrostedThemeStyle,
+    readableQuestCardsEnabled,
     isDesktopLayout,
     openDesktopDetailTaskId,
     scheduleDesktopTaskSingleClick,
@@ -3513,6 +3574,10 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                     );
                   })}
 
+                  <div className="pointer-events-none absolute bottom-0 right-0 top-0"
+                    style={{ left: `${OUTLOOK_TIMELINE_GUTTER_WIDTH_PX}px` }}>
+                  </div>
+
                   {isTodaySelected ? (
                     <div
                       ref={nowMarkerRowRef}
@@ -3571,7 +3636,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                           }
                         : undefined;
                       const overlapCount = timelineConflictMap.get(task.id)?.size ?? 0;
-                      const isCompactTimelineRow = !isDesktopLayout && entry.heightPx <= COMPACT_TIMELINE_ROW_MAX_HEIGHT_PX;
+                      const isCompactTimelineRow = !isDesktopLayout;
 
                       const rowStyle: CSSProperties = {
                         WebkitUserSelect: "none",
@@ -3624,6 +3689,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                           data-timeline-shift-px={laneOffsetPx}
                           data-start-minute={entry.startMinute}
                           data-top-px={entry.topPx}
+                          data-agenda-slot="true" data-drop-settled={isJustDropped}
                           data-duration-height-px={entry.heightPx}
                           onContextMenu={suppressNativeContextMenu}
                           onClickCapture={(event) => {
@@ -3649,7 +3715,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                           }}
                         >
                           <div
-                            className={cn("h-full min-w-0", isCompactTimelineRow && "overflow-hidden")}
+                            className={cn("h-full min-w-0 overflow-hidden", !isDesktopLayout && "pb-0.5")}
                             data-testid={`timeline-row-${task.id}`}
                             data-timeline-lane={entry.laneIndex}
                             data-timeline-lane-count={entry.laneCount}
@@ -3662,7 +3728,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                             style={{
                               overflow: isCompactTimelineRow ? "hidden" : undefined,
                               minHeight: desktopTimelineDurationLayout
-                                ? `${durationMinutesToPixels(task.estimated_duration, desktopTimelineDurationLayout)}px`
+                                ? `${Math.min(entry.heightPx, durationMinutesToPixels(task.estimated_duration, desktopTimelineDurationLayout))}px`
                                 : undefined,
                             }}
                           >
@@ -3673,6 +3739,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                               isScheduledTimeline: true,
                               heightPx: entry.heightPx,
                               isCompact: isCompactTimelineRow,
+                              isNarrow: entry.laneCount > 1,
                             })}
                           </div>
                         </motion.div>
@@ -3725,7 +3792,7 @@ export const TodaysAgenda = memo(function TodaysAgenda({
                   </span>
                 ) : null}
                 <span className="rounded-full border border-stardust-gold/25 bg-stardust-gold/10 px-2 py-1 font-semibold text-stardust-gold">
-                  +{mobileDetailTaskXP} XP
+                  ~{mobileDetailTaskXP} XP
                 </span>
                 {mobileDetailTask.is_main_quest ? (
                   <Badge variant="outline" className="border-primary/35 bg-primary/10 text-primary">
@@ -3744,7 +3811,16 @@ export const TodaysAgenda = memo(function TodaysAgenda({
               className="overflow-y-auto px-4 pb-6"
               data-testid={`mobile-scheduled-quest-detail-content-${mobileDetailTask.id}`}
             >
+              <QuestCredit task={mobileDetailTask} detailed />
               {renderQuestDetailSections(mobileDetailTask, { variant: "drawer" })}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {isCampaignRitualTask(mobileDetailTask) && <p className="w-full text-sm text-muted-foreground">Campaign: {mobileDetailTask.epic_title?.trim() || "Campaign"}</p>}
+                {onStartFocus && !mobileDetailTask.completed && <Button variant="outline" onClick={() => { setMobileDetailTaskId(null); onStartFocus(mobileDetailTask); }}>Start focus</Button>}
+                {onEditQuest && <Button variant="outline" onClick={() => { setMobileDetailTaskId(null); onEditQuest(mobileDetailTask); }}>Edit quest</Button>}
+                {onSendToCalendar && <Button variant="outline" onClick={() => { setMobileDetailTaskId(null); onSendToCalendar(mobileDetailTask.id); }}>{hasCalendarLink?.(mobileDetailTask.id) ? "Re-send to calendar" : "Send to calendar"}</Button>}
+                {onMoveQuestToNextDay && !mobileDetailTask.completed && <Button variant="outline" onClick={() => { setMobileDetailTaskId(null); onMoveQuestToNextDay(mobileDetailTask.id); }}>{isSeriesTask(mobileDetailTask) ? "Move just this session" : "Move to tomorrow"}</Button>}
+                {onDeleteQuest && <Button variant="outline" className="text-destructive" onClick={() => { setMobileDetailTaskId(null); onDeleteQuest(mobileDetailTask.id); }}>Delete quest</Button>}
+              </div>
             </div>
           </DrawerContent>
         </Drawer>

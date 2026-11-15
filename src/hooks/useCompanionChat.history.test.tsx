@@ -29,7 +29,7 @@ vi.mock("@/hooks/useCompanion", () => ({
 
 vi.mock("@/hooks/useCompanionDialogue", () => ({
   useCompanionDialogue: () => ({
-    greeting: "You made it back.",
+    greeting: "What would you like to plan?",
     voiceStyle: "steady",
   }),
 }));
@@ -115,7 +115,7 @@ describe("useCompanionChat history filtering", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.messages[0]?.content).toBe("You made it back.");
+      expect(result.current.messages[0]?.content).toBe("What would you like to plan?");
     });
 
     expect(mocks.eqCalls).toContainEqual(["surface", "companion"]);

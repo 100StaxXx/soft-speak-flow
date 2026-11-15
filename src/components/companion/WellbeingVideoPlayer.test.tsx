@@ -85,6 +85,62 @@ describe("Seamless companion playback", () => {
     view.rerender(<WellbeingVideoPlayer clip={clip} onClose={vi.fn()} />);
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
   });
+  it("cancels startup motion and stale decoded callbacks when unmounted", () => {
+    vi.useFakeTimers();
+    const onDecoded=vi.fn();
+    const view=render(<WellbeingVideoPlayer clip={clip} onClose={vi.fn()} automatic holdLastFrame primeBeforeReveal onDecoded={onDecoded}/>);
+    const video=screen.getByLabelText("mind companion moment") as HTMLVideoElement;
+    let decoded: VideoFrameRequestCallback | undefined;
+    video.requestVideoFrameCallback=vi.fn(callback=>{decoded=callback;return 1;});
+    video.cancelVideoFrameCallback=vi.fn();
+    fireEvent.playing(video);
+    act(()=>decoded?.(0,{} as VideoFrameCallbackMetadata));
+    expect(onDecoded).toHaveBeenCalledOnce();
+    const plays=vi.mocked(HTMLMediaElement.prototype.play).mock.calls.length;
+    view.unmount();
+    act(()=>{vi.advanceTimersByTime(1000);decoded?.(0,{} as VideoFrameCallbackMetadata);});
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(plays);
+    expect(onDecoded).toHaveBeenCalledOnce();
+  });
+  it("ignores the play-promise abort caused by intentionally pausing the primed frame", async () => {
+    vi.useFakeTimers();
+    let rejectPlay!: (error: unknown)=>void;
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(()=>new Promise((_,reject)=>{rejectPlay=reject;}));
+    const onClose=vi.fn();
+    render(<WellbeingVideoPlayer clip={clip} onClose={onClose} automatic holdLastFrame primeBeforeReveal/>);
+    fireEvent.playing(screen.getByLabelText("mind companion moment"));
+    await act(async()=>rejectPlay(new DOMException("Paused", "AbortError")));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("wellbeing-video-player")).toHaveAttribute("data-priming","true");
+  });
+  it("ignores a late abort from priming after the resumed play has already started", async () => {
+    vi.useFakeTimers(); let rejectFirst!: (error: unknown) => void;
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }));
+    const onClose = vi.fn();
+    render(<WellbeingVideoPlayer clip={clip} automatic holdLastFrame primeBeforeReveal onClose={onClose}/>);
+    const video = screen.getByLabelText("mind companion moment");
+    fireEvent.playing(video);
+    await act(async () => { vi.advanceTimersByTime(650); });
+    fireEvent.playing(video);
+    await act(async () => rejectFirst(new DOMException("The old play was interrupted", "AbortError")));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(video).toHaveStyle({opacity:"1"});
+    fireEvent.ended(video);
+    expect(onClose).toHaveBeenCalledWith("ended");
+  });
+  it("recovers blocked idle playback on a tap without remounting or leaving the tab", async () => {
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("Blocked", "NotAllowedError"));
+    const onClose = vi.fn();
+    await act(async () => render(<WellbeingVideoPlayer clip={clip} automatic holdLastFrame recoverBlockedPlayback onClose={onClose}/>));
+    const video = screen.getByLabelText("mind companion moment");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", {name:"Resume animation"}));
+    fireEvent.playing(video);
+    expect(screen.getByLabelText("mind companion moment")).toBe(video);
+    expect(screen.queryByRole("button", {name:"Resume animation"})).not.toBeInTheDocument();
+    fireEvent.ended(video);
+    expect(onClose).toHaveBeenCalledWith("ended");
+  });
   it("rejects an old three-second clip instead of cutting it into a five-second moment", () => {
     const onClose = vi.fn(); render(<WellbeingVideoPlayer clip={clip} onClose={onClose} />);
     const video = screen.getByLabelText("mind companion moment");

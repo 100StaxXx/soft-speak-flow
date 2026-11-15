@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { QuestLocationLink } from "@/components/QuestLocationLink";
 import { cn } from "@/lib/utils";
 import { haptics } from "@/utils/haptics";
-import { Check, ChevronDown, Inbox, Pencil, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Inbox, Pencil, Trash2, Plus } from "lucide-react";
+import { QUEST_STORYBOOK_STYLES } from "@/components/quest-storybook";
 
 const PREVIEW_LIMIT = 4;
 
@@ -36,6 +37,7 @@ interface QuestInboxSectionProps {
   onToggleQuest: (taskId: string, completed: boolean) => void;
   onEditQuest: (task: InboxQuestItem) => void | Promise<void>;
   onDeleteQuest: (taskId: string) => void | Promise<void>;
+  onAddQuest?: () => void;
   sectionRef?: RefObject<HTMLDivElement | null>;
 }
 
@@ -47,6 +49,7 @@ export const QuestInboxSection = memo(function QuestInboxSection({
   onToggleQuest,
   onEditQuest,
   onDeleteQuest,
+  onAddQuest,
   sectionRef,
 }: QuestInboxSectionProps) {
   const [showAllTasks, setShowAllTasks] = useState(false);
@@ -71,7 +74,7 @@ export const QuestInboxSection = memo(function QuestInboxSection({
     <section
       ref={sectionRef}
       data-testid="journeys-inbox-section"
-      className="rounded-[28px] border border-white/10 bg-[linear-gradient(180deg,rgba(23,20,38,0.94),rgba(16,13,27,0.9))] p-4 shadow-[0_20px_40px_rgba(0,0,0,0.2)]"
+      className={cn(QUEST_STORYBOOK_STYLES.sheet, "rounded-[28px] p-4")}
     >
       <button
         type="button"
@@ -84,12 +87,12 @@ export const QuestInboxSection = memo(function QuestInboxSection({
         }}
       >
         <span className="flex min-w-0 items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-celestial-blue/15 text-celestial-blue">
+          <span className={QUEST_STORYBOOK_STYLES.heroIcon}>
             <Inbox className="h-5 w-5" />
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="text-lg font-semibold text-foreground">Inbox</span>
-            <span className="inline-flex items-center rounded-full border-0 bg-celestial-blue/15 px-2.5 py-0.5 text-xs font-semibold text-celestial-blue">
+            <span className="quest-storybook-title">Inbox</span>
+            <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
               {tasks.length}
             </span>
           </span>
@@ -99,6 +102,12 @@ export const QuestInboxSection = memo(function QuestInboxSection({
 
       {isExpanded ? (
         <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/40 pb-3">
+            <p className="text-xs text-muted-foreground">Capture now. Make a little room later.</p>
+            {onAddQuest && <Button type="button" onClick={onAddQuest} className="quest-storybook-primary min-h-11 rounded-2xl">
+              <Plus className="h-4 w-4" aria-hidden="true" /> Add a quest
+            </Button>}
+          </div>
           {isLoading ? (
             <div className="space-y-2">
               {[1, 2, 3].map((item) => (
@@ -124,7 +133,7 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                 {visibleTasks.map((task) => (
                   <div
                     key={task.id}
-                    className="flex items-start gap-3 rounded-2xl border border-border/55 bg-card/82 px-3 py-3 backdrop-blur-lg shadow-[0_8px_18px_rgba(0,0,0,0.16)]"
+                    className="quest-storybook-inbox-row grid grid-cols-[44px_minmax(0,1fr)] items-start gap-x-2 rounded-2xl px-3 py-3"
                   >
                     <button
                       type="button"
@@ -132,7 +141,8 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                         haptics.light();
                         onToggleQuest(task.id, !task.completed);
                       }}
-                      className="mt-1 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 border-muted-foreground/40 transition-colors hover:border-primary"
+                      className="quest-storybook-inbox-action border border-muted-foreground/40 text-primary transition-colors hover:border-primary"
+                      aria-pressed={task.completed}
                       aria-label={task.completed ? "Mark quest incomplete" : "Mark quest complete"}
                     >
                       {task.completed ? <Check className="h-4 w-4 text-primary" /> : null}
@@ -141,7 +151,7 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                     <div className="min-w-0 flex-1">
                       <p
                         className={cn(
-                          "truncate text-sm text-foreground",
+                          "break-words text-sm leading-relaxed text-foreground",
                           task.completed && "text-muted-foreground line-through",
                         )}
                       >
@@ -161,14 +171,14 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                       ) : null}
                     </div>
 
-                    <div className="mt-0.5 flex flex-shrink-0 items-center gap-1">
+                    <div className="col-start-2 mt-1 flex justify-end gap-1">
                       <button
                         type="button"
                         onClick={() => {
                           haptics.light();
                           onEditQuest(task);
                         }}
-                        className="rounded-xl p-2 text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                        className="quest-storybook-inbox-action text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
                         aria-label="Edit quest"
                       >
                         <Pencil className="h-4 w-4" />
@@ -179,7 +189,7 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                           haptics.light();
                           void onDeleteQuest(task.id);
                         }}
-                        className="rounded-xl p-2 text-muted-foreground transition-colors hover:bg-destructive/12 hover:text-destructive"
+                        className="quest-storybook-inbox-action text-muted-foreground transition-colors hover:bg-destructive/12 hover:text-destructive"
                         aria-label="Delete quest"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -189,12 +199,12 @@ export const QuestInboxSection = memo(function QuestInboxSection({
                 ))}
               </div>
 
-              {hiddenTaskCount > 0 ? (
+              {tasks.length > PREVIEW_LIMIT ? (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="w-full rounded-2xl text-muted-foreground"
+                  className="min-h-11 w-full rounded-2xl text-muted-foreground"
                   onClick={() => setShowAllTasks((current) => !current)}
                 >
                   {showAllTasks ? "Show less" : `Show ${hiddenTaskCount} more quest${hiddenTaskCount === 1 ? "" : "s"}`}

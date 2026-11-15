@@ -28,7 +28,6 @@ export function LivingNarrativeChoiceCard({
   sourceType,
   sourceId,
   companionId,
-  companionName,
   prompt,
   epicId,
   stage,
@@ -131,15 +130,9 @@ export function LivingNarrativeChoiceCard({
               {selectedOption.detail}
             </p>
           )}
-          {choice.companion_reply && (
-            <blockquote className={cn(
-              "border-l-2 pl-3 text-sm italic",
-              isDark ? "border-cyan-300/50 text-white/90" : "border-primary/40 text-foreground/90",
-            )}>
-              “{choice.companion_reply}”
-              <footer className="mt-1 text-xs not-italic opacity-70">— {companionName}</footer>
-            </blockquote>
-          )}
+          <p className={cn("text-sm", isDark ? "text-white/70" : "text-muted-foreground")} role="status">
+            Choice saved. Look for its echoes in chapters you unlock next.
+          </p>
 
           {choice.side_quest_title && choice.side_quest_status === "proposed" && (
             <div className={cn("mt-4 pt-4 border-t", isDark ? "border-white/10" : "border-border/60")}>
@@ -189,15 +182,15 @@ export function LivingNarrativeChoiceCard({
 
   return (
     <Card className={cn(
-      "p-5 border-primary/20 bg-gradient-to-br from-primary/5 to-violet-500/5",
-      isDark && "bg-gradient-to-br from-cyan-500/10 to-violet-500/10 border-white/10",
+      "p-5 border-primary/20 bg-gradient-to-br from-primary/5 to-primary/5",
+      isDark && "bg-gradient-to-br from-cyan-500/10 to-primary/10 border-white/10",
     )}>
       <fieldset disabled={recordChoice.isPending}>
         <legend className={cn("text-base font-semibold mb-1", isDark && "text-white")}>
           {prompt.question}
         </legend>
         <p className={cn("text-xs mb-4", isDark ? "text-white/55" : "text-muted-foreground")}>
-          Your answer becomes part of the story’s canon.
+          Choose what you want to explore next. You can keep reading without choosing.
         </p>
         <div className="grid gap-2">
           {prompt.options.map((option) => (

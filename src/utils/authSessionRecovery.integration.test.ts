@@ -8,7 +8,7 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({ getItem: native.get, setItem: native.set, removeItem: native.remove }),
 }));
 import { authSessionStorage } from "./authSessionStorage";
-import { createRecoverableAuthStorage } from "./authSignInRecovery";
+import { AUTH_SESSION_KEY, createRecoverableAuthStorage } from "./authSignInRecovery";
 
 const key = "sb-opbfpbbqvuksuvmtmssd-auth-token";
 const secure = new Map<string, string>();
@@ -52,7 +52,7 @@ describe("upgrade restoration using the real Supabase SDK and native storage ada
     });
     const request = vi.fn().mockImplementation(async () => new Response(JSON.stringify(freshSession()), { status: 200 }));
     const client = createClient("https://auth-recovery.example.test", "test-public-key", {
-      auth: { storageKey: key, storage: createRecoverableAuthStorage(authSessionStorage, true), lock: processLock, autoRefreshToken: false },
+      auth: { storageKey: AUTH_SESSION_KEY, storage: createRecoverableAuthStorage(authSessionStorage, true), lock: processLock, autoRefreshToken: false },
       global: { fetch: createAuthRecoveryFetch("https://auth-recovery.example.test", request) },
     });
     clients.push(client);
@@ -61,6 +61,8 @@ describe("upgrade restoration using the real Supabase SDK and native storage ada
     const result = await client.auth.signInWithIdToken({ provider: "apple", token: "isolated-test-token", nonce: "test-nonce" });
     expect(result.error).toBeNull();
     expect(result.data.user?.id).toBe("upgrade-user");
+    expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).refresh_token).toBe("test-fresh-refresh");
+    expect(native.get).not.toHaveBeenCalledWith({ key });
     expect(JSON.parse(secure.get(key)!).refresh_token).toBe("test-fresh-refresh");
     expect(native.remove).not.toHaveBeenCalledWith({ key });
   });

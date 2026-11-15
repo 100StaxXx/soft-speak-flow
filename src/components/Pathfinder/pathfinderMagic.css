@@ -1,0 +1,51 @@
+.pathfinder-shell.celebration-dialog,
+.pathfinder-portal.celebration-dialog {
+  border: 1px solid rgb(246 218 153 / 0.35);
+  background:
+    radial-gradient(ellipse at 8% 0%, #9376c333, transparent 44%),
+    radial-gradient(ellipse at 100% 60%, #54c9b62b, transparent 60%),
+    linear-gradient(155deg, #242b42, #142c2e 60%, #20263c);
+}
+.pathfinder-shell {
+  isolation: isolate;
+  color-scheme: dark;
+}
+.pathfinder-footer {
+  background: linear-gradient(130deg, #253d3ded, #202c3ded);
+}
+.pathfinder-aurora {
+  background: radial-gradient(ellipse at 50% 0%, #ffe7a31c, transparent 70%);
+}
+.pathfinder-step-active {
+  box-shadow: 0 0 16px #ffdf9840, inset 0 1px 0 #fff7d8;
+}
+.pathfinder-shell .celebration-done {
+  color: #352c25;
+}
+.pathfinder-enchantment {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.pathfinder-enchantment span {
+  position: absolute;
+  color: #ffe8ae;
+  font-size: 12px;
+  opacity: 0.35;
+  text-shadow: 0 0 9px #ffdb89;
+  animation: pathfinder-twinkle 5s ease-in-out infinite;
+}
+.pathfinder-enchantment span:nth-child(1) { top: 12px; left: 17%; }
+.pathfinder-enchantment span:nth-child(2) { top: 22%; right: 7px; animation-delay: -1.7s; }
+.pathfinder-enchantment span:nth-child(3) { bottom: 21%; left: 6px; animation-delay: -3s; font-size: 9px; }
+.pathfinder-enchantment span:nth-child(4) { bottom: 7px; right: 21%; animation-delay: -4.1s; font-size: 9px; }
+@keyframes pathfinder-twinkle {
+  0%, 100% { opacity: 0.25; transform: translateY(2px) scale(0.75); }
+  50% { opacity: 0.8; transform: translateY(-2px) scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pathfinder-enchantment span { animation: none; opacity: 0.4; }
+}

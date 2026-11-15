@@ -12,6 +12,7 @@ export interface WellbeingClip {
   error_code?: string | null;
 }
 export const WELLBEING_MESSAGES: Record<string, string> = {
+  quality_review_required: "This animation needs another quality check. Your companion and activities are still available.",
   access_required: "An active trial or subscription is needed to prepare new videos. Your activities are still available.",
   upgrade_required: "Update Cosmiq to prepare the new companion moments. Your activities are still available.",
   rate_limited: "New videos can be prepared tomorrow. Your saved videos and activities are still available.",
@@ -21,6 +22,13 @@ export const WELLBEING_MESSAGES: Record<string, string> = {
   budget_blocked: "Video preparation is temporarily paused. Your activities are still available.",
   preparation_timed_out: "Your video is taking longer to prepare. You can check it again without starting a new video.",
 };
+
+export class WellbeingVideoError extends Error {
+  constructor(message: string, public readonly code: string | null) {
+    super(message);
+    this.name = "WellbeingVideoError";
+  }
+}
 
 /** Checking preparation is separate from loading/playing an already-generated video. */
 export async function requestWellbeingClip(input: {
@@ -41,7 +49,7 @@ export async function requestWellbeingClip(input: {
         : status === 429 ? WELLBEING_MESSAGES.rate_limited
         : status === 409 ? WELLBEING_MESSAGES.appearance_changed
         : "Couldn't check video preparation. Check your connection and try again. Your activities are still available.");
-    throw new Error(message);
+    throw new WellbeingVideoError(message, typeof code === "string" ? code : null);
   }
   return data?.clip ?? { status: "not_generated", video_url: null };
 }

@@ -69,6 +69,7 @@ describe("useCompanionCurrentEvolutionReplay helpers", () => {
         image_url: "https://example.com/stage-5.png",
         evolved_at: "2026-05-01T12:00:00.000Z",
         animation_video_url: "https://example.com/stage-5.mp4",
+        animation_status: "succeeded",
         animation_completed_at: "2026-05-01T12:02:00.000Z",
       },
     ];
@@ -102,7 +103,6 @@ describe("useCompanionCurrentEvolutionReplay helpers", () => {
       expect.arrayContaining([
         { table: "companion_evolutions", column: "companion_id", value: "companion-1" },
         { table: "companion_evolutions", column: "stage", value: 5 },
-        { table: "companion_evolutions", column: "animation_status", value: "succeeded" },
       ]),
     );
     expect(mocks.orders).toEqual(
@@ -184,4 +184,12 @@ describe("useCompanionCurrentEvolutionReplay helpers", () => {
       }),
     ).resolves.toBeNull();
   });
+});
+
+it("does not replay a legacy job while the cinematic is awaiting review", async () => {
+  mocks.evolutions = [{ id: "evo-1", stage: 1, cinema_event_id: "cinema-1", animation_status: "processing", animation_video_url: null }];
+  mocks.jobs = [{ id: "legacy-1", stage: 1, video_url: "https://example.com/portrait-only.mp4" }];
+  mocks.filters = [];
+  expect(await fetchLatestCompanionEvolutionReplay({ companionId: "companion-1", stage: 1 })).toBeNull();
+  expect(mocks.filters.some(f => f.table === "companion_animation_jobs")).toBe(false);
 });

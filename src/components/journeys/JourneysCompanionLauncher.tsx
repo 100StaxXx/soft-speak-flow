@@ -1,3 +1,4 @@
+import { Compass } from "lucide-react";
 import type { ButtonHTMLAttributes } from "react";
 import { CompanionImage, CompanionPortraitShell } from "@/components/CompanionImage";
 import { cn } from "@/lib/utils";
@@ -21,13 +22,14 @@ interface JourneysCompanionLauncherProps extends ButtonHTMLAttributes<HTMLButton
   requireHeroCutout?: boolean;
   floatingSize?: "default" | "hero";
   faceDirection?: JourneysCompanionLauncherFaceDirection;
+  framedHero?: boolean;
 }
 
 export function JourneysCompanionLauncher({
   variant,
   compact = false,
   text,
-  caption = "Companion chat",
+  caption = "Planning support",
   imageUrlOverride,
   imageFocalXOverride,
   imageFocalYOverride,
@@ -36,6 +38,7 @@ export function JourneysCompanionLauncher({
   requireHeroCutout = false,
   floatingSize = "default",
   faceDirection = "front",
+  framedHero = false,
   className,
   type = "button",
   ...props
@@ -57,7 +60,7 @@ export function JourneysCompanionLauncher({
   const resolvedUsesPortraitShell = usesPortraitShellOverride ?? usesPortraitShell;
   const usesGeneratedSceneAvatar = shouldContainCompanionSceneImage(resolvedImageUrl);
   const shouldUsePortraitShell = resolvedUsesPortraitShell && !usesGeneratedSceneAvatar;
-  const resolvedText = text ?? `Chat with ${companionLabel}`;
+  const resolvedText = text ?? "Open Planner";
   const isFloatingHero = variant === "floating" && floatingSize === "hero";
   const shouldCutOutHeroBackground = isFloatingHero
     && requireHeroCutout
@@ -94,14 +97,14 @@ export function JourneysCompanionLauncher({
 
   const portrait = isFloatingHero ? (
     <div
-      className={cn("relative shrink-0", portraitClassName)}
+      className={cn("relative shrink-0", portraitClassName, framedHero && "overflow-hidden rounded-full border border-amber-100/40 bg-slate-900 ring-4 ring-slate-900/50")}
       style={{ filter: "drop-shadow(0 10px 24px rgba(0, 0, 0, 0.24))" }}
     >
       {shouldShowHeroPlaceholder ? portraitPlaceholder : (
         <CompanionImage
           src={resolvedHeroImageUrl}
           alt={companionLabel}
-          fit={shouldUsePortraitShell ? "portrait" : "contain"}
+          fit={framedHero ? "cover" : shouldUsePortraitShell ? "portrait" : "contain"}
           element={element}
           focalX={resolvedFocalX}
           focalY={resolvedFocalY}
@@ -196,8 +199,8 @@ export function JourneysCompanionLauncher({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_20%,rgba(125,211,252,0.14),transparent_34%),radial-gradient(circle_at_85%_78%,rgba(250,204,21,0.1),transparent_28%)]"
       />
-      <span className="relative shrink-0">
-        {portrait}
+      <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-100/20 bg-amber-100/10 text-amber-100" aria-hidden="true">
+        <Compass className="h-5 w-5" />
       </span>
       <span className="relative min-w-0">
         {!compact ? (

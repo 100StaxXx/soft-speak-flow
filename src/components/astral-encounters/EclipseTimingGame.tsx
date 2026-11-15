@@ -1,3 +1,10 @@
+import { defeatedResult } from './gameLifecycle';
+import { gradeRound } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { RHYTHM_FALLBACK_SECONDS, roundDuration } from './roundDuration';
+import { buildRhythmChart } from './rhythmChart';
+import { globalAudio } from '@/utils/globalAudio';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { MiniGameResult } from '@/types/astralEncounters';
 import { GameHUD, CountdownOverlay, PauseOverlay } from './GameHUD';
@@ -40,14 +47,6 @@ const LANE_INDICES: Record<LaneType, number> = { moon: 0, star: 1, sun: 2 };
 
 // Travel time for notes to go from top to hit zone (ms)
 const NOTE_TRAVEL_TIME_MS = 1500;
-
-const DIFFICULTY_CONFIG = {
-  beginner: { notesPerBeat: 0.25, patterns: ['single'] as const },
-  easy: { notesPerBeat: 0.5, patterns: ['single'] as const },
-  medium: { notesPerBeat: 1, patterns: ['single', 'double'] as const },
-  hard: { notesPerBeat: 2, patterns: ['single', 'double', 'triple'] as const },
-  master: { notesPerBeat: 3, patterns: ['single', 'double', 'triple'] as const },
-};
 
 // TIME-BASED timing windows (ms) - much more reliable than position
 const TIMING_WINDOWS_MS = { 
@@ -290,6 +289,7 @@ const LaneButton = memo(({
   
   return (
     <button
+      aria-label={`Tap ${lane} lane`}
       className="flex-1 h-full flex items-center justify-center relative overflow-hidden select-none"
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
@@ -310,7 +310,7 @@ const LaneButton = memo(({
     >
       {/* Hit zone target circle */}
       <div
-        className="w-20 h-20 rounded-full flex items-center justify-center transition-all duration-50"
+        className="w-14 h-14 max-h-full rounded-full flex items-center justify-center transition-all duration-50"
         style={{
           background: isPressed 
             ? `radial-gradient(circle, ${config.color}, ${config.color}90)`
@@ -334,41 +334,13 @@ const LaneButton = memo(({
 });
 LaneButton.displayName = 'LaneButton';
 
-// Generate notes with time-based positioning
-const generateSyncedNotes = (bpm: number, durationSeconds: number, difficulty: ArcadeDifficulty): Note[] => {
-  const config = DIFFICULTY_CONFIG[difficulty];
-  const beatInterval = 60000 / bpm;
-  const noteInterval = beatInterval / config.notesPerBeat;
-  const notes: Note[] = [];
-  
-  // First note hits at 2 seconds (spawn earlier based on travel time)
-  let hitTime = 2000;
-  const endTime = (durationSeconds - 2) * 1000;
-  
-  while (hitTime < endTime) {
-    const patternType = config.patterns[Math.floor(Math.random() * config.patterns.length)];
-    const spawnTime = hitTime - NOTE_TRAVEL_TIME_MS;
-    
-    if (patternType === 'single') {
-      const lane = LANES[Math.floor(Math.random() * 3)];
-      notes.push({ id: notes.length, lane, spawnTime, expectedHitTime: hitTime, y: -10, hit: false, missed: false });
-    } else if (patternType === 'double') {
-      const lanes = [...LANES].sort(() => Math.random() - 0.5).slice(0, 2);
-      lanes.forEach(lane => {
-        notes.push({ id: notes.length, lane, spawnTime, expectedHitTime: hitTime, y: -10, hit: false, missed: false });
-      });
-    } else if (patternType === 'triple') {
-      LANES.forEach(lane => {
-        notes.push({ id: notes.length, lane, spawnTime, expectedHitTime: hitTime, y: -10, hit: false, missed: false });
-      });
-    }
-    hitTime += noteInterval;
-  }
-  return notes;
-};
+// Each track has a repeatable musical chart with rests, bursts, and difficulty-aware chords.
+const generateSyncedNotes = (bpm: number, durationSeconds: number, difficulty: ArcadeDifficulty, beatOffsetMs = 0, trackId = 'fallback'): Note[] =>
+  buildRhythmChart({ bpm, duration_seconds: durationSeconds, beat_offset_ms: beatOffsetMs, id: trackId }, difficulty)
+    .map((note, id) => ({ ...note, id, spawnTime: note.expectedHitTime - NOTE_TRAVEL_TIME_MS, y: -10, hit: false, missed: false }));
 
-const generateFallbackNotes = (difficulty: ArcadeDifficulty): Note[] => {
-  return generateSyncedNotes(120, 30, difficulty);
+const generateFallbackNotes = (difficulty: ArcadeDifficulty, seconds: number): Note[] => {
+  return generateSyncedNotes(80, seconds, difficulty);
 };
 
 const TrackLoadingScreen = memo(({ isGenerating }: { isGenerating?: boolean }) => (
@@ -386,20 +358,22 @@ const TrackLoadingScreen = memo(({ isGenerating }: { isGenerating?: boolean }) =
 ));
 TrackLoadingScreen.displayName = 'TrackLoadingScreen';
 
-export const EclipseTimingGame = ({
+const EclipseTimingGameContent = ({
   companionStats: _companionStats,
   onComplete,
   onDamage,
   tierAttackDamage: _tierAttackDamage = 15,
   difficulty = 'medium',
   questIntervalScale: _questIntervalScale = 0,
-  maxTimer: _maxTimer,
+  maxTimer,
   isPractice = false,
   compact = false,
 }: EclipseTimingGameProps) => {
-  const [gameState, setGameState] = useState<'loading' | 'countdown' | 'playing' | 'paused' | 'rating' | 'complete'>(
-    compact ? 'countdown' : 'loading',
+  const [gameState, setGameState] = useGameState<'loading' | 'countdown' | 'playing' | 'paused' | 'rating' | 'complete'>(
+    'loading',
   );
+  const fallbackSeconds = isPractice ? roundDuration(maxTimer ?? 30) : RHYTHM_FALLBACK_SECONDS;
+  const [roundSeconds,setRoundSeconds]=useState(fallbackSeconds);
   const [gameStats, setGameStats] = useState<GameStats>(initialGameStats);
   const [visibleNotes, setVisibleNotes] = useState<Note[]>([]);
   const [hitEffects, setHitEffects] = useState<{ id: number; lane: LaneType; result: HitResult }[]>([]);
@@ -410,6 +384,8 @@ export const EclipseTimingGame = ({
   const [beatPulse, setBeatPulse] = useState(false);
   const [gameTimeMs, setGameTimeMs] = useState(0);
   
+  const session = useGameSession();
+  const clockNow = session?.now ?? performance.now.bind(performance);
   const maxMisses = MAX_MISSES_BY_DIFFICULTY[difficulty];
   
   const gameStartTimeRef = useRef<number>(0);
@@ -429,13 +405,31 @@ export const EclipseTimingGame = ({
 
   
 
+  const songIndex = 0;
+  const audioStartedRef = useRef(false);
+  const songTime = useCallback(() => {
+    const audio = audioRef.current;
+    return audioStartedRef.current && audio && Number.isFinite(audio.currentTime)
+      ? audio.currentTime * 1000 : clockNow() - gameStartTimeRef.current;
+  }, []);
+
   // Load track and initialize notes
   useEffect(() => {
+    let cancelled = false;
+    let ready = false;
     const initGame = async () => {
+      audioStartedRef.current = false;
       loadingStartRef.current = Date.now();
-      const loadedTrack = await fetchRandomTrack(difficulty);
+      // Keep cold/failed audio from blocking a Resist session indefinitely.
+      const loadedTrack = await Promise.race([
+        fetchRandomTrack(difficulty).catch(() => null),
+        new Promise<null>(resolve => registerTimeout(() => resolve(null), 5000)),
+      ]);
+      if (cancelled) return;
       
       const transitionToCountdown = () => {
+        if (cancelled || ready) return;
+        ready = true;
         const loadingDuration = Date.now() - loadingStartRef.current;
         const remainingTime = Math.max(0, MIN_LOADING_TIME_MS - loadingDuration);
         registerTimeout(() => setGameState('countdown'), remainingTime + READY_BUFFER_MS);
@@ -443,44 +437,68 @@ export const EclipseTimingGame = ({
       
       if (loadedTrack) {
         currentTrackRef.current = loadedTrack;
-        notesRef.current = generateSyncedNotes(loadedTrack.bpm, loadedTrack.duration_seconds, difficulty);
+        const duration=isPractice ? Math.min(roundDuration(loadedTrack.duration_seconds,600),fallbackSeconds) : roundDuration(loadedTrack.duration_seconds,600);
+        setRoundSeconds(duration);
+        notesRef.current = generateSyncedNotes(loadedTrack.bpm, duration, difficulty, loadedTrack.beat_offset_ms, loadedTrack.id);
         
         const audio = new Audio(loadedTrack.audio_url);
+        audio.muted = globalAudio.getMuted();
         audio.preload = 'auto';
         audioRef.current = audio;
         
         audio.addEventListener('canplaythrough', transitionToCountdown, { once: true });
         audio.addEventListener('error', () => {
-          notesRef.current = generateFallbackNotes(difficulty);
+          audio.pause(); audioRef.current = null; currentTrackRef.current = null;
+          setRoundSeconds(fallbackSeconds);
+          notesRef.current = generateFallbackNotes(difficulty,fallbackSeconds);
           transitionToCountdown();
         }, { once: true });
         audio.load();
+        registerTimeout(() => {
+          if (cancelled || ready) return;
+          audio.pause();
+          audioRef.current = null;
+          currentTrackRef.current = null;
+          setRoundSeconds(fallbackSeconds);
+          notesRef.current = generateFallbackNotes(difficulty,fallbackSeconds);
+          transitionToCountdown();
+        }, 5000);
       } else {
-        notesRef.current = generateFallbackNotes(difficulty);
+        setRoundSeconds(fallbackSeconds);
+          notesRef.current = generateFallbackNotes(difficulty,fallbackSeconds);
         transitionToCountdown();
       }
     };
     
     initGame();
     return () => {
+      cancelled = true;
       if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     };
-  }, [compact, difficulty, fetchRandomTrack, registerTimeout]);
+  }, [compact, difficulty, fetchRandomTrack, registerTimeout, songIndex,isPractice,fallbackSeconds]);
 
   const handleCountdownComplete = useCallback(() => {
     setGameState('playing');
-    gameStartTimeRef.current = performance.now();
+    gameStartTimeRef.current = clockNow();
     lastRenderTimeRef.current = performance.now();
     
     if (audioRef.current) {
       audioRef.current.currentTime = 0;
-      audioRef.current.play().catch((e) => {
-        if (e.name !== 'NotAllowedError') {
-          console.warn('Audio play failed:', e.message);
-        }
-      });
     }
   }, []);
+
+  const defeatedRef = useRef(false);
+  const endDefeatedRun = useCallback(() => {
+    if (defeatedRef.current) return;
+    defeatedRef.current = true;
+    audioRef.current?.pause();
+    const stats = gameStatsRef.current;
+    const grade = gradeRound(stats.notesHit, notesRef.current.length);
+    setGameResult(defeatedResult({ ...grade, highScoreValue: stats.score,
+      gameStats: { score: stats.score, maxCombo: stats.maxCombo, notesHit: stats.notesHit, misses: stats.notesMissed } }));
+    setGameState('complete');
+  }, [setGameState]);
+  useGameDefeat(endDefeatedRun);
 
   // High-performance game loop with time-based positioning
   useEffect(() => {
@@ -489,7 +507,8 @@ export const EclipseTimingGame = ({
     const missThresholdMs = TIMING_WINDOWS_MS.good + 50; // Miss if 50ms past good window
     
     const gameLoop = (currentTime: number) => {
-      const gameTime = currentTime - gameStartTimeRef.current;
+      if (defeatedRef.current) return;
+      const gameTime = songTime();
       const notes = notesRef.current;
       let missCount = 0;
       
@@ -517,6 +536,11 @@ export const EclipseTimingGame = ({
         const stats = gameStatsRef.current;
         const newMissCount = stats.notesMissed + missCount;
         gameStatsRef.current = { ...stats, notesMissed: newMissCount, combo: 0 };
+        if (newMissCount >= maxMisses) {
+          setGameStats({ ...gameStatsRef.current });
+          endDefeatedRun();
+          return;
+        }
         
       }
       
@@ -550,16 +574,13 @@ export const EclipseTimingGame = ({
         }
       }
       
-      if (allProcessed && notes.length > 0) {
+      if (allProcessed && notes.length > 0 && (gameTime >= (roundSeconds * 1000) || (!isPractice && audioRef.current?.ended))) {
         audioRef.current?.pause();
         onDamage?.({ target: 'adversary', amount: GAME_DAMAGE_VALUES.eclipse_timing.songComplete, source: 'song_complete' });
         
         const totalNotes = notes.length;
         const finalStats = gameStatsRef.current;
-        const accuracy = totalNotes > 0 ? Math.round((finalStats.notesHit / totalNotes) * 100) : 0;
-        
-        const result: 'perfect' | 'good' | 'fail' =
-          accuracy >= 90 ? 'perfect' : accuracy >= 50 ? 'good' : 'fail';
+        const { accuracy, result } = gradeRound(finalStats.notesHit, totalNotes);
 
         setGameResult({
           success: result !== 'fail',
@@ -583,17 +604,31 @@ export const EclipseTimingGame = ({
     
     animationFrameRef.current = requestAnimationFrame(gameLoop);
     return () => { if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current); };
-  }, [compact, gameState, isPractice, onDamage, maxMisses]);
+  }, [compact, gameState, isPractice, onDamage, maxMisses, songTime,roundSeconds,endDefeatedRun]);
+
+  // Native audio can start slightly after the game clock. Let the recording finish;
+  // this extra grace is only a recovery deadline for stalled playback.
+  const recoverySeconds = roundSeconds + (currentTrackRef.current && !isPractice ? 3 : 0);
+  useRoundTimer(gameState, () => {
+    audioRef.current?.pause();
+    const stats = gameStatsRef.current;
+    const { accuracy, result } = gradeRound(stats.notesHit, notesRef.current.length);
+    setGameResult({ success: result !== 'fail', accuracy, result, highScoreValue: stats.score,
+      gameStats: { score: stats.score, maxCombo: stats.maxCombo, notesHit: stats.notesHit, misses: stats.notesMissed } });
+    setGameState('complete');
+  }, recoverySeconds, true, 603);
+
+
 
   // TIME-BASED hit detection
   const handleLaneTap = useCallback((lane: LaneType, tapTimestamp: number) => {
-    if (gameState !== 'playing') return;
+    if (gameState !== 'playing' || defeatedRef.current) return;
     
     // Visual feedback
     setPressedLanes(prev => ({ ...prev, [lane]: true }));
     registerTimeout(() => setPressedLanes(prev => ({ ...prev, [lane]: false })), 80);
     
-    const gameTime = tapTimestamp - gameStartTimeRef.current + AUDIO_LATENCY_OFFSET_MS;
+    const gameTime = songTime() + AUDIO_LATENCY_OFFSET_MS;
     const notes = notesRef.current;
     let closestNote: Note | null = null;
     let closestTimeDiff = Infinity;
@@ -640,7 +675,7 @@ export const EclipseTimingGame = ({
     registerTimeout(() => setHitEffects(prev => prev.filter(e => e.id !== effectId)), 400);
     
     triggerHaptic(result === 'perfect' ? 'success' : 'light');
-  }, [gameState, registerTimeout]);
+  }, [gameState, registerTimeout, songTime]);
 
   // Keyboard controls
   useEffect(() => {
@@ -659,46 +694,7 @@ export const EclipseTimingGame = ({
     if (currentTrackRef.current) await rateTrack(currentTrackRef.current.id, rating);
   }, [rateTrack]);
 
-  const loadNextSong = useCallback(async () => {
-    audioRef.current?.pause();
-    audioRef.current = null;
-    
-    gameStatsRef.current = initialGameStats;
-    setGameStats(initialGameStats);
-    setVisibleNotes([]);
-    setHitEffects([]);
-    setGameResult(null);
-    setGameState('loading');
-    loadingStartRef.current = Date.now();
-    
-    const transitionToCountdown = () => {
-      const loadingDuration = Date.now() - loadingStartRef.current;
-      const remainingTime = Math.max(0, MIN_LOADING_TIME_MS - loadingDuration);
-      registerTimeout(() => setGameState('countdown'), remainingTime + READY_BUFFER_MS);
-    };
-    
-    const loadedTrack = await fetchRandomTrack(difficulty);
-    
-    if (loadedTrack) {
-      currentTrackRef.current = loadedTrack;
-      notesRef.current = generateSyncedNotes(loadedTrack.bpm, loadedTrack.duration_seconds, difficulty);
-      
-      const audio = new Audio(loadedTrack.audio_url);
-      audio.preload = 'auto';
-      audioRef.current = audio;
-      
-      audio.addEventListener('canplaythrough', transitionToCountdown, { once: true });
-      audio.addEventListener('error', () => {
-        notesRef.current = generateFallbackNotes(difficulty);
-        transitionToCountdown();
-      }, { once: true });
-      audio.load();
-    } else {
-      notesRef.current = generateFallbackNotes(difficulty);
-      currentTrackRef.current = null;
-      transitionToCountdown();
-    }
-  }, [difficulty, fetchRandomTrack, registerTimeout]);
+  useEffect(() => globalAudio.subscribe(muted => { if (audioRef.current) audioRef.current.muted = muted; }), []);
 
   const handleFinish = useCallback(() => setGameState('complete'), []);
 
@@ -714,7 +710,12 @@ export const EclipseTimingGame = ({
     if (audioRef.current) {
       if (gameState === 'paused') audioRef.current.pause();
       else if (gameState === 'playing') {
-        audioRef.current.play().catch((e) => {
+        const audio = audioRef.current;
+        audio.play().then(() => { if (audioRef.current === audio) audioStartedRef.current = true; }).catch((e) => {
+          if (audioRef.current !== audio) return;
+          // Keep a blocked resume playable without jumping back to the song's beginning.
+          if (audioStartedRef.current) gameStartTimeRef.current = clockNow() - audio.currentTime * 1000;
+          audioStartedRef.current = false;
           if (e.name !== 'NotAllowedError') {
             console.warn('Audio play failed:', e.message);
           }
@@ -754,7 +755,7 @@ export const EclipseTimingGame = ({
 
   if (gameState === 'loading') {
     return (
-      <div className="flex flex-col items-center relative w-full h-full min-h-[500px] overflow-hidden" style={{ touchAction: 'none' }}>
+      <div className="flex flex-col items-center relative w-full h-full min-h-0 overflow-hidden" style={{ touchAction: 'none' }}>
         <TrackLoadingScreen isGenerating={isGenerating} />
       </div>
     );
@@ -762,7 +763,7 @@ export const EclipseTimingGame = ({
 
   if (gameState === 'rating') {
     return (
-      <div className="flex flex-col items-center justify-center relative w-full h-full min-h-[500px] gap-6 p-4 overflow-hidden" style={{ touchAction: 'none' }}>
+      <div className="flex flex-col items-center justify-center relative w-full h-full min-h-0 gap-6 p-4 overflow-hidden" style={{ touchAction: 'none' }}>
         <div className="text-center mb-4">
           <h2 className="text-2xl font-bold text-foreground mb-2">Song Complete!</h2>
           <p className="text-lg text-muted-foreground">
@@ -772,13 +773,10 @@ export const EclipseTimingGame = ({
         </div>
         
         {currentTrackRef.current && (
-          <TrackRatingUI trackName={currentTrackRef.current.genre} onRate={handleRate} onSkip={() => {}} currentRating={userRating} />
+          <TrackRatingUI trackName={currentTrackRef.current.title || currentTrackRef.current.genre} onRate={handleRate} onSkip={() => {}} currentRating={userRating} />
         )}
         
         <div className="flex gap-4 mt-4">
-          <button onClick={loadNextSong} className="px-6 py-3 rounded-lg bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition-colors">
-            Next Song →
-          </button>
           <button onClick={handleFinish} className="px-6 py-3 rounded-lg bg-secondary text-secondary-foreground font-semibold hover:bg-secondary/90 transition-colors">
             Finish
           </button>
@@ -788,14 +786,14 @@ export const EclipseTimingGame = ({
   }
 
   return (
-    <div className="flex flex-col items-center relative w-full h-full min-h-[500px] overflow-hidden" style={{ touchAction: 'none' }}>
-      {gameState === 'countdown' && <CountdownOverlay count={3} onComplete={handleCountdownComplete} />}
+    <div className="rhythm-game-body flex flex-col items-center relative w-full h-full min-h-0 overflow-hidden" style={{ touchAction: 'none' }}>
+      {gameState === 'countdown' && <CountdownOverlay title="Eclipse Timing" hint="Follow the music. Tap on the line." count={3} onComplete={handleCountdownComplete} />}
       
       {gameState === 'paused' && <PauseOverlay onResume={() => setGameState('playing')} />}
 
-      <GameHUD
+      <div className="rhythm-stats w-full shrink-0"><GameHUD
         title="Stellar Beats"
-        subtitle={`${processedNotes}/${totalNotes} notes${currentTrackRef.current ? ` • ${currentTrackRef.current.bpm} BPM` : ''}`}
+        subtitle={`${processedNotes}/${totalNotes} notes${currentTrackRef.current ? ` • ${Math.round(currentTrackRef.current.bpm)} BPM` : ''}`}
         score={score}
         maxScore={totalNotes * 100 * 4}
         combo={combo}
@@ -804,8 +802,13 @@ export const EclipseTimingGame = ({
         isPaused={gameState === 'paused'}
         onPauseToggle={() => setGameState(gameState === 'paused' ? 'playing' : 'paused')}
         compact={compact}
-      />
+      /></div>
       
+      {currentTrackRef.current?.title && <div className="rhythm-track w-full flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-black/20 px-3 py-2 text-[10px] text-slate-300">
+        <div className="min-w-0"><strong className="block truncate text-xs text-amber-100">{currentTrackRef.current.title}</strong><span>{currentTrackRef.current.artist}</span></div>
+        <span className="shrink-0 tabular-nums">{Math.round(currentTrackRef.current.bpm)} BPM</span>
+      </div>}
+
       {/* Miss warning */}
       {showMissWarning && gameState === 'playing' && (
         <div
@@ -813,7 +816,7 @@ export const EclipseTimingGame = ({
           style={{ background: 'linear-gradient(135deg, hsl(0, 70%, 50%), hsl(0, 84%, 40%))', color: 'white' }}
         >
           {notesMissed >= maxMisses
-            ? '⚠️ Second wind active - keep the rhythm alive!'
+            ? 'Run complete'
             : `⚠️ ${maxMisses - notesMissed} MISS${maxMisses - notesMissed > 1 ? 'ES' : ''} LEFT!`}
         </div>
       )}
@@ -830,11 +833,11 @@ export const EclipseTimingGame = ({
 
       {/* HIGHWAY CONTAINER with 3D perspective */}
       <div 
-        className="relative w-full rounded-xl overflow-hidden"
+        data-testid="rhythm-highway"
+        className="rhythm-highway relative w-full flex-1 min-h-0 rounded-xl overflow-hidden"
         style={{
           background: 'linear-gradient(to bottom, hsl(240, 35%, 5%), hsl(260, 40%, 8%), hsl(270, 45%, 10%))',
-          height: 'calc(100% - 100px)',
-          minHeight: '350px',
+          minHeight: 0,
           touchAction: 'none',
           perspective: '800px',
           perspectiveOrigin: 'center 30%',
@@ -979,7 +982,7 @@ export const EclipseTimingGame = ({
         ))}
 
         {/* Lane buttons */}
-        <div className="absolute bottom-0 left-0 right-0 flex" style={{ height: '14%' }}>
+        <div className="absolute bottom-0 left-0 right-0 flex" style={{ height: 'max(56px, 14%)' }}>
           {LANES.map((lane, i) => (
             <LaneButton
               key={lane}
@@ -994,10 +997,12 @@ export const EclipseTimingGame = ({
       </div>
 
       {gameState === 'playing' && (
-        <div className="text-center py-2 text-xs text-muted-foreground">
-          Tap lanes when bars reach the line • Keys: A/S/D or ←/↓/→
+        <div className="rhythm-hint shrink-0 text-center px-2 py-2 text-xs text-muted-foreground">
+          Tap lanes when bars reach the line<span className="rhythm-keyboard-hint"> • Keys: A/S/D or ←/↓/→</span>
         </div>
       )}
     </div>
   );
 };
+
+export const EclipseTimingGame = withGameSession(EclipseTimingGameContent, "eclipse_timing");

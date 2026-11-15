@@ -4,12 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AstralEncounterModal } from './AstralEncounterModal';
 import { getBundledCompanionImageFocalPoint } from '@/lib/companionImageFocal';
 
+const passMock = vi.hoisted(() => vi.fn());
+const closeMock = vi.hoisted(() => vi.fn());
 const battleVsPropsSpy = vi.hoisted(() => vi.fn());
 const resultPropsSpy = vi.hoisted(() => vi.fn());
 const useCompanionMock = vi.hoisted(() => vi.fn());
 const refetchCompanionMock = vi.hoisted(() => vi.fn());
 const onCompleteMock = vi.hoisted(() =>
-  vi.fn(async () => ({
+  vi.fn(async (_input: import('@/services/encounterCompletion').EncounterCompletionInput) => ({
     persisted: true,
     xpAwarded: 42,
     xpCapApplied: false,
@@ -68,13 +70,15 @@ vi.mock('@tanstack/react-query', () => ({
 }));
 
 vi.mock('@/components/ui/dialog', () => ({
+  DialogTitle: ({children}: React.PropsWithChildren) => <h2>{children}</h2>,
+  DialogDescription: ({children}: React.PropsWithChildren) => <p>{children}</p>,
   Dialog: ({ open, children }: React.PropsWithChildren<{ open?: boolean }>) =>
     open ? <div data-testid="dialog-root">{children}</div> : null,
   DialogContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 }));
 
 vi.mock('@/components/ui/alert-dialog', () => ({
-  AlertDialog: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
+  AlertDialog: ({ children, open }: React.PropsWithChildren<{ open?: boolean }>) => open ? <div>{children}</div> : null,
   AlertDialogAction: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => (
     <button {...props}>{children}</button>
   ),
@@ -93,6 +97,8 @@ vi.mock('@/components/ui/button', () => ({
     <button {...props}>{children}</button>
   ),
 }));
+
+vi.mock('./GameHighScoreScreen', () => ({ GameHighScoreScreen: ({onContinue}: {onContinue:()=>void}) => <button data-testid="scores-continue" onClick={onContinue}>Top 10 · Continue</button> }));
 
 vi.mock('./BattleVSScreen', () => ({
   BattleVSScreen: (props: Record<string, unknown> & { onReady: () => void }) => {
@@ -128,12 +134,13 @@ vi.mock('./PracticeRoundWrapper', () => ({
   ),
 }));
 
-vi.mock('./EnergyBeamGame', () => ({
-  EnergyBeamGame: () => <div data-testid="energy-beam-game">Energy Beam</div>,
-}));
+vi.mock('./EnergyBeamGame', async () => {
+  const { useGameState } = await import('./GameSession');
+  return { EnergyBeamGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => { useGameState('playing'); return <><button data-testid="energy-beam-game" onClick={() => onComplete({success:true, accuracy:75, result:'good'})}>Finish round</button><button onClick={() => onComplete({success:false,accuracy:49,result:'fail',endReason:'defeat',highScoreValue:25})}>Lose final life</button></>; } };
+});
 
 vi.mock('./battle', () => ({
-  BattleOverlay: () => null,
+  BattleOverlay: ({ compact }: { compact?: boolean }) => <div data-testid="battle-header" data-compact={String(compact)} />,
   DamageNumberContainer: () => null,
 }));
 
@@ -145,9 +152,10 @@ vi.mock('@/components/skeletons', () => ({
   MiniGameSkeleton: () => <div>Loading Game</div>,
 }));
 
-vi.mock('./fullscreenGames', () => ({
-  isFullscreenEncounterGame: () => false,
-}));
+vi.mock('./fullscreenGames', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./fullscreenGames')>();
+  return { ...actual, isFullscreenEncounterGame: (game: import('@/types/astralEncounters').MiniGameType) => (['eclipse_timing', 'soul_serpent', 'word_rush', 'word_connect', 'number_merge', 'starfall_dodge'].includes(game)) && actual.isFullscreenEncounterGame(game) };
+});
 
 vi.mock('@/hooks/useCompanion', () => ({
   useCompanion: (...args: unknown[]) => useCompanionMock(...args),
@@ -233,7 +241,7 @@ const baseCompanion = {
   updated_at: '2026-04-06T00:00:00.000Z',
 };
 
-const renderModal = (companionOverrides: Record<string, unknown> = {}) => {
+const renderModal = (companionOverrides: Record<string, unknown> = {}, encounterOverrides: Record<string, unknown> = {}, adversaryOverrides: Record<string, unknown> = {}) => {
   useCompanionMock.mockReturnValue({
     companion: {
       ...baseCompanion,
@@ -245,9 +253,10 @@ const renderModal = (companionOverrides: Record<string, unknown> = {}) => {
   return render(
     <AstralEncounterModal
       open
-      onOpenChange={vi.fn()}
-      encounter={baseEncounter}
-      adversary={baseAdversary}
+      onOpenChange={closeMock}
+      onPass={passMock}
+      encounter={{...baseEncounter,...encounterOverrides}}
+      adversary={{...baseAdversary,...adversaryOverrides}}
       onComplete={onCompleteMock}
     />,
   );
@@ -278,6 +287,8 @@ const progressToResult = async () => {
     fireEvent.click(practiceButton);
   }
 
+  fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
   await waitFor(() => {
     expect(screen.getByTestId('encounter-result-screen')).toBeInTheDocument();
   });
@@ -289,7 +300,8 @@ describe('AstralEncounterModal companion portrait resolution', () => {
     resultPropsSpy.mockClear();
     useCompanionMock.mockReset();
     refetchCompanionMock.mockReset();
-    onCompleteMock.mockClear();
+    localStorage.clear(); passMock.mockClear(); closeMock.mockClear();
+    onCompleteMock.mockReset();
     onCompleteMock.mockResolvedValue({
       persisted: true,
       xpAwarded: 42,
@@ -336,7 +348,7 @@ describe('AstralEncounterModal companion portrait resolution', () => {
     });
 
     const props = getLastBattleProps();
-    expect(props.companionImageUrl).toBe('/companion-eggs/v2/egg__t0_egg__normal__light.webp');
+    expect(props.companionImageUrl).toBe('/companion-eggs/v3/egg__t0_egg__normal__light.webp');
   });
 
   it('passes through already-correct stage 1 hatchling art', () => {
@@ -347,4 +359,175 @@ describe('AstralEncounterModal companion portrait resolution', () => {
     const props = getLastBattleProps();
     expect(props.companionImageUrl).toBe('/companion-presets/fox/t1_youth/normal/fox__t1_youth__normal__nature.png');
   });
+  it('ends a multi-phase encounter after a fatal round, showing scores before the result', async () => {
+    renderModal({}, { total_phases: 3 }, { phases: 3 });
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice = screen.queryByTestId('practice-complete');
+    if (practice) fireEvent.click(practice);
+    fireEvent.click(await screen.findByRole('button', { name: 'Lose final life' }));
+    expect(onCompleteMock).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+    await screen.findByTestId('encounter-result-screen');
+    expect(onCompleteMock).toHaveBeenCalledTimes(1);
+    expect(onCompleteMock).toHaveBeenCalledWith(expect.objectContaining({ accuracy: 49, phasesCompleted: 1 }));
+    expect(screen.queryByTestId('instructions-ready')).not.toBeInTheDocument();
+  });
+
+  it.each([[true, false], [true, true], [false, false], [false, true]])('uses the Resist answer %s even when game defeat is %s', async (resisted, lostGame) => {
+    renderModal({}, {trigger_type:'urge_resist'});
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice=screen.queryByTestId('practice-complete'); if(practice) fireEvent.click(practice);
+    expect(screen.queryByText(/Did you get through the urge/)).not.toBeInTheDocument();
+    if (lostGame) fireEvent.click(await screen.findByRole('button', { name: 'Lose final life' }));
+    else fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+    await screen.findByText(/Did you get through the urge/);
+    expect(screen.queryByTestId('instructions-ready')).not.toBeInTheDocument();
+    expect(onCompleteMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:resisted?'Yes, I resisted':'Not this time'}));
+    await screen.findByTestId('encounter-result-screen');
+    expect(onCompleteMock).toHaveBeenCalledWith(expect.objectContaining({resisted}));
+    expect(getLastResultProps()).toMatchObject({result: resisted ? 'good' : 'fail', resisted, tiltBonus: false});
+    expect(getLastResultProps().retryAvailableAt).toBeUndefined();
+  });
+  it.each([
+    ['word_rush', 'extra-WordRush'], ['word_connect', 'extra-WordConnect'], ['number_merge', 'extra-NumberMerge'],
+  ] as const)('starts a multi-phase encounter with its selected %s game', async (game, testId) => {
+    renderModal({}, { total_phases: 3 }, { phases: 3, miniGameType: game });
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice = screen.queryByTestId('practice-complete');
+    if (practice) fireEvent.click(practice);
+    expect(await screen.findByTestId(testId)).toBeInTheDocument();
+    expect(screen.getByTestId('battle-header')).toHaveAttribute('data-compact', 'true');
+  });
+
+  it('offers the seven active games after the first round and persists only the original result', async () => {
+    renderModal({}, { trigger_type: 'urge_resist' });
+    expect(screen.queryByRole('button', { name: /Keep playing/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice = screen.queryByTestId('practice-complete'); if (practice) fireEvent.click(practice);
+    fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+    fireEvent.click(await screen.findByRole('button', { name: /Keep playing/ }));
+    const games = [
+      ['Energy Beam', 'energy-beam-game'], ['Tap Sequence', 'extra-TapSequence'],
+      ['Galactic Match', 'extra-GalacticMatch'],
+      ['Astral Frequency', 'extra-AstralFrequency'],
+      ['Word Rush', 'extra-WordRush'], ['Word Connect', 'extra-WordConnect'], ['Number Merge', 'extra-NumberMerge'],
+    ];
+    for (const [name, testId] of games) {
+      expect(screen.getAllByRole('button', { name: /^Play / })).toHaveLength(7);
+      fireEvent.click(screen.getByRole('button', { name: `Play ${name}` }));
+      fireEvent.click(await screen.findByTestId('instructions-ready'));
+      expect(screen.queryByTestId('practice-complete')).not.toBeInTheDocument();
+      fireEvent.click(await screen.findByTestId(testId));
+      fireEvent.click(await screen.findByTestId('scores-continue'));
+      await screen.findByText('Choose your next game');
+      expect(onCompleteMock).not.toHaveBeenCalled();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Finish & check in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, I resisted' }));
+    await screen.findByTestId('encounter-result-screen');
+    expect(onCompleteMock).toHaveBeenCalledTimes(1);
+    expect(onCompleteMock).toHaveBeenCalledWith(expect.objectContaining({accuracy:75, phasesCompleted:1, resisted:true}));
+    expect(passMock).not.toHaveBeenCalled();
+  });
+
+  it('lets a player replay after saving without saving or awarding the encounter again', async () => {
+    renderModal(); await progressToResult();
+    for (let round = 0; round < 2; round++) {
+      if (round === 0) fireEvent.click(screen.getByRole('button', { name: /Keep playing/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Play Energy Beam' }));
+      fireEvent.click(await screen.findByTestId('instructions-ready'));
+      fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+      await screen.findByText('Choose your next game');
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Return to my day' }));
+    expect(closeMock).toHaveBeenCalledWith(false);
+    expect(onCompleteMock).toHaveBeenCalledTimes(1);
+    expect(passMock).not.toHaveBeenCalled();
+  });
+
+  it('leaves an optional game without passing or discarding the initial round', async () => {
+    renderModal({}, {trigger_type:'urge_resist'});
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice=screen.queryByTestId('practice-complete'); if(practice) fireEvent.click(practice);
+    fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+    fireEvent.click(await screen.findByRole('button', {name:/Keep playing/}));
+    fireEvent.click(screen.getByRole('button', {name:'Play Galactic Match'}));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    await screen.findByTestId('extra-GalacticMatch');
+    fireEvent.click(screen.getByRole('button', {name:'Exit encounter'}));
+    fireEvent.click(screen.getByRole('button', {name:'Choose another game'}));
+    await screen.findByText('Choose your next game');
+    expect(passMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', {name:'Finish & check in'}));
+    fireEvent.click(screen.getByRole('button', {name:'Not this time'}));
+    await screen.findByTestId('encounter-result-screen');
+    expect(onCompleteMock).toHaveBeenCalledWith(expect.objectContaining({accuracy:75,resisted:false}));
+  });
+
+  it('keeps failed results for retry and clears the device draft only after a receipt', async () => {
+    onCompleteMock.mockResolvedValueOnce({persisted:false,xpAwarded:0,xpCapApplied:false});
+    renderModal();
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice=screen.queryByTestId('practice-complete'); if(practice) fireEvent.click(practice);
+    fireEvent.click(await screen.findByTestId('energy-beam-game'));
+    fireEvent.click(await screen.findByTestId('scores-continue'));
+    await screen.findByRole('button',{name:'Retry save'});
+    expect(localStorage.getItem('cosmiq:encounter-results:user-1')).toContain(baseEncounter.id);
+    expect(screen.getByRole('button',{name:'Close for now'})).toBeInTheDocument();
+    const original=onCompleteMock.mock.calls[0][0];
+    fireEvent.click(screen.getByRole('button',{name:'Retry save'}));
+    await screen.findByTestId('encounter-result-screen');
+    expect(onCompleteMock).toHaveBeenLastCalledWith(original);
+    expect(localStorage.getItem('cosmiq:encounter-results:user-1')).toBeNull();
+  });
+
 });
+
+vi.mock('./TapSequenceGame', () => ({ TapSequenceGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-TapSequence" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish TapSequence</button> }));
+
+vi.mock('./OrbMatchGame', () => ({ OrbMatchGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-OrbMatch" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish OrbMatch</button> }));
+
+vi.mock('./GalacticMatchGame', () => ({ GalacticMatchGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-GalacticMatch" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish GalacticMatch</button> }));
+
+vi.mock('./AstralFrequencyGame', () => ({ AstralFrequencyGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-AstralFrequency" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish AstralFrequency</button> }));
+
+vi.mock('./EclipseTimingGame', () => ({ EclipseTimingGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-EclipseTiming" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish EclipseTiming</button> }));
+
+vi.mock('./StarfallDodgeGame', () => ({ StarfallDodgeGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-StarfallDodge" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish StarfallDodge</button> }));
+
+vi.mock('./SoulSerpentGame', () => ({ SoulSerpentGame: ({ onComplete }: { onComplete: (result: unknown) => void }) => <button data-testid="extra-SoulSerpent" onClick={() => onComplete({success:false,accuracy:10,result:'fail'})}>Finish SoulSerpent</button> }));
+
+
+describe('Shelved encounter recovery', () => {
+  it.each([['eclipse_timing','extra-EclipseTiming'],['soul_serpent','extra-SoulSerpent'],['starfall_dodge','extra-StarfallDodge']] as const)('resumes saved %s with an available game and a compact opponent header', async (game,testId) => {
+    localStorage.clear();
+    renderModal({}, { mini_game_type: game }, { miniGameType: game });
+    fireEvent.click(screen.getByTestId('battle-vs-ready'));
+    fireEvent.click(await screen.findByTestId('instructions-ready'));
+    const practice = screen.queryByTestId('practice-complete');
+    if (practice) fireEvent.click(practice);
+    await screen.findByTestId('extra-WordConnect');
+    expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
+    expect(screen.getByTestId('encounter-fullscreen-shell')).toHaveStyle({ bottom: '0px' });
+    expect(screen.getByTestId('battle-header')).toHaveAttribute('data-compact', 'true');
+    expect(screen.queryByTestId('dialog-root')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exit encounter' })).toBeInTheDocument();
+  });
+});
+
+vi.mock('./WordGames', () => ({
+ WordRushGame: ({onComplete}: {onComplete:(result:unknown)=>void}) => <button data-testid="extra-WordRush" onClick={()=>onComplete({success:true,accuracy:80,result:'good',gameStats:{score:400}})}>Finish Word Rush</button>,
+ WordConnectGame: ({onComplete}: {onComplete:(result:unknown)=>void}) => <button data-testid="extra-WordConnect" onClick={()=>onComplete({success:true,accuracy:80,result:'good',gameStats:{score:400}})}>Finish Word Connect</button>,
+}));
+vi.mock('./NumberMergeGame', () => ({ NumberMergeGame: ({onComplete}: {onComplete:(result:unknown)=>void}) => <button data-testid="extra-NumberMerge" onClick={()=>onComplete({success:true,accuracy:80,result:'good',gameStats:{score:400}})}>Finish Number Merge</button> }));

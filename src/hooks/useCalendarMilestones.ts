@@ -1,3 +1,4 @@
+import { milestoneDisplayTitle } from "@/utils/milestoneNames";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -63,6 +64,7 @@ export function useCalendarMilestones(selectedDate: Date) {
 
       return milestonesData.map(m => ({
         ...m,
+        title: milestoneDisplayTitle(m.title, m.milestone_percent),
         target_date: m.target_date!,
         epic_title: epicTitleMap.get(m.epic_id) || 'Campaign',
       })) as CalendarMilestone[];

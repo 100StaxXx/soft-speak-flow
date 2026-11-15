@@ -46,9 +46,11 @@ const mocks = vi.hoisted(() => ({
     handlePresentRevenueCatPaywall: vi.fn(),
     handleRecoverExistingSubscription: vi.fn(),
     recoveringExistingSubscription: false,
+    activationRecoveryPending: false,
   },
   accessStatus: {
     hasAccess: false,
+    hasEntitlement: false,
     loading: false,
   },
   toast: vi.fn(),
@@ -196,9 +198,11 @@ describe("Paywall creator offer-code eligibility", () => {
       handlePresentRevenueCatPaywall: vi.fn(),
       handleRecoverExistingSubscription: vi.fn().mockResolvedValue("not_found"),
       recoveringExistingSubscription: false,
+      activationRecoveryPending: false,
     };
     mocks.accessStatus = {
       hasAccess: false,
+      hasEntitlement: false,
       loading: false,
     };
     mocks.appStateListeners = [];
@@ -207,7 +211,7 @@ describe("Paywall creator offer-code eligibility", () => {
     mocks.appleOfferCodeOpen.mockResolvedValue({ opened: true });
     mocks.applyReferralCodeMutateAsync.mockResolvedValue({
       success: true,
-      message: "Creator code applied",
+      message: "Creator code saved",
       code_type: "affiliate",
     });
   });
@@ -223,8 +227,8 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("Creator code applied")).toBeInTheDocument();
-    expect(screen.getByText("Your annual plan is discounted to $69.99 for the first year.")).toBeInTheDocument();
+    expect(screen.getByText("Creator code saved")).toBeInTheDocument();
+    expect(screen.getByText("Code saved. Advertised U.S. offer: $69.99 for the first year. Apple confirms eligibility and final pricing.")).toBeInTheDocument();
     expect(
       screen.getByText((content) =>
         content.includes("Use") && content.includes("Apple") && content.includes("redemption screen"),
@@ -232,10 +236,41 @@ describe("Paywall creator offer-code eligibility", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("CREATOR123")).toBeInTheDocument();
     expect(screen.getByText("Redeem Discount with Apple")).toBeInTheDocument();
+    expect(screen.queryByTestId("paywall-trial-callout")).not.toBeInTheDocument();
+    expect(screen.queryByText("No charge today.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View All Plans" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Redeem Promo Code" })).not.toBeInTheDocument();
     expect(screen.getAllByText("Cosmiq Pro Yearly").length).toBeGreaterThan(0);
     expect(screen.getByText("$5.83/month for the first year")).toBeInTheDocument();
+  });
+
+  it("replaces checkout with recovery when an existing purchase still needs verification", () => {
+    const { rerender } = render(<MemoryRouter><Paywall /></MemoryRouter>);
+    mocks.appleSubscription.activationRecoveryPending = true;
+    mocks.appleSubscription.productError = "Your Apple purchase still needs to be confirmed; you don't need to buy again.";
+    rerender(<MemoryRouter><Paywall /></MemoryRouter>);
+    expect(screen.getByText("Check your existing purchase")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /subscribe yearly|start 14-day|see plans/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("View Cosmiq plans")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Purchases" }));
+    expect(mocks.appleSubscription.handleRestore).toHaveBeenCalledWith("paywall_activation_recovery");
+    expect(mocks.appleSubscription.handlePurchase).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Contact support" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete account" })).toBeEnabled();
+  });
+
+  it("explains an ownership conflict without offering the same restore loop or a new purchase", () => {
+    mocks.appleSubscription.activationRecoveryPending = true;
+    mocks.appleSubscription.productError = "This App Store subscription is already linked to another Cosmiq account. Sign in to that account, or contact support if this is your purchase.";
+    render(<MemoryRouter><Paywall /></MemoryRouter>);
+    expect(screen.getByRole("heading", { name: "Use the account that owns this subscription" })).toBeInTheDocument();
+    expect(screen.getByText(/Your companion and progress are saved/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in to another Cosmiq account" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Restore Purchases" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("View Cosmiq plans")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check purchases after switching Apple account" }));
+    expect(mocks.appleSubscription.handleRestore).toHaveBeenCalledWith("paywall_activation_recovery");
+    expect(mocks.appleSubscription.handlePurchase).not.toHaveBeenCalled();
   });
 
   it("shows Genesis yearly pricing for the Genesis Apple offer tier", () => {
@@ -255,8 +290,8 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("Creator code applied")).toBeInTheDocument();
-    expect(screen.getByText("Your annual plan is discounted to $49.99 for the first year.")).toBeInTheDocument();
+    expect(screen.getByText("Creator code saved")).toBeInTheDocument();
+    expect(screen.getByText("Code saved. Advertised U.S. offer: $49.99 for the first year. Apple confirms eligibility and final pricing.")).toBeInTheDocument();
     expect(screen.getByText("$49.99")).toBeInTheDocument();
     expect(screen.getByText("$4.17/month for the first year")).toBeInTheDocument();
     expect(screen.getByText("GENESIS")).toBeInTheDocument();
@@ -287,64 +322,37 @@ describe("Paywall creator offer-code eligibility", () => {
     expect(screen.queryByRole("button", { name: "Redeem Promo Code" })).not.toBeInTheDocument();
   });
 
-  it("presents the cinematic Cosmiq positioning across the paywall", () => {
-    const { container } = render(
-      <MemoryRouter>
-        <Paywall />
-      </MemoryRouter>,
-    );
-
-    expect(container.querySelectorAll("main > section")).toHaveLength(3);
-    expect(screen.getByTestId("paywall-overlay")).toHaveClass("z-[120]");
-    expect(screen.getByText("Daily quests")).toBeInTheDocument();
-    expect(screen.getByText("A companion that turns your goals into daily quests.")).toBeInTheDocument();
-    expect(screen.getByText("Built for growth")).toBeInTheDocument();
-    expect(screen.getByText("Your companion grows when you follow through.")).toBeInTheDocument();
-    expect(screen.getByText("Start the trial. Keep the story moving.")).toBeInTheDocument();
-    expect(screen.queryByText("Guidance with a pulse")).not.toBeInTheDocument();
-    expect(screen.queryByText("Goals become systems")).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Big goals become campaigns, rituals, milestones, and a planned day."),
-    ).not.toBeInTheDocument();
-    expect(screen.getAllByText("14-day free trial").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("paywall-trial-callout")).toBeInTheDocument();
-    expect(screen.getByTestId("paywall-trial-callout")).toHaveTextContent("14-day free trial");
-    expect(screen.getByTestId("paywall-trial-callout")).toHaveTextContent("No charge today.");
-    expect(screen.getByText("Have a creator or Apple offer code?")).toBeInTheDocument();
-    expect(
-      screen.getByText("Entering a valid creator or Apple offer code unlocks discounted annual pricing."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /start 14-day free trial/i })).toBeInTheDocument();
-    expect(screen.getByText("Unlimited companion chat")).toBeInTheDocument();
-    expect(screen.getByText("Unlimited quests and campaigns")).toBeInTheDocument();
-    expect(screen.getByText("100 levels and 7 companion forms")).toBeInTheDocument();
-    expect(
-      screen.getByText("Both monthly and yearly plans include the same Cosmiq features and renew automatically until canceled."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Subscriptions renew automatically unless canceled at least 24 hours before the end/i),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
-    expect(screen.getByRole("link", { name: "Terms of Use" })).toHaveAttribute("href", "/terms");
-    expect(screen.getByRole("link", { name: "EULA" })).toHaveAttribute(
-      "href",
-      "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/",
-    );
-    expect(screen.getByRole("link", { name: /join our discord/i })).toHaveAttribute(
-      "href",
-      "https://discord.gg/rreaAn7JWn",
-    );
-    expect(screen.queryByText("All premium features")).not.toBeInTheDocument();
+  it("shows one compact checkout without the old marketing panels", () => {
+    const {container}=render(<MemoryRouter><Paywall variant="trial_expired"/></MemoryRouter>);
+    expect(container.querySelectorAll("main > section")).toHaveLength(1);
+    expect(screen.getByText("Keep your adventure going.")).toBeInTheDocument();
+    expect(screen.queryByText("A companion that turns your goals into daily quests.")).not.toBeInTheDocument();
+    expect(screen.getByRole("link",{name:"Settings"})).toHaveAttribute("href","/profile");
+    expect(screen.getByRole("link",{name:"Privacy Policy"})).toHaveAttribute("href","/privacy");
+    expect(screen.getByRole("button",{name:"Restore Purchases"})).toBeInTheDocument();
   });
 
-  it("starts the default 14-day trial from the hero button", async () => {
+  it("keeps optional code entry below checkout and expands it without starting a purchase", () => {
+    render(<MemoryRouter><Paywall /></MemoryRouter>);
+    const input = screen.getByLabelText("Offer code");
+    expect(input).not.toBeVisible();
+    const checkout = screen.getByRole("button", { name: /^Start 14-day free trial/i });
+    const toggle = screen.getByText("Have a code? (optional)");
+    expect(checkout.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(input).toBeVisible();
+    expect(screen.getByRole("button", { name: "Apply Code" })).toBeDisabled();
+    expect(mocks.appleSubscription.handlePurchase).not.toHaveBeenCalled();
+  });
+
+  it("starts the default 14-day trial only after explicit subscription checkout", async () => {
     render(
       <MemoryRouter>
         <Paywall />
       </MemoryRouter>,
     );
 
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^14-day free trial$/i })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Start 14-day free trial/i })); });
 
     expect(mocks.appleSubscription.handlePurchase).toHaveBeenCalledWith("cosmiq_premium_yearly", "paywall");
   });
@@ -357,11 +365,11 @@ describe("Paywall creator offer-code eligibility", () => {
     expect(screen.queryByText("Start the trial. Keep the story moving.")).not.toBeInTheDocument();
   });
 
-  it("does not launch duplicate purchases from the hero and checkout buttons", async () => {
+  it("does not launch duplicate purchases when checkout is tapped twice", async () => {
     let finish!: (value: boolean) => void;
     mocks.appleSubscription.handlePurchase.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     render(<MemoryRouter><Paywall /></MemoryRouter>);
-    fireEvent.click(screen.getByRole("button", { name: /^14-day free trial$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Start 14-day free trial/i }));
     fireEvent.click(screen.getByRole("button", { name: /^Start 14-day free trial/i }));
     expect(mocks.appleSubscription.handlePurchase).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /^Start 14-day free trial/i })).toBeDisabled();
@@ -393,6 +401,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "creator123" },
     });
@@ -406,8 +415,8 @@ describe("Paywall creator offer-code eligibility", () => {
     });
     expect(mocks.browserOpen).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith({
-      title: "Creator code applied",
-      description: "Your yearly plan is now discounted to $69.99 for the first year.",
+      title: "Creator code saved",
+      description: "Your code is saved. Redeem it with Apple to confirm eligibility and your final price.",
     });
   });
 
@@ -420,6 +429,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "friend123" },
     });
@@ -445,6 +455,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -476,6 +487,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -504,7 +516,8 @@ describe("Paywall creator offer-code eligibility", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
+      fireEvent.click(screen.getByText("Have a code? (optional)"));
+    fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
         target: { value: "73wjl3eplwx7wa36e6" },
       });
       fireEvent.click(screen.getByRole("button", { name: "Apply Code" }));
@@ -547,6 +560,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "abcdefghijklmnopqr" },
     });
@@ -572,6 +586,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: {
         value: "https://apps.apple.com/redeem?ctx=offercodes&id=6755738842&code=73wjl3eplwx7wa36e6",
@@ -603,6 +618,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -630,7 +646,8 @@ describe("Paywall creator offer-code eligibility", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
+      fireEvent.click(screen.getByText("Have a code? (optional)"));
+    fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
         target: { value: "73wjl3eplwx7wa36e6" },
       });
       fireEvent.click(screen.getByRole("button", { name: "Apply Code" }));
@@ -670,6 +687,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -696,6 +714,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -732,6 +751,7 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
+    fireEvent.click(screen.getByText("Have a code? (optional)"));
     fireEvent.change(screen.getByPlaceholderText("ENTER CODE"), {
       target: { value: "73wjl3eplwx7wa36e6" },
     });
@@ -775,13 +795,14 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("button", { name: /^14-day free trial$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Start 14-day free trial/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /start 14-day free trial/i })).toBeDisabled();
   });
 
   it("does not render when refreshed access is already active", () => {
     mocks.accessStatus = {
       hasAccess: true,
+      hasEntitlement: true,
       loading: false,
     };
 
@@ -801,15 +822,27 @@ describe("Paywall creator offer-code eligibility", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("Your journey is ready to continue.")).toBeInTheDocument();
+    expect(screen.getByText("Keep your adventure going.")).toBeInTheDocument();
     expect(
-      screen.getByText("Subscribe to keep your companion, unlimited quests, campaigns, companion chat, and the full growth path active."),
+      screen.getByText("Your free trial has ended. Your companion, stories, and progress are saved."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /subscribe yearly/i })).toBeInTheDocument();
-    expect(screen.getByText("Continue with Cosmiq")).toBeInTheDocument();
     expect(screen.queryByText("14-day free trial")).not.toBeInTheDocument();
     expect(screen.queryByTestId("paywall-trial-callout")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /start 14-day free trial/i })).not.toBeInTheDocument();
     expect(screen.queryByText("Start the trial. Keep the story moving.")).not.toBeInTheDocument();
   });
+  it('keeps code redemption available in Settings during the automatic trial without showing plans',async()=>{
+    mocks.accessStatus.hasEntitlement=true;
+    render(<MemoryRouter><Paywall codesOnly/></MemoryRouter>);
+    fireEvent.click(screen.getByText('Have a code?'));
+    expect(screen.getByRole('textbox',{name:'Offer code'})).toBeInTheDocument();
+    expect(screen.queryByTestId('paywall-overlay')).not.toBeInTheDocument();
+    expect(screen.queryByText('Choose your plan')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox',{name:'Offer code'}),{target:{value:'FRIEND'}});
+    expect(screen.getByRole('button',{name:'Apply Code'})).toBeEnabled();
+    fireEvent.click(screen.getByRole('button',{name:'Restore Purchases'}));
+    expect(mocks.appleSubscription.handleRestore).toHaveBeenCalledWith('settings_code');
+  });
+
 });

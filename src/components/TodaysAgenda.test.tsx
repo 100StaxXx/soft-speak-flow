@@ -551,6 +551,30 @@ describe("TodaysAgenda quest completion styling", () => {
     expect(getQuestCardShell(container)).toHaveClass("companion-frosted-theme-scope");
   });
 
+  it("cancels completion animation timers when leaving the agenda", () => {
+    vi.useFakeTimers();
+    const schedule = vi.spyOn(window, "setTimeout");
+    const cancel = vi.spyOn(window, "clearTimeout");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    try {
+      const { unmount } = render(
+        <TodaysAgenda tasks={[{ id: "cleanup", task_text: "Finish task", completed: false, xp_reward: 10, scheduled_time: "10:00" }]}
+          selectedDate={new Date("2026-03-27T10:00:00.000Z")} onToggle={vi.fn()} onAddQuest={vi.fn()} completedCount={0} totalCount={1} />,
+        { wrapper: createWrapper(queryClient) },
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "Mark task as complete" }));
+      const animationCall = schedule.mock.calls.findIndex(call => call[1] === 600);
+      expect(animationCall).toBeGreaterThanOrEqual(0);
+      const animationTimer = schedule.mock.results[animationCall].value;
+      unmount();
+      expect(cancel).toHaveBeenCalledWith(animationTimer);
+      act(() => { vi.advanceTimersByTime(601); });
+    } finally {
+      queryClient.clear();
+      schedule.mockRestore();cancel.mockRestore();vi.useRealTimers();
+    }
+  });
+
   it("keeps completed quest text struck through after the completion animation ends", () => {
     vi.useFakeTimers();
 
@@ -778,11 +802,9 @@ describe("TodaysAgenda campaign visibility", () => {
     expect(screen.getByText("Campaigns")).toBeInTheDocument();
     expect(screen.getByText("Fallback Campaign")).toBeInTheDocument();
     expect(screen.getByText("Morning journal")).toBeInTheDocument();
-    expect(screen.getByText("Campaign Ritual - Fallback Campaign")).toBeInTheDocument();
+    expect(screen.getByLabelText("Campaign ritual")).toBeInTheDocument();
     expect(screen.getByText("Morning journal").closest('[data-quest-card-shell="true"]')).toHaveClass(
       "campaign-ritual-card",
-      "border-primary/35",
-      "bg-primary/[0.08]",
     );
     expect(screen.queryByRole("button", { name: "Expand Fallback Campaign rituals" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Collapse Fallback Campaign rituals" })).not.toBeInTheDocument();
@@ -1056,7 +1078,7 @@ describe("TodaysAgenda campaign visibility", () => {
     );
 
     expect(screen.getByText("Morning journal")).toBeInTheDocument();
-    expect(screen.getByText("Campaign Ritual - Fallback Campaign")).toBeInTheDocument();
+    expect(screen.getByLabelText("Campaign ritual")).toBeInTheDocument();
 
     view.rerender(
       <TodaysAgenda
@@ -1096,7 +1118,7 @@ describe("TodaysAgenda campaign visibility", () => {
     expect(screen.getByText("New Campaign")).toBeInTheDocument();
     expect(screen.getByText("Morning journal")).toBeInTheDocument();
     expect(screen.getByText("Evening stretch")).toBeInTheDocument();
-    expect(screen.getByText("Campaign Ritual - New Campaign")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Campaign ritual")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Expand New Campaign rituals" })).not.toBeInTheDocument();
   });
 
@@ -2171,20 +2193,15 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
 
     const pane = screen.getByTestId("scheduled-timeline-pane");
     const mobileRow = within(pane).getByTestId("timeline-row-ritual-title-width-1");
-    const titleRegion = within(mobileRow).getByTestId("mobile-quest-title-region-ritual-title-width-1");
-    const titleRow = within(mobileRow).getByTestId("mobile-quest-title-row-ritual-title-width-1");
     const actions = within(mobileRow).getByTestId("mobile-quest-actions-ritual-title-width-1");
-    const marquee = within(titleRow).getByText(longTitle).parentElement as HTMLElement;
-
-    expect(titleRegion).toHaveClass("min-w-0");
-    expect(titleRow).toHaveClass("flex", "min-w-0", "w-full");
-    expect(marquee).toHaveClass("min-w-0", "w-full", "flex-1");
-    expect(actions).toHaveClass("min-w-max", "gap-1.5");
+    const detail = within(mobileRow).getByRole("button", { name: `Show quest details for ${longTitle}` });
+    expect(detail).toHaveClass("scheduled-quest-open");
+    expect(within(detail).getByText(longTitle)).toHaveClass("scheduled-quest-title");
+    expect(actions).toHaveClass("scheduled-quest-actions");
     expect(within(actions).getByRole("button", { name: "Quest actions" })).toBeInTheDocument();
-    expect(within(actions).getByRole("button", { name: `Show quest details for ${longTitle}` })).toBeInTheDocument();
-    expect(within(actions).getByText("+14")).toBeInTheDocument();
-    expect(within(actions).getAllByRole("button")).toHaveLength(2);
-    expect(within(titleRegion).getByText("Campaign Ritual - Master UGC content creation")).toBeInTheDocument();
+    expect(within(detail).getByText("~14")).toBeInTheDocument();
+    expect(within(actions).getAllByRole("button")).toHaveLength(1);
+    expect(within(mobileRow).queryByText("Campaign Ritual - Master UGC content creation")).not.toBeInTheDocument();
   });
 
   it("opens full scheduled quest details from the mobile chevron", async () => {
@@ -2258,7 +2275,7 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
     expect(within(drawer).getByText("Quest details")).toBeInTheDocument();
     expect(within(drawer).getByText("9:00 AM")).toBeInTheDocument();
     expect(within(drawer).getByText("45 min")).toBeInTheDocument();
-    expect(within(drawer).getByText("+30 XP")).toBeInTheDocument();
+    expect(within(drawer).getByText("~30 XP")).toBeInTheDocument();
     expect(within(drawer).getByText("Main quest")).toBeInTheDocument();
     expect(within(drawer).getByText("Read chapter one and capture three takeaways.")).toBeInTheDocument();
     expect(within(drawer).getByText("Write three takeaways")).toBeInTheDocument();
@@ -2593,7 +2610,44 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
       { wrapper: createWrapper(queryClient) },
     );
 
-    expect(screen.getAllByText(/Overlaps:/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("img", { name: "Overlaps 1 scheduled item" })).toHaveLength(2);
+  });
+
+  it("keeps an accessible warning on the shortest mobile quest cards", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<TodaysAgenda layoutMode="mobile" tasks={[
+      { id: "short-one", task_text: "Read", scheduled_time: "09:00", estimated_duration: 5, completed: false, xp_reward: 10 },
+      { id: "short-two", task_text: "Stretch", scheduled_time: "09:00", estimated_duration: 5, completed: false, xp_reward: 10 },
+    ]} selectedDate={new Date("2026-10-05T12:00:00")} onToggle={vi.fn()} onAddQuest={vi.fn()} completedCount={0} totalCount={2} />,
+    { wrapper: createWrapper(queryClient) });
+    const row = screen.getByTestId("timeline-row-short-one");
+    expect(row).toHaveAttribute("data-timeline-compact", "true");
+    expect(within(row).getByRole("img", { name: "Overlaps 1 scheduled item" })).toBeInTheDocument();
+  });
+
+  it("stacks short back-to-back rituals in one lane and keeps detail actions usable", () => {
+    const onEditQuest=vi.fn();
+    const tasks=[
+      { id: "stretch", task_text: "Daily Stretching", scheduled_time: "07:30", estimated_duration: 15, completed: false, xp_reward: 20, habit_source_id: "habit-stretch" },
+      { id: "run", task_text: "Weekly Long Runs", scheduled_time: "07:45", estimated_duration: 60, completed: false, xp_reward: 20, habit_source_id: "habit-run" },
+    ];
+    render(<TodaysAgenda layoutMode="mobile" tasks={tasks} selectedDate={new Date("2026-10-04T12:00:00")} onToggle={vi.fn()} onAddQuest={vi.fn()} completedCount={0} totalCount={2} onEditQuest={onEditQuest} />,
+      { wrapper: createWrapper(new QueryClient({defaultOptions:{queries:{retry:false}}})) });
+    const first=screen.getByTestId("timeline-row-stretch"), second=screen.getByTestId("timeline-row-run");
+    expect(first).toHaveAttribute("data-timeline-lane", "0");
+    expect(second).toHaveAttribute("data-timeline-lane", "0");
+    for (const row of [first,second]) {
+      expect(row).toHaveAttribute("data-timeline-lane-count", "1");
+      expect(row).toHaveAttribute("data-timeline-overlap", "0");
+      expect(row).toHaveStyle({overflow:"hidden"});
+      expect(within(row).getByRole("checkbox")).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("img",{name:/Overlaps/})).not.toBeInTheDocument();
+    fireEvent.click(within(second).getByRole("button",{name:"Show quest details for Weekly Long Runs"}));
+    fireEvent.click(screen.getByRole("button",{name:"Edit quest"}));
+    expect(onEditQuest).toHaveBeenCalledExactlyOnceWith(tasks[1]);
+    expect(tasks.map(task=>task.scheduled_time)).toEqual(["07:30","07:45"]);
+    expect(tasks.map(task=>task.estimated_duration)).toEqual([15,60]);
   });
 
   it("keeps scheduled row order stable during drag preview updates", () => {
@@ -2900,7 +2954,7 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
       { wrapper: createWrapper(queryClient) },
     );
 
-    expect(screen.getByTestId("timeline-row-task-scheduled-1")).toHaveStyle({ minHeight: "120px" });
+    expect(screen.getByTestId("timeline-row-task-scheduled-1")).toHaveStyle({ minHeight: "104px" });
     expect(screen.getByTestId("timeline-row-task-scheduled-2")).toHaveStyle({ minHeight: "60px" });
     expect(screen.getByTestId("timeline-row-task-scheduled-3")).toHaveStyle({ minHeight: "60px" });
   });
@@ -3901,7 +3955,7 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
     const onViewQuest = vi.fn(); const onToggle = vi.fn();
     render(<TodaysAgenda tasks={[task]} selectedDate={new Date("2026-09-24T12:00:00")} onToggle={onToggle} onAddQuest={vi.fn()} completedCount={0} totalCount={1} onViewQuest={onViewQuest} />,
       { wrapper: createWrapper(new QueryClient({ defaultOptions: { queries: { retry: false } } })) });
-    fireEvent.click(screen.getByRole("button", { name: "View Read summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show quest details for Read" }));
     expect(onViewQuest).toHaveBeenCalledWith(task);
     expect(onToggle).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("checkbox"));
@@ -4046,20 +4100,20 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
     const row = screen.getByTestId("timeline-row-task-scheduled-1");
     const shell = getQuestCardShell(row);
 
-    expect(Number(wrapper.getAttribute("data-duration-height-px"))).toBeCloseTo(52);
-    expect(wrapper).toHaveStyle({ height: "52px" });
+    expect(Number(wrapper.getAttribute("data-duration-height-px"))).toBeCloseTo(64);
+    expect(wrapper).toHaveStyle({ height: "64px" });
     expect(row).toHaveStyle({ overflow: "hidden" });
     expect(row).toHaveAttribute("data-timeline-compact", "true");
     expect(shell).toHaveAttribute("data-compact-timeline-card", "true");
     const detailToggle = within(row).getByTestId("mobile-quest-detail-toggle-task-scheduled-1");
     expect(detailToggle).toHaveAttribute("data-interactive", "true");
-    expect(detailToggle).toHaveAttribute("data-tap-control", "true");
+    expect(detailToggle).toHaveAttribute("data-drag-handle", "reschedule");
 
     fireEvent.click(detailToggle);
 
     expect(await screen.findByTestId("mobile-scheduled-quest-detail-drawer-task-scheduled-1")).toBeInTheDocument();
     expect(screen.getByText("Do not expand inside the grid")).toBeInTheDocument();
-    expect(wrapper).toHaveStyle({ height: "52px" });
+    expect(wrapper).toHaveStyle({ height: "64px" });
     expect(row).toHaveStyle({ overflow: "hidden" });
   });
 
@@ -4100,12 +4154,12 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
 
     expect(within(row).getByText("Daily ritual")).toBeInTheDocument();
     expect(within(row).getByText("7:00 AM")).toBeInTheDocument();
-    expect(within(row).getByText("+20")).toBeInTheDocument();
+    expect(within(row).getByText("~20")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "Quest actions" })).toBeInTheDocument();
     expect(within(row).queryByText("Campaign Ritual - Compact Campaign")).not.toBeInTheDocument();
   });
 
-  it("keeps 60-minute scheduled quest rows non-compact", () => {
+  it("also bounds 60-minute mobile cards instead of inserting an overflowing inbox card", () => {
     const queryClient = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -4140,9 +4194,9 @@ describe("TodaysAgenda scheduled timeline behavior", () => {
 
     expect(Number(wrapper.getAttribute("data-duration-height-px"))).toBeCloseTo(72);
     expect(wrapper).toHaveStyle({ height: "72px" });
-    expect(row.style.overflow).toBe("");
-    expect(row).not.toHaveAttribute("data-timeline-compact");
-    expect(shell).not.toHaveAttribute("data-compact-timeline-card");
+    expect(row.style.overflow).toBe("hidden");
+    expect(row).toHaveAttribute("data-timeline-compact", "true");
+    expect(shell).toHaveAttribute("data-compact-timeline-card", "true");
   });
 
   it("places overlapping timed quests into separate lanes", () => {
@@ -4511,5 +4565,23 @@ describe("TodaysAgenda external calendar overlay", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "2 connected" }));
     expect(onManageCalendars).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("TodaysAgenda migrated recurring quests", () => {
+  it("uses the ordinary quest card for a class with its real duration", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onViewQuest = vi.fn();
+    render(<TodaysAgenda calendarOnly compactCalendar layoutMode="mobile"
+      tasks={[{ id: "class", task_text: "Class", scheduled_time: "08:00", estimated_duration: 180,
+        completed: false, xp_reward: 10, difficulty: "easy", is_main_quest: false }]}
+      selectedDate={new Date(2026, 9, 26)} onToggle={vi.fn()} onAddQuest={vi.fn()}
+      onViewQuest={onViewQuest} completedCount={0} totalCount={1}
+      />, { wrapper: createWrapper(client) });
+    const grid = screen.getByTestId("journeys-day-grid");
+    expect(screen.queryByText(/Time already booked/)).not.toBeInTheDocument();
+    fireEvent.click(within(grid).getByRole("button", { name: "Show quest details for Class" }));
+    expect(onViewQuest).toHaveBeenCalledOnce();
   });
 });

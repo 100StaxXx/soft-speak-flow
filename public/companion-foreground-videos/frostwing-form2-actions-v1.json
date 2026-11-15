@@ -1,0 +1,49 @@
+{
+  "fps": 24,
+  "frameCount": 919,
+  "duration": 38.291666666666664,
+  "segments": [
+    {
+      "id": "idle_greet",
+      "startFrame": 0,
+      "endFrame": 96,
+      "guardEndFrame": 120
+    },
+    {
+      "id": "idle_look",
+      "startFrame": 121,
+      "endFrame": 217,
+      "guardEndFrame": 241
+    },
+    {
+      "id": "body",
+      "startFrame": 242,
+      "endFrame": 362,
+      "guardEndFrame": 386
+    },
+    {
+      "id": "idle_breathe",
+      "startFrame": 387,
+      "endFrame": 483,
+      "guardEndFrame": 507
+    },
+    {
+      "id": "mind",
+      "startFrame": 508,
+      "endFrame": 628,
+      "guardEndFrame": 652
+    },
+    {
+      "id": "idle_rest",
+      "startFrame": 653,
+      "endFrame": 749,
+      "guardEndFrame": 773
+    },
+    {
+      "id": "soul",
+      "startFrame": 774,
+      "endFrame": 894,
+      "guardEndFrame": 918
+    }
+  ]
+}

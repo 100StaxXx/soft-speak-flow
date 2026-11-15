@@ -22,7 +22,8 @@ export const useDailyTasks = (selectedDate?: Date, options: DailyTasksOptions = 
   const { 
     addTask, 
     toggleTask, 
-    deleteTask, 
+    deleteTask,
+    deleteQuestSeries, 
     setMainQuest,
     updateTask,
     reorderTasks,
@@ -46,6 +47,7 @@ export const useDailyTasks = (selectedDate?: Date, options: DailyTasksOptions = 
     addTask,
     toggleTask,
     deleteTask,
+    deleteQuestSeries,
     setMainQuest,
     updateTask,
     reorderTasks,

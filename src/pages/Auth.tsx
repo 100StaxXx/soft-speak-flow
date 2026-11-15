@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { exchangeAppleIdentityToken } from "@/utils/appleSignInExchange";
+import { getErrorStatus } from "@/utils/networkErrors";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
@@ -123,7 +124,15 @@ const getErrorMessage = (error: unknown): string => {
 
 const getAppleErrorDescription = (error: unknown): string => {
   const message = getErrorMessage(error);
-  const normalized = message.toLowerCase();
+  const normalized = message.trim().toLowerCase();
+
+  // The SDK can stringify a 502/503/504 Response as "{}". Use its status
+  // instead of displaying an empty object or blaming the user's connection.
+  const status = getErrorStatus(error);
+  if (status !== null && status >= 500) return APPLE_AUTH_TEMPORARY_OUTAGE_MESSAGE;
+  if (!normalized || normalized === "{}" || normalized === "unknown error") {
+    return "Apple Sign-In couldn't complete. Please try again. Your account has not been deleted.";
+  }
 
   if (normalized.includes("apple_email_missing")) {
     return "Apple did not share an email for this account. Remove Cosmiq from Sign in with Apple settings, then try again.";
@@ -828,7 +837,7 @@ const Auth = () => {
 
       toast({
         title: "Check your email",
-        description: "We've sent you a password reset link",
+        description: "If an account uses this email, you’ll receive a password reset link. Check your spam folder too.",
       });
       setInlineError(null);
       setIsForgotPassword(false);
@@ -1035,11 +1044,11 @@ const Auth = () => {
     }
   };
 
-  const fieldLabelClassName = "text-[0.68rem] font-semibold uppercase tracking-[0.28em] text-white/[0.5]";
+  const fieldLabelClassName = "text-xs font-semibold tracking-[0.08em] text-amber-100/80";
   const fieldInputClassName =
-    "h-[3.35rem] rounded-[1.15rem] border border-[#2a1a49] bg-[#12091f] px-5 text-[0.98rem] font-medium text-white shadow-[0_0_0_1px_rgba(255,255,255,0.01),0_10px_28px_rgba(5,2,16,0.45),inset_0_1px_0_rgba(255,255,255,0.03)] placeholder:text-white/[0.34] focus-visible:border-[#4b2c7e] focus-visible:ring-[3px] focus-visible:ring-[#b86dff]/15 focus-visible:ring-offset-0";
+    "h-14 rounded-2xl border border-amber-100/15 bg-slate-950/35 px-4 text-base font-medium text-white shadow-inner placeholder:text-white/35 focus-visible:border-amber-200/60 focus-visible:ring-2 focus-visible:ring-amber-200/20 focus-visible:ring-offset-0";
   const passwordToggleButtonClassName =
-    "absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-white/[0.58] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b86dff]/35";
+    "absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-white/[0.58] transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200/50";
   const passwordInputClassName = `${fieldInputClassName} pr-14`;
   const switchMode = () => {
     setInlineError(null);
@@ -1073,16 +1082,22 @@ const Auth = () => {
 
   return (
     <div className="relative min-h-[100svh] overflow-x-hidden bg-[#090311] text-pure-white">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_82%,rgba(179,92,255,0.16),transparent_28%),radial-gradient(circle_at_50%_18%,rgba(39,18,71,0.3),transparent_38%),linear-gradient(180deg,#090311_0%,#0a0314_38%,#09020f_100%)]" />
-      <div className="absolute inset-x-0 bottom-0 -z-10 h-[30vh] bg-[radial-gradient(circle_at_50%_100%,rgba(209,100,255,0.12),transparent_52%)]" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_15%_10%,rgba(115,89,169,0.26),transparent_50%),radial-gradient(ellipse_at_90%_70%,rgba(35,106,119,0.2),transparent_50%),linear-gradient(160deg,#100d22,#08151d)]" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_at_50%_0%,rgba(237,209,142,0.14),transparent_65%)]" />
       <section
         id="auth-form"
-        className="relative flex min-h-[100svh] items-start justify-center px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top)+1rem)] sm:items-center sm:pb-[max(2rem,env(safe-area-inset-bottom))] sm:pt-[max(4.5rem,env(safe-area-inset-top)+2.75rem)]"
+        className="relative flex min-h-[100svh] items-start justify-center px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] sm:items-center sm:py-12"
       >
-        <div className="relative z-10 w-full max-w-[20.5rem] py-2 sm:max-w-[21.75rem] sm:py-4">
-          <h1 className="sr-only">
-            {isForgotPassword ? "Reset password" : isLogin ? "Sign in" : "Create account"}
-          </h1>
+        <div className="relative z-10 w-full max-w-md rounded-[2rem] border border-amber-100/20 bg-gradient-to-br from-white/[0.08] via-slate-900/60 to-teal-950/30 p-5 shadow-[0_24px_80px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,238,190,0.12)] backdrop-blur-xl sm:p-8">
+          <header className="mb-7 text-center">
+            <p className="mb-3 text-[0.65rem] font-semibold tracking-[0.35em] text-amber-200/75">COSMIQ</p>
+            <h1 className="font-quote text-3xl leading-tight text-amber-100 sm:text-4xl">
+              {isForgotPassword ? "Find your way back" : isLogin ? "Your story continues" : "Your story starts here"}
+            </h1>
+            <p className="mt-3 text-sm leading-6 text-slate-300">
+              {isForgotPassword ? "Let’s get you signed in again." : isLogin ? "Your guide, companion, and next chapter await." : "A little progress. A world of possibility."}
+            </p>
+          </header>
 
           <div className="space-y-4 sm:space-y-5">
             {isForgotPassword ? (
@@ -1113,7 +1128,7 @@ const Auth = () => {
                 </div>
                 <Button
                   type="submit"
-                  className="h-[3.35rem] w-full rounded-[1.1rem] bg-gradient-to-r from-[#b254ea] via-[#c45ff3] to-[#df67dc] text-[0.98rem] font-semibold text-pure-white shadow-[0_20px_38px_rgba(143,54,224,0.34)] hover:brightness-105"
+                  className="min-h-14 w-full rounded-full border border-amber-100/50 bg-gradient-to-r from-amber-100 via-[#f5df9e] to-[#ebc779] px-4 py-3 text-base font-semibold text-[#292034] shadow-[0_8px_28px_rgba(226,190,111,0.18)] hover:brightness-105"
                   disabled={loading}
                 >
                   {loading ? "Sending..." : "Send Reset Link"}
@@ -1216,15 +1231,8 @@ const Auth = () => {
                     </div>
                   </div>
                 )}
-                <Button
-                  type="submit"
-                  className="h-[3.35rem] w-full rounded-[1.1rem] bg-gradient-to-r from-[#b254ea] via-[#c45ff3] to-[#df67dc] text-[0.98rem] font-semibold text-pure-white shadow-[0_22px_42px_rgba(148,58,230,0.38)] hover:brightness-105"
-                  disabled={loading}
-                >
-                  {loading ? "Loading..." : isLogin ? "Sign In" : "Get Started"}
-                </Button>
                 {!isLogin && (
-                  <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl px-1 py-1 text-xs leading-5 text-white/[0.66]">
+                  <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl px-1 py-1 text-xs leading-5 text-slate-300">
                     <input
                       type="checkbox"
                       checked={signupConsent}
@@ -1233,7 +1241,7 @@ const Auth = () => {
                         setSignupConsent(event.target.checked);
                       }}
                       required
-                      className="mt-0.5 h-5 w-5 shrink-0 accent-[#c45ff3]"
+                      className="mt-0.5 h-5 w-5 shrink-0 accent-[#ebc779]"
                     />
                     <span>
                       I agree to Cosmiq&apos;s{" "}
@@ -1243,6 +1251,13 @@ const Auth = () => {
                     </span>
                   </label>
                 )}
+                <Button
+                  type="submit"
+                  className="min-h-14 w-full rounded-full border border-amber-100/50 bg-gradient-to-r from-amber-100 via-[#f5df9e] to-[#ebc779] px-4 py-3 text-base font-semibold text-[#292034] shadow-[0_8px_28px_rgba(226,190,111,0.18)] hover:brightness-105"
+                  disabled={loading}
+                >
+                  {loading ? "Loading..." : isLogin ? "Sign In" : "Get Started"}
+                </Button>
               </form>
             )}
 
@@ -1263,13 +1278,13 @@ const Auth = () => {
                   type="button"
                   onClick={() => handleOAuthSignIn('apple')}
                   disabled={loading || oauthLoading !== null}
-                  className="h-[3.15rem] w-full rounded-[1rem] bg-white text-[0.98rem] font-semibold text-black shadow-[0_16px_30px_rgba(0,0,0,0.26)] hover:bg-white/95"
+                  className="min-h-[3.15rem] h-auto w-full whitespace-normal rounded-[1rem] bg-white px-3 py-3 text-[0.98rem] font-semibold text-black shadow-[0_16px_30px_rgba(0,0,0,0.26)] hover:bg-white/95"
                 >
                   {oauthLoading === 'apple' ? (
                     <div className="animate-spin h-5 w-5 border-2 border-black/20 border-t-black rounded-full" />
                   ) : (
                     <>
-                      <svg className="h-[1.05rem] w-[1.05rem]" viewBox="0 0 24 24" fill="currentColor">
+                      <svg className="h-[1.05rem] w-[1.05rem] shrink-0" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
                       </svg>
                       {isLogin ? 'Sign in with Apple' : 'Sign up with Apple'}
@@ -1282,7 +1297,7 @@ const Auth = () => {
             {inlineError ? (
               <div
                 role="alert"
-                className="rounded-[1.35rem] bg-[#ea5d57] px-5 py-5 shadow-[0_22px_46px_rgba(60,8,16,0.34)]"
+                className="rounded-2xl border border-rose-300/30 bg-rose-950/40 px-4 py-4"
               >
                 <p className="text-[0.95rem] font-semibold text-pure-white">Error</p>
                 <p className="mt-1 text-sm leading-6 text-pure-white/[0.88]">{inlineError}</p>

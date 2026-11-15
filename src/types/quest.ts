@@ -1,3 +1,5 @@
+import type { QuestCreditFields } from "@/components/calendar/QuestCredit";
+
 /**
  * Shared types for Quest/Task system
  * Centralizes task type definitions to ensure consistency across calendar and task components
@@ -23,7 +25,7 @@ export interface CalendarMilestone {
 /**
  * Base task interface with fields commonly needed across calendar components
  */
-export interface CalendarTask {
+export interface CalendarTask extends QuestCreditFields {
   id: string;
   task_text: string;
   task_date: string;

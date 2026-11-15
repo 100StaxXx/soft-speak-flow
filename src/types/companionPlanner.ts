@@ -150,6 +150,7 @@ export interface CompanionPlannerSessionState {
 }
 
 export interface PlannerContextTask {
+  confirmedSkip?: boolean;
   id: string;
   title: string;
   taskDate: string | null;
@@ -249,7 +250,14 @@ export interface PlannerPriorityScore {
   suggestedTime?: string | null;
 }
 
+export interface AgendaPlanPreview {
+  date: string;
+  history: {role: 'user' | 'assistant'; content: string}[];
+  plan: import('../../supabase/functions/cosmiq-quest-planner/planning').PlanningReply;
+}
+
 export interface CompanionPlannerLaunchIntent {
+  agendaPreview?: AgendaPlanPreview;
   id: string;
   message: string;
   starterIntent: CompanionPlannerStarterIntent;

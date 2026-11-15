@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   maxParticles: 24,
   isBackgrounded: false,
   prefersReducedMotion: false,
+  isLowPowerMode: false,
   currentDateReady: true,
   reportWallpaperRenderError: vi.fn(),
   wallpaper: null as null | {
@@ -40,7 +41,7 @@ vi.mock("@/hooks/useMotionProfile", () => ({
     },
     signals: {
       prefersReducedMotion: mocks.prefersReducedMotion,
-      isLowPowerMode: false,
+      isLowPowerMode: mocks.isLowPowerMode,
       isBackgrounded: mocks.isBackgrounded,
     },
   }),
@@ -87,6 +88,8 @@ describe("CinematicPageBackground", () => {
     mocks.maxParticles = 24;
     mocks.isBackgrounded = false;
     mocks.prefersReducedMotion = false;
+    mocks.isLowPowerMode = false;
+    vi.stubGlobal("Capacitor", undefined);
     mocks.currentDateReady = true;
     mocks.wallpaper = null;
     mocks.reportWallpaperRenderError.mockReset();
@@ -94,6 +97,51 @@ describe("CinematicPageBackground", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const nativeIOS = () => {
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => "ios" });
+    mocks.allowBackgroundAnimation = false;
+    mocks.allowParallax = false;
+    mocks.maxParticles = 8;
+    mocks.wallpaper = {
+      source: "remote", imageUrl: "/habitats/nature.webp",
+      background: { src: "/habitats/nature.webp", src2x: "/habitats/nature.webp" },
+      mobileObjectPosition: "50% 50%", desktopObjectPosition: "50% 50%",
+    };
+  };
+
+  it("animates the companion wallpaper on native iOS without enabling parallax", () => {
+    nativeIOS();
+    render(<CinematicPageBackground preset="companion" />);
+    expect(screen.getByTestId("cinematic-background")).toHaveAttribute("data-cinematic-motion", "animated");
+    expect(screen.getByTestId("cinematic-background")).toHaveAttribute("data-cinematic-parallax", "disabled");
+    expect(screen.getByTestId("cinematic-wallpaper-layer")).toHaveClass("cinematic-companion-drift");
+    expect(screen.getByTestId("cinematic-wallpaper-layer")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("cinematic-background").querySelectorAll('[data-cinematic-stars] > .bg-white')).toHaveLength(8);
+  });
+
+  it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("pauses native companion scenery for %s", (signal) => {
+    nativeIOS();
+    mocks[signal] = true;
+    render(<CinematicPageBackground preset="companion" />);
+    expect(screen.getByTestId("cinematic-wallpaper-layer")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("cinematic-background")).toHaveAttribute("data-cinematic-motion", "static");
+  });
+
+  it("keeps other native page presets static", () => {
+    nativeIOS();
+    render(<CinematicPageBackground preset="quests" />);
+    expect(screen.getByTestId("cinematic-background")).toHaveAttribute("data-cinematic-motion", "static");
+    expect(screen.getByTestId("cinematic-wallpaper-layer")).not.toHaveClass("cinematic-companion-drift");
+  });
+
+  it("pauses the wallpaper when its main tab is inactive", () => {
+    nativeIOS();
+    mocks.isTabActive = false;
+    render(<CinematicPageBackground preset="companion" />);
+    expect(screen.getByTestId("cinematic-wallpaper-layer")).toHaveAttribute("data-active", "false");
   });
 
   it.each([

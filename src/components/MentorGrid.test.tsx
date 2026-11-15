@@ -1,6 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MentorGrid } from "./MentorGrid";
+import { MentorResult } from './MentorResult';
+import { ACTIVE_MENTOR_SLUGS } from '@/lib/mentorRoster';
+import { getGuideIntro } from '@/utils/guideIntro';
 
 vi.mock("@/components/MentorAvatar", () => ({
   MentorAvatar: ({ mentorName }: { mentorName: string }) => (
@@ -63,11 +66,12 @@ describe("MentorGrid", () => {
 
     expect(screen.getByTestId("mentor-grid-root")).toHaveAttribute("data-appearance", "onboarding");
     fireEvent.click(screen.getByText("The Sage"));
-    expect(screen.getByText("Guide Preview")).toBeInTheDocument();
+    expect(screen.queryByText("Guide Preview")).not.toBeInTheDocument();
+    expect(screen.getByTestId("guide-introduction")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /choose the sage/i })).toBeInTheDocument();
     expect(screen.getByTestId("mentor-preview-content")).toHaveAttribute(
       "data-bottom-padding",
-      "calc(env(safe-area-inset-bottom, 0px) + 2rem)",
+      "calc(env(safe-area-inset-bottom, 0px) + 4rem)",
     );
   });
 
@@ -87,4 +91,36 @@ describe("MentorGrid", () => {
       "calc(var(--bottom-nav-runtime-offset, var(--bottom-nav-safe-offset)) + 2rem)",
     );
   });
+});
+
+it('opens story guide cards using an accessible button and preserves navigation clearance',()=>{
+ render(<MentorGrid mentors={mentors} appearance="story" onSelectMentor={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Meet The Sage'}));
+ expect(screen.getByRole('button',{name:/choose the sage/i})).toBeInTheDocument();
+ expect(screen.getByTestId('mentor-preview-content')).toHaveAttribute('data-bottom-padding','calc(var(--bottom-nav-runtime-offset, var(--bottom-nav-safe-offset)) + 2rem)');
+});
+
+
+it.each(ACTIVE_MENTOR_SLUGS)('keeps %s consistent from questionnaire match through browsing and choosing', slug => {
+  const mentor = { ...mentors[0], id: slug, slug, name: slug };
+  const intro = getGuideIntro(slug);
+  const confirm = vi.fn(), browse = vi.fn(), select = vi.fn();
+  const match = render(<MentorResult mentor={mentor} appearance="onboarding"
+    explanation={{title: '', subtitle: '', paragraph: '', bullets: []}}
+    onConfirm={confirm} onSeeAll={browse} />);
+  expect(screen.getByText(intro.line)).toBeInTheDocument();
+  intro.helps.forEach(help => expect(screen.getByText(help)).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', {name: `Choose ${slug}`}));
+  expect(confirm).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', {name: 'See All Guides'}));
+  expect(browse).toHaveBeenCalledOnce(); match.unmount();
+  render(<MentorGrid mentors={[mentor]} appearance="onboarding" onSelectMentor={select} />);
+  fireEvent.click(screen.getByRole('button', {name: `Meet ${slug}`}));
+  expect(screen.getByText(intro.line)).toBeInTheDocument();
+  intro.helps.forEach(help => expect(screen.getByText(help)).toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button', {name: 'Back to guide grid'}));
+  expect(screen.queryByTestId('guide-introduction')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', {name: `Meet ${slug}`}));
+  fireEvent.click(screen.getByRole('button', {name: `Choose ${slug}`}));
+  expect(select).toHaveBeenCalledExactlyOnceWith(mentor.id);
 });

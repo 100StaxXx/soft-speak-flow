@@ -1,3 +1,11 @@
+import { defeatedResult } from './gameLifecycle';
+import { ENERGY_ENEMY_TEMPO } from './arcadePacing';
+import { FinishRunButton } from './FinishRunButton';
+import { roundDuration } from './roundDuration';
+import { gradeRound } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { useSimulationState } from './gameLifecycle';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Heart, Shield, Zap, Clock, Star, ChevronLeft, ChevronRight, Crosshair } from 'lucide-react';
@@ -21,7 +29,7 @@ interface EnergyBeamGameProps {
   compact?: boolean;
 }
 
-// ENDLESS mode config - no timer, no wave cap
+// Difficulty configuration for endless waves
 const DIFFICULTY_CONFIG = {
   beginner: {
     startLives: 5,
@@ -80,13 +88,6 @@ const DIFFICULTY_CONFIG = {
   },
 };
 
-const SESSION_WAVE_TARGET: Record<ArcadeDifficulty, number> = {
-  beginner: 3,
-  easy: 3,
-  medium: 3,
-  hard: 4,
-  master: 4,
-};
 
 // Enemy types
 type EnemyType = 'scout' | 'fighter' | 'cruiser' | 'boss';
@@ -102,6 +103,7 @@ interface Enemy {
   isDiving: boolean;
   diveStartX: number;
   divePhase: number;
+  diveWarning?: number;
   formationX: number;
   formationY: number;
 }
@@ -158,45 +160,7 @@ const ENEMY_CONFIG: Record<EnemyType, { hp: number; points: number; color: strin
 };
 
 // Starfield background
-const StarfieldBackground = memo(() => {
-  const stars = useMemo(() => 
-    Array.from({ length: 60 }, (_, i) => ({
-      id: i,
-      x: Math.random() * 100,
-      y: Math.random() * 100,
-      size: Math.random() * 2 + 1,
-      speed: Math.random() * 2 + 1,
-      opacity: Math.random() * 0.5 + 0.3,
-    })), []
-  );
-  
-  return (
-    <div className="absolute inset-0 overflow-hidden bg-gradient-to-b from-slate-950 via-indigo-950 to-slate-950">
-      {stars.map(star => (
-        <motion.div
-          key={star.id}
-          className="absolute rounded-full bg-white"
-          style={{
-            left: `${star.x}%`,
-            width: star.size,
-            height: star.size,
-            opacity: star.opacity,
-          }}
-          animate={{
-            top: ['0%', '100%'],
-          }}
-          transition={{
-            duration: 8 / star.speed,
-            repeat: Infinity,
-            ease: 'linear',
-            delay: (star.y / 100) * (8 / star.speed),
-          }}
-        />
-      ))}
-    </div>
-  );
-});
-StarfieldBackground.displayName = 'StarfieldBackground';
+
 
 // Player ship component
 const PlayerShip = memo(({ x, hasShield, isInvulnerable }: { x: number; hasShield: boolean; isInvulnerable: boolean }) => (
@@ -314,6 +278,7 @@ const EnemySprite = memo(({ enemy }: { enemy: Enemy }) => {
         )}
       </svg>
       
+      {(enemy.diveWarning ?? 0) > 0 && <span aria-hidden="true" className="absolute -inset-2 rounded-full border-2 border-amber-200 shadow-[0_0_12px_#fbbf24]" />}
       {/* HP bar for multi-hit enemies */}
       {enemy.maxHp > 1 && (
         <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-8 h-1 bg-slate-800 rounded-full overflow-hidden">
@@ -607,13 +572,14 @@ const generateEnemies = (wave: number, config: typeof DIFFICULTY_CONFIG['easy'])
   return enemies;
 };
 
-export function EnergyBeamGame({
+function EnergyBeamGameContent({
   companionStats: _companionStats,
   onComplete,
   onDamage,
   tierAttackDamage = 15,
   difficulty = 'medium',
   questIntervalScale: _questIntervalScale = 1,
+  maxTimer,
   isPractice = false,
   compact = false,
 }: EnergyBeamGameProps) {
@@ -622,14 +588,14 @@ export function EnergyBeamGame({
   const { registerTimeout, registerInterval, clearTimer } = useTimerRegistry();
   const config = DIFFICULTY_CONFIG[difficulty];
   
-  // Game state - NO TIMER
-  const [gameState, setGameState] = useState<'countdown' | 'playing' | 'paused' | 'wave-transition' | 'complete'>('countdown');
-  const [countdown, setCountdown] = useState(3);
+  // Game state
+  const [gameState, setGameState] = useGameState<'countdown' | 'playing' | 'paused' | 'wave-transition' | 'complete'>('countdown');
   const [score, setScore] = useState(0);
   const [wave, setWave] = useState(1);
   const [lives, setLives] = useState(config.startLives);
-  const [secondWinds, setSecondWinds] = useState(0);
   
+  useRoundTimer(gameState, () => setGameState('complete'), maxTimer, isPractice);
+
   // Player state
   const [playerX, setPlayerX] = useState(50);
   const [hasShield, setHasShield] = useState(false);
@@ -639,9 +605,9 @@ export function EnergyBeamGame({
   const [isInvulnerable, setIsInvulnerable] = useState(false);
   
   // Game objects
-  const [enemies, setEnemies] = useState<Enemy[]>([]);
-  const [projectiles, setProjectiles] = useState<Projectile[]>([]);
-  const [powerUps, setPowerUps] = useState<PowerUp[]>([]);
+  const [enemies, setEnemies] = useSimulationState<Enemy[]>(() => generateEnemies(1, config));
+  const [projectiles, setProjectiles] = useSimulationState<Projectile[]>([]);
+  const [powerUps, setPowerUps] = useSimulationState<PowerUp[]>([]);
   const [explosions, setExplosions] = useState<Explosion[]>([]);
   const [scorePopups, setScorePopups] = useState<ScorePopup[]>([]);
   const [collectEffects, setCollectEffects] = useState<CollectEffect[]>([]);
@@ -665,7 +631,7 @@ export function EnergyBeamGame({
   const hasShieldRef = useRef(hasShield);
   const isSlowMoRef = useRef(isSlowMo);
   const isInvulnerableRef = useRef(isInvulnerable);
-  const secondWindingRef = useRef(false);
+  const defeatedRef = useRef(false);
   const currentConfigRef = useRef({
     enemySpeed: config.enemySpeed,
     diveChance: config.diveChance,
@@ -684,9 +650,9 @@ export function EnergyBeamGame({
   
   // Current wave difficulty (scales with wave)
   const currentConfig = useMemo(() => ({
-    enemySpeed: config.enemySpeed + (wave - 1) * config.speedIncreasePerWave,
-    diveChance: config.diveChance + (wave - 1) * config.diveIncreasePerWave,
-    enemyFireRate: config.enemyFireRate + (wave - 1) * 0.001,
+    enemySpeed: (config.enemySpeed + Math.min(5, wave - 1) * config.speedIncreasePerWave * 0.5) * 0.7,
+    diveChance: (config.diveChance + Math.min(5, wave - 1) * config.diveIncreasePerWave * 0.5) * 0.7,
+    enemyFireRate: config.enemyFireRate + Math.min(5, wave - 1) * 0.0005,
     powerUpChance: config.powerUpChance,
   }), [config, wave]);
 
@@ -726,59 +692,17 @@ export function EnergyBeamGame({
     currentConfigRef.current = currentConfig;
   }, [currentConfig]);
 
-  const sessionWaveTarget = isPractice ? 2 : SESSION_WAVE_TARGET[difficulty];
 
-  const triggerSecondWind = useCallback(() => {
-    if (secondWindingRef.current) return;
-
-    secondWindingRef.current = true;
+  const endDefeatedRun = useCallback(() => {
+    if (defeatedRef.current) return;
+    defeatedRef.current = true;
     livesRef.current = 0;
-    setSecondWinds(prev => prev + 1);
     setLives(0);
-    setProjectiles(prev => prev.filter(projectile => !projectile.isEnemy));
-    setScreenFlash('rgba(168,85,247,0.45)');
-    setIsInvulnerable(true);
-    isInvulnerableRef.current = true;
+    gameStateRef.current = 'complete';
+    setGameState('complete');
     triggerHaptic('heavy');
-
-    registerTimeout(() => {
-      if (!mountedRef.current) return;
-      livesRef.current = config.startLives;
-      setLives(config.startLives);
-      setScreenFlash(null);
-    }, 250);
-
-    registerTimeout(() => {
-      if (!mountedRef.current) return;
-      setIsInvulnerable(false);
-      isInvulnerableRef.current = false;
-      secondWindingRef.current = false;
-    }, 1400);
-  }, [config.startLives, mountedRef, registerTimeout]);
-  
-  // Initialize first wave - only run if not in wave transition
-  useEffect(() => {
-    if (gameState === 'playing' && enemies.length === 0 && !isWaveTransitioning.current) {
-      setEnemies(generateEnemies(wave, config));
-    }
-  }, [gameState, wave, config, enemies.length]);
-  
-  // Countdown timer
-  useEffect(() => {
-    if (gameState !== 'countdown') return;
-    
-    const timer = registerInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          setGameState('playing');
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    
-    return () => clearTimer(timer);
-  }, [gameState, registerInterval, clearTimer]);
+  }, [setGameState]);
+  useGameDefeat(endDefeatedRun);
   
   // Fire projectile
   const fireProjectile = useCallback(() => {
@@ -881,6 +805,7 @@ export function EnergyBeamGame({
   useEffect(() => {
     if (gameState !== 'playing') return;
     
+    lastUpdateTime.current = performance.now();
     const gameLoop = (timestamp: number) => {
       if (!mountedRef.current || gameStateRef.current !== 'playing') return;
 
@@ -890,7 +815,8 @@ export function EnergyBeamGame({
         return;
       }
       lastUpdateTime.current = timestamp;
-      const speedMultiplier = isSlowMoRef.current ? 0.5 : 1;
+      const frameScale = Math.min(deltaTime, 50) / (1000 / 60);
+      const speedMultiplier = ENERGY_ENEMY_TEMPO * (isSlowMoRef.current ? 0.5 : 1);
       const currentConfig = currentConfigRef.current;
       const playerX = playerXRef.current;
       
@@ -898,7 +824,7 @@ export function EnergyBeamGame({
       fireProjectile();
       
       // Update formation movement (affected by slow-mo)
-      formationOffset.current += currentConfig.enemySpeed * formationDirection.current * 0.3 * speedMultiplier;
+      formationOffset.current += currentConfig.enemySpeed * formationDirection.current * 0.3 * speedMultiplier * frameScale;
       if (Math.abs(formationOffset.current) > 12) {
         formationDirection.current *= -1;
       }
@@ -907,9 +833,9 @@ export function EnergyBeamGame({
       setEnemies(prev => prev.map(enemy => {
         if (enemy.isDiving) {
           // Diving behavior - swooping attack (affected by slow-mo)
-          enemy.divePhase += 0.05 * speedMultiplier;
-          const newY = enemy.formationY + Math.sin(enemy.divePhase) * 50 + enemy.divePhase * 15;
-          const newX = enemy.diveStartX + Math.sin(enemy.divePhase * 2) * 20;
+          const divePhase = enemy.divePhase + 0.035 * speedMultiplier * frameScale;
+          const newY = enemy.formationY + Math.sin(divePhase) * 50 + divePhase * 15;
+          const newX = enemy.diveStartX + Math.sin(divePhase * 2) * 20;
           
           // Return to formation after dive
           if (newY > 90) {
@@ -922,25 +848,29 @@ export function EnergyBeamGame({
             };
           }
           
-          return { ...enemy, x: Math.max(5, Math.min(95, newX)), y: newY };
+          return { ...enemy, divePhase, x: Math.max(5, Math.min(95, newX)), y: newY };
         }
         
         // Normal formation movement
         const newX = enemy.formationX + formationOffset.current;
         
-        // Random dive attack
-        if (Math.random() < currentConfig.diveChance * 0.1 && !enemy.isDiving) {
-          return { ...enemy, isDiving: true, diveStartX: newX, divePhase: 0 };
+        if ((enemy.diveWarning ?? 0) > 0) {
+          const remaining = Math.max(0, enemy.diveWarning! - frameScale / 60);
+          return { ...enemy, x: newX, diveWarning: remaining, isDiving: remaining === 0, diveStartX: newX, divePhase: 0 };
+        }
+        // A short warning gives the player time to react before a dive.
+        if (Math.random() < 1 - Math.pow(1 - currentConfig.diveChance * 0.1, frameScale) && !enemy.isDiving) {
+          return { ...enemy, x: newX, diveWarning: 0.65 };
         }
         
         // Enemy shooting (affected by slow-mo - less likely to fire)
-        if (currentConfig.enemyFireRate > 0 && Math.random() < currentConfig.enemyFireRate * speedMultiplier) {
+        if (currentConfig.enemyFireRate > 0 && Math.random() < 1 - Math.pow(1 - currentConfig.enemyFireRate * speedMultiplier, frameScale)) {
           setProjectiles(p => [...p, {
             id: `ep-${Date.now()}-${enemy.id}`,
             x: newX,
             y: enemy.y + 3,
             isEnemy: true,
-            speed: 1.5 * speedMultiplier,
+            speed: 1.05,
           }]);
         }
         
@@ -952,9 +882,10 @@ export function EnergyBeamGame({
         const updated: Projectile[] = [];
         
         prev.forEach(proj => {
+          if (defeatedRef.current) return;
           // Enemy projectiles are slowed, player projectiles are not
           const effectiveSpeed = proj.isEnemy ? proj.speed * speedMultiplier : proj.speed;
-          const newY = proj.y + (proj.isEnemy ? effectiveSpeed : -effectiveSpeed);
+          const newY = proj.y + (proj.isEnemy ? effectiveSpeed : -effectiveSpeed) * frameScale;
           
           if (newY < 0 || newY > 100) return;
           
@@ -998,7 +929,7 @@ export function EnergyBeamGame({
                   
                   // Add score popup
                   setScorePopups(p => [...p, {
-                    id: `sp-${Date.now()}`,
+                    id: `sp-${Date.now()}-${enemy.id}`,
                     x: enemy.x,
                     y: enemy.y,
                     score: points,
@@ -1009,7 +940,7 @@ export function EnergyBeamGame({
                   if (Math.random() < currentConfig.powerUpChance) {
                     const types: PowerUp['type'][] = ['shield', 'rapid', 'repair', 'slowmo', 'spread', 'bonus'];
                     setPowerUps(p => [...p, {
-                      id: `pu-${Date.now()}`,
+                      id: `pu-${Date.now()}-${enemy.id}`,
                       type: types[Math.floor(Math.random() * types.length)],
                       x: enemy.x,
                       y: enemy.y,
@@ -1069,7 +1000,7 @@ export function EnergyBeamGame({
                 
                 const hitLastLife = livesRef.current <= 1;
                 if (hitLastLife) {
-                  triggerSecondWind();
+                  endDefeatedRun();
                 } else {
                   livesRef.current -= 1;
                   setLives(l => l - 1);
@@ -1090,15 +1021,17 @@ export function EnergyBeamGame({
           updated.push({ ...proj, y: newY });
         });
         
-        return updated;
+        return defeatedRef.current ? updated.filter(projectile => !projectile.isEnemy) : updated;
       });
       
+      if (defeatedRef.current) return;
+
       // Update power-ups
       setPowerUps(prev => {
         const updated: PowerUp[] = [];
         
         prev.forEach(pu => {
-          const newY = pu.y + 0.5;
+          const newY = pu.y + 0.5 * frameScale;
           
           if (newY > 100) return;
           
@@ -1209,6 +1142,7 @@ export function EnergyBeamGame({
       if (!isInvulnerableRef.current) {
         setEnemies(prev => {
           prev.forEach(enemy => {
+            if (defeatedRef.current || isInvulnerableRef.current) return;
             const dx = Math.abs(enemy.x - playerX);
             const dy = Math.abs(enemy.y - 85);
             
@@ -1246,7 +1180,7 @@ export function EnergyBeamGame({
                 
                 const hitLastLife = livesRef.current <= 1;
                 if (hitLastLife) {
-                  triggerSecondWind();
+                  endDefeatedRun();
                 } else {
                   livesRef.current -= 1;
                   setLives(l => l - 1);
@@ -1267,10 +1201,10 @@ export function EnergyBeamGame({
       }
       
       // Clean up old explosions, popups, and effects
-      setExplosions(prev => prev.slice(-10));
-      setScorePopups(prev => prev.slice(-10));
-      setCollectEffects(prev => prev.slice(-8));
-      setHitEffects(prev => prev.slice(-6));
+      setExplosions(prev => prev.length > 10 ? prev.slice(-10) : prev);
+      setScorePopups(prev => prev.length > 10 ? prev.slice(-10) : prev);
+      setCollectEffects(prev => prev.length > 8 ? prev.slice(-8) : prev);
+      setHitEffects(prev => prev.length > 6 ? prev.slice(-6) : prev);
       
       animationFrameRef.current = requestAnimationFrame(gameLoop);
     };
@@ -1282,9 +1216,9 @@ export function EnergyBeamGame({
         cancelAnimationFrame(animationFrameRef.current);
       }
     };
-  }, [gameState, fireProjectile, onDamage, tierAttackDamage, registerTimeout, mountedRef, triggerSecondWind]);
+  }, [gameState, fireProjectile, onDamage, tierAttackDamage, registerTimeout, mountedRef, endDefeatedRun]);
   
-  // Check wave completion - ENDLESS, always spawn next wave
+  // Advance waves until the player finishes or loses their last heart
   useEffect(() => {
     if (gameState !== 'playing') return;
     if (enemies.length > 0) return;
@@ -1294,12 +1228,6 @@ export function EnergyBeamGame({
     
     const stats = statsRef.current;
     stats.wavesCompleted++;
-    
-    if (stats.wavesCompleted >= sessionWaveTarget) {
-      isWaveTransitioning.current = false;
-      setGameState('complete');
-      return;
-    }
     
     // Wave clear bonus
     setScore(s => s + 100 + wave * 50);
@@ -1311,22 +1239,13 @@ export function EnergyBeamGame({
     
     registerTimeout(() => {
       if (!mountedRef.current || gameStateRef.current !== 'wave-transition') return;
-      setWave(prevWave => {
-        const nextWave = prevWave + 1;
-        setEnemies(generateEnemies(nextWave, config));
-        return nextWave;
-      });
+      const nextWave = wave + 1;
+      setEnemies(generateEnemies(nextWave, config));
+      setWave(nextWave);
       setGameState('playing');
       isWaveTransitioning.current = false; // Unlock after complete
     }, 2000);
-  }, [config, enemies.length, gameState, mountedRef, onDamage, registerTimeout, sessionWaveTarget, wave]);
-  
-  // Determine result based on accuracy
-  const getResult = useCallback((accuracy: number): 'perfect' | 'good' | 'fail' => {
-    if (accuracy >= 90) return 'perfect';
-    if (accuracy >= 50) return 'good';
-    return 'fail';
-  }, []);
+  }, [config, enemies.length, gameState, mountedRef, onDamage, registerTimeout, wave]);
   
   // Complete game - calculate result based on waves cleared
   useEffect(() => {
@@ -1335,22 +1254,11 @@ export function EnergyBeamGame({
     const stats = statsRef.current;
     const wavesCleared = stats.wavesCompleted;
     
-    // Accuracy based on waves cleared relative to difficulty threshold
-    const waveThresholds: Record<ArcadeDifficulty, number> = { 
-      beginner: 5, 
-      easy: 4, 
-      medium: 3, 
-      hard: 2, 
-      master: 2 
-    };
-    const threshold = waveThresholds[difficulty];
-    const accuracy = Math.max(0, Math.min(100, Math.round((wavesCleared / threshold) * 100) - secondWinds * 12));
-    
-    // Determine result based on accuracy for consistency
-    const result = getResult(accuracy);
-    
+    // Reward actual enemies cleared, including a partially finished wave.
+    const { accuracy, result } = gradeRound(stats.enemiesDestroyed, config.baseEnemiesPerWave * 2 * (isPractice ? roundDuration(maxTimer) : 60) / 40, 0);
+
     const timer = registerTimeout(() => {
-      completeOnce({
+      const outcome: MiniGameResult = {
         success: result !== 'fail',
         accuracy,
         result,
@@ -1359,17 +1267,18 @@ export function EnergyBeamGame({
           wavesCleared,
           score,
         },
-      });
-    }, 1500);
+      };
+      completeOnce(defeatedRef.current ? defeatedResult(outcome) : outcome);
+    }, defeatedRef.current ? 0 : 1500);
     
     return () => clearTimer(timer);
-  }, [gameState, difficulty, getResult, score, secondWinds, registerTimeout, clearTimer, completeOnce]);
+  }, [gameState, config.baseEnemiesPerWave, maxTimer, isPractice, score, registerTimeout, clearTimer, completeOnce]);
   
   return (
-    <div className="relative w-full h-full flex-1 min-h-0 flex flex-col items-center overflow-hidden select-none">
-      <StarfieldBackground />
+    <div className="flex flex-1 min-h-0 flex-col gap-2">
+    <div className="cosmiq-energy-field relative w-full flex-1 min-h-0 flex flex-col items-center overflow-hidden select-none">
       
-      {/* HUD - No timer, show wave without max - compact mode support */}
+      {/* HUD - round timer lives in the shared toolbar; show current wave - compact mode support */}
       <div
         className={`absolute top-0 left-0 right-0 z-30 ${
           compact
@@ -1500,14 +1409,18 @@ export function EnergyBeamGame({
       {gameState === 'playing' && (
         <div className="absolute bottom-2 left-0 right-0 flex justify-between px-4 z-20">
           <button
-            className="w-16 h-16 rounded-full bg-slate-800/80 border border-slate-600 flex items-center justify-center active:bg-slate-700"
-            onTouchStart={handleMoveLeft}
+            className="cosmiq-flight-control w-16 h-16 rounded-full bg-slate-800/80 border border-slate-600 flex items-center justify-center active:bg-slate-700"
+            aria-label="Move left"
+            onPointerDown={handleMoveLeft}
+            onClick={event => { if (event.detail === 0) handleMoveLeft(); }}
           >
             <ChevronLeft className="w-8 h-8 text-white" />
           </button>
           <button
-            className="w-16 h-16 rounded-full bg-slate-800/80 border border-slate-600 flex items-center justify-center active:bg-slate-700"
-            onTouchStart={handleMoveRight}
+            className="cosmiq-flight-control w-16 h-16 rounded-full bg-slate-800/80 border border-slate-600 flex items-center justify-center active:bg-slate-700"
+            aria-label="Move right"
+            onPointerDown={handleMoveRight}
+            onClick={event => { if (event.detail === 0) handleMoveRight(); }}
           >
             <ChevronRight className="w-8 h-8 text-white" />
           </button>
@@ -1517,7 +1430,7 @@ export function EnergyBeamGame({
       {/* Overlays */}
       <AnimatePresence>
         {gameState === 'countdown' && (
-          <CountdownOverlay count={countdown} onComplete={() => {}} />
+          <CountdownOverlay title="Energy Beam" hint="Steer your ship. Clear the skies." count={3} onComplete={() => setGameState('playing')} />
         )}
         {gameState === 'wave-transition' && (
           <WaveTransition wave={wave + 1} />
@@ -1527,5 +1440,13 @@ export function EnergyBeamGame({
         )}
       </AnimatePresence>
     </div>
+    {!isPractice && <FinishRunButton disabled={gameState !== 'playing' && gameState !== 'wave-transition'} onFinish={() => {
+      if (gameStateRef.current !== 'playing' && gameStateRef.current !== 'wave-transition') return;
+      gameStateRef.current = 'complete';
+      setGameState('complete');
+    }} />}
+    </div>
   );
 }
+
+export const EnergyBeamGame = withGameSession(EnergyBeamGameContent, "energy_beam");

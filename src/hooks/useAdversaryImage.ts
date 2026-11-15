@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import { chooseAdversaryVariant, readAdversaryPortraitHistory, rememberAdversaryPortrait } from '@/utils/adversaryVariantRotation';
 
 interface UseAdversaryImageParams {
   theme: string;
   tier: string;
   name: string;
   selectionSeed?: string;
+  selectionScope?: string;
   targetVariants?: number;
   enabled?: boolean;
 }
@@ -23,14 +25,6 @@ const selectedImageCache = new Map<string, string>();
 const clampVariants = (value: number | undefined) => {
   if (!Number.isFinite(value)) return DEFAULT_TARGET_VARIANTS;
   return Math.max(1, Math.min(MAX_TARGET_VARIANTS, Math.floor(value as number)));
-};
-
-const hashString = (value: string): number => {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = ((hash * 31) + value.charCodeAt(index)) >>> 0;
-  }
-  return hash;
 };
 
 const isMissingVariantColumnError = (error: unknown) => {
@@ -57,6 +51,7 @@ export const useAdversaryImage = ({
   tier,
   name,
   selectionSeed,
+  selectionScope = "device",
   targetVariants = DEFAULT_TARGET_VARIANTS,
   enabled = true,
 }: UseAdversaryImageParams) => {
@@ -75,12 +70,15 @@ export const useAdversaryImage = ({
     const clampedTargetVariants = clampVariants(targetVariants);
     const topUpKey = `${theme}:${tier}:${clampedTargetVariants}`;
     const variantSeed = selectionSeed?.trim() || name.trim() || `${theme}:${tier}`;
-    const selectedImageCacheKey = `${theme}:${tier}:${variantSeed}`;
+    const portraitHistoryKey = `cosmiq:adversary-portraits:v1:${selectionScope}:${theme}:${tier}`;
+    const selectedImageCacheKey = `${portraitHistoryKey}:${variantSeed}`;
     let isMounted = true;
 
     const cachedSelectionImage = selectedImageCache.get(selectedImageCacheKey);
     if (cachedSelectionImage) {
       setImageUrl(cachedSelectionImage);
+    } else {
+      setImageUrl(null);
     }
 
     const fetchCachedVariants = async () => {
@@ -103,7 +101,7 @@ export const useAdversaryImage = ({
           availableVariantCount = variantIndexes.length;
 
           if (variantIndexes.length > 0) {
-            const selectedVariantIndex = variantIndexes[hashString(variantSeed) % variantIndexes.length];
+            const selectedVariantIndex = chooseAdversaryVariant(variantIndexes, variantSeed, readAdversaryPortraitHistory(portraitHistoryKey))!;
             const { data: selectedImageRows, error: selectedImageError } = await supabase
               .from('adversary_images')
               .select('image_url, variant_index')
@@ -119,6 +117,7 @@ export const useAdversaryImage = ({
             const selectedImageRow = selectedImageRows?.[0];
             if (selectedImageRow && typeof selectedImageRow.image_url === 'string') {
               selectedImageUrl = selectedImageRow.image_url;
+              if (isMounted) rememberAdversaryPortrait(portraitHistoryKey, variantSeed, selectedVariantIndex);
             }
           }
         } else if (isMissingVariantColumnError(variantError)) {
@@ -201,7 +200,7 @@ export const useAdversaryImage = ({
     return () => {
       isMounted = false;
     };
-  }, [theme, tier, name, enabled, selectionSeed, targetVariants]);
+  }, [theme, tier, name, enabled, selectionSeed, selectionScope, targetVariants]);
 
   return { imageUrl, isLoading, error };
 };

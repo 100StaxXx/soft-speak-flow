@@ -108,6 +108,53 @@ describe("EditQuestDialog", () => {
     scheduled_time: null,
   };
 
+  it("saves an edited end and preserves the range length when the start moves", async () => {
+    const onSave=vi.fn().mockResolvedValue(undefined);
+    render(<EditQuestDialog task={legacyTask} open onOpenChange={vi.fn()} onSave={onSave} isSaving={false} />);
+    expect(screen.getByRole("button",{name:"End time"})).toHaveTextContent("10:00 AM");
+    fireEvent.click(screen.getByRole("button",{name:"End time"}));
+    fireEvent.change(screen.getByLabelText("Custom quest end time"),{target:{value:"11:00"}});
+    fireEvent.click(screen.getByRole("button",{name:"End time"}));
+    fireEvent.click(screen.getByRole("button",{name:"9:30 AM"}));
+    fireEvent.change(screen.getByLabelText("Custom quest time"),{target:{value:"10:30"}});
+    expect(screen.getByRole("button",{name:"End time"})).toHaveTextContent("12:00 PM");
+    fireEvent.click(screen.getByRole("button",{name:"Save Changes"}));
+    await waitFor(()=>expect(onSave).toHaveBeenCalledWith(legacyTask.id, expect.objectContaining({scheduled_time:"10:30",estimated_duration:90})));
+  });
+
+  it("keeps the editor open when overlap review is canceled", async () => {
+    const save = vi.fn().mockResolvedValue(false); const close = vi.fn();
+    render(<EditQuestDialog task={{ ...legacyTask, recurrence_pattern: null }} open onOpenChange={close} onSave={save} isSaving={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(close).not.toHaveBeenCalledWith(false);
+  });
+
+  it("uses one close control, a readable title, and a safe-area footer in the storybook editor", () => {
+    render(<EditQuestDialog task={legacyTask} open onOpenChange={vi.fn()} onSave={vi.fn()} isSaving={false} />);
+    expect(screen.getByTestId("edit-quest-mobile-sheet")).toHaveClass("quest-storybook");
+    expect(screen.getByText("A little adjustment. Keep moving.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Close" })).toHaveLength(1);
+    const title = screen.getByRole("textbox", { name: "Quest title" });
+    expect(title).toHaveClass("text-base", "h-11");
+    expect(title).not.toHaveFocus();
+    title.focus();
+    expect(title).toHaveFocus();
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save).toHaveClass("quest-storybook-primary");
+    expect(save.parentElement).toHaveClass("pb-[calc(0.75rem+env(safe-area-inset-bottom))]");
+  });
+
+  it("announces difficulty selection without changing the edit save contract", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<EditQuestDialog task={legacyTask} open onOpenChange={vi.fn()} onSave={onSave} isSaving={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Easy" }));
+    expect(screen.getByRole("button", { name: "Easy" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Hard" })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("task-1", expect.objectContaining({ difficulty: "easy", task_text: "Legacy quest", scheduled_time: "09:30" })));
+  });
+
   it("reopens safely with legacy time values", () => {
     const onOpenChange = vi.fn();
     const onSave = vi.fn().mockResolvedValue(undefined);
@@ -275,7 +322,7 @@ describe("EditQuestDialog", () => {
     );
 
     const timeButton = screen.getByRole("button", { name: "9:30 AM" });
-    const durationButton = screen.getByRole("button", { name: "30 min" });
+    const durationButton = screen.getByRole("button", { name: "End time" });
     const reminderButton = screen.getByRole("button", { name: "None" });
     const addSubtaskInput = screen.getByPlaceholderText("Add Subtask");
 

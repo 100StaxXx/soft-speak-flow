@@ -1,0 +1,20 @@
+.campaign-adventure {
+ background: radial-gradient(circle at 8% 7%,#fce9a955 0 1px,transparent 2px),radial-gradient(circle at 92% 16%,#c3dcff66 0 1px,transparent 2px),radial-gradient(circle at 70% 2%,#fce9a955 0 1px,transparent 2px),radial-gradient(ellipse at 5% 0%,#54408c66,transparent 40%),radial-gradient(ellipse at 100% 40%,#246e8555,transparent 45%),linear-gradient(155deg,#131c36,#101528 65%,#24203b) !important;
+ color:#f1f5f9;
+ border-color:#d8c18d44 !important;
+ box-shadow:inset 0 1px 0 #fff2,0 12px 60px #05081780;
+}
+.campaign-panel {border:1px solid #c5b5ee30;border-radius:1.25rem;padding:1rem;background:linear-gradient(135deg,#19253fee,#161c33ee);box-shadow:inset 0 1px 0 #ffffff08;}
+.campaign-eyebrow {font-size:.7rem;text-transform:uppercase;letter-spacing:.16em;color:#e8d9a5;}
+.campaign-primary {background:linear-gradient(110deg,#dfca93,#f0dfb4);color:#172039;box-shadow:0 3px 18px #d9bb6420;}
+.campaign-primary:hover {background:#f0dfb4;}
+.campaign-field {display:flex;flex-direction:column;gap:.4rem;font-size:.85rem;color:#e2e8f0;min-width:0;}
+.campaign-field input,.campaign-field textarea,.campaign-field select {min-height:44px;background:#0d1428;color:#f1f5f9;border:1px solid #c5b5ee40;border-radius:.6rem;padding:.6rem;width:100%;}
+.campaign-day {min-height:44px;padding:.5rem .75rem;border:1px solid #b9a4dc55;border-radius:1rem;font-size:.8rem;color:#e2e8f0;background:#171f38;}
+.campaign-day[aria-pressed=true] {background:#55417b;border-color:#e5d095;color:#fff3c9;}
+.campaign-day:focus-visible {outline:2px solid #e5d095;outline-offset:3px;}
+
+.campaign-adventure {scrollbar-width:thin;scrollbar-color:#8693b066 transparent;}
+.campaign-adventure::-webkit-scrollbar {width:5px;}
+.campaign-adventure::-webkit-scrollbar-track {background:transparent;}
+.campaign-adventure::-webkit-scrollbar-thumb {background:#8693b066;border-radius:999px;}

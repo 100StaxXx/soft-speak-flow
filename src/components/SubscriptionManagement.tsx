@@ -54,7 +54,7 @@ const PLAN_OPTIONS: PlanOption[] = [
 ];
 
 export const SubscriptionManagement = memo(function SubscriptionManagement() {
-  const { subscription, isLoading, isActive, nextBillingDate, planPrice, plan, isCancelled } = useSubscription();
+  const { subscription, isInTrial, trialEndsAt, isLoading, isActive, isVerifiedActive, hasLifetimeAccess, nextBillingDate, planPrice, plan, isCancelled, error: subscriptionError, refetch } = useSubscription();
   const {
     handlePurchase,
     handleRestore,
@@ -68,20 +68,26 @@ export const SubscriptionManagement = memo(function SubscriptionManagement() {
     reloadProducts,
     hasOfferCode,
     activeYearlyOffer,
+    activationRecoveryPending,
+    recoveringExistingSubscription,
   } = useAppleSubscription();
 
   const [selectedPlan, setSelectedPlan] = useState<IAPPlan>("yearly");
+  const [checkingSubscription, setCheckingSubscription] = useState(false);
   const selectedProductId = getPurchaseProductIdForPlan(selectedPlan, products);
   const selectedProduct = getProductForPlan(selectedPlan, products);
   const initialProductLoadAttemptedRef = useRef(false);
   const activeYearlyOfferPrice = activeYearlyOffer?.price ?? "$69.99";
   const activeYearlyOfferUnitPrice = activeYearlyOffer?.unitPrice ?? "$5.83/month for the first year";
 
-  const subscriptionStatusText = subscription
+  const activationPending = isActive && !isVerifiedActive;
+  const subscriptionStatusText = activationPending
+    ? "Your Apple purchase is still syncing. Use Restore Purchases to finish activation; you don't need to buy again."
+    : subscription
     ? `You have Cosmiq (${plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "Active"})`
     : "You're on the free plan";
 
-  const statusLabel = subscription
+  const statusLabel = activationPending ? "Activating" : subscription
     ? subscription.status === "cancelled"
       ? "Cancelling"
       : subscription.status === "past_due"
@@ -147,13 +153,73 @@ export const SubscriptionManagement = memo(function SubscriptionManagement() {
     );
   }
 
+  if (isInTrial) {
+    return <Card>
+      <CardHeader><CardTitle>Your 14-day free trial</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <p>Explore Cosmiq with full access{trialEndsAt ? ` until ${new Date(trialEndsAt).toLocaleDateString()}` : ''}.</p>
+        <p className="text-sm text-muted-foreground">No automatic charge. When your trial ends, you can choose a subscription. Your progress stays saved.</p>
+      </CardContent>
+      <CardFooter><Button variant="outline" onClick={()=>void handleRestore("settings")} disabled={purchasing}>Restore Purchases</Button></CardFooter>
+    </Card>;
+  }
+
+  if (hasLifetimeAccess) {
+    return (
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2">
+          <Crown className="h-5 w-5 text-primary" />Lifetime access
+        </CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <Badge>Active</Badge>
+          <p>Cosmiq is permanently unlocked for this account. No purchase or renewal is required.</p>
+          <p className="text-sm text-muted-foreground">Any existing Apple subscription is managed separately in your App Store settings.</p>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (!subscription) {
+    if (subscriptionError || activationRecoveryPending) {
+      return (
+        <Card>
+          <CardHeader>
+            <CardTitle>Check your subscription</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {activationRecoveryPending
+                ? productError ?? "Your Apple purchase still needs to be confirmed. Restore Purchases to retry; you don't need to buy again."
+                : "We couldn't check your subscription right now. Try again or restore your existing Apple purchase before starting another subscription."}
+            </p>
+            <Button className="w-full" disabled={checkingSubscription || purchasing} onClick={async () => {
+              setCheckingSubscription(true);
+              try {
+                await refetch();
+              } catch {
+                // The subscription hook retains the error; keep recovery available.
+              } finally {
+                setCheckingSubscription(false);
+              }
+            }}>
+              {checkingSubscription ? "Checking..." : "Check Again"}
+            </Button>
+            <Button variant="outline" className="w-full" disabled={!isAvailable || purchasing || recoveringExistingSubscription} onClick={() => { void handleRestore("subscription_management"); }}>
+              {purchasing ? "Restoring..." : "Restore Purchases"}
+            </Button>
+            <Button variant="ghost" className="w-full" disabled={!isAvailable || manageLoading} onClick={handleManageSubscriptions}>
+              {manageLoading ? "Opening..." : "Manage Subscription"}
+            </Button>
+          </CardContent>
+        </Card>
+      );
+    }
     return (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Crown className="h-5 w-5 text-primary" />
-            Unlock unlimited companion chat, quests, and offline access
+            Unlock unlimited planning support, quests, and offline access
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-5">

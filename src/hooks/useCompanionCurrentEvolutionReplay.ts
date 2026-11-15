@@ -21,6 +21,8 @@ type EvolutionReplayRow = {
   evolved_at: string | null;
   animation_video_url: string | null;
   animation_completed_at: string | null;
+  animation_status: string | null;
+  cinema_event_id: string | null;
 };
 
 type AnimationJobReplayRow = {
@@ -70,11 +72,10 @@ export const fetchLatestCompanionEvolutionReplay = async ({
   const { data: evolutionRows, error: evolutionError } = await supabase
     .from("companion_evolutions")
     .select(
-      "id, stage, image_url, evolved_at, animation_video_url, animation_completed_at",
+      "id, stage, image_url, evolved_at, animation_video_url, animation_completed_at, animation_status, cinema_event_id",
     )
     .eq("companion_id", companionId)
     .eq("stage", stage)
-    .eq("animation_status", "succeeded")
     .order("animation_completed_at", { ascending: false, nullsFirst: false })
     .order("evolved_at", { ascending: false })
     .limit(EVOLUTION_REPLAY_QUERY_LIMIT);
@@ -85,6 +86,7 @@ export const fetchLatestCompanionEvolutionReplay = async ({
 
   const evolutionReplay = ((evolutionRows ?? []) as EvolutionReplayRow[])
     .map((row): CompanionEvolutionReplay | null => {
+      if (row.animation_status !== "succeeded") return null;
       const videoUrl = toPlayableUrl(row.animation_video_url);
       if (!videoUrl) return null;
 
@@ -102,6 +104,9 @@ export const fetchLatestCompanionEvolutionReplay = async ({
   if (evolutionReplay) {
     return evolutionReplay;
   }
+
+  // A cinematic under review must not fall back to an older portrait-only job.
+  if ((evolutionRows ?? []).some(row => row.cinema_event_id)) return null;
 
   const { data: jobRows, error: jobError } = await supabase
     .from("companion_animation_jobs")

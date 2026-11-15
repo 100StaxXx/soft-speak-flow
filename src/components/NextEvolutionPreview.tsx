@@ -3,6 +3,7 @@ import { Card, outerShellCardClassName } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import { Sparkles, TrendingUp } from "lucide-react";
+import { HABIT_XP_REWARDS, QUEST_XP_REWARDS, SYSTEM_XP_REWARDS, MAIN_QUEST_XP_MULTIPLIER } from "@/config/xpRewards";
 import { MAX_COMPANION_STAGE } from "@/config/companionCatalog";
 import { useCompanionMemories } from "@/hooks/useCompanionMemories";
 import { isNearEvolution } from "@/lib/companionEvolutionSignals";
@@ -14,23 +15,23 @@ import {
   getProgressionThreshold,
   getVisualStageDisplay,
   resolveProgressionLevelFromXp,
+  type ProgressionContext,
 } from "@/config/progression";
 
 interface NextEvolutionPreviewProps {
+  progressionContext?: ProgressionContext;
   currentStage: number;
   currentXP: number;
   nextEvolutionXP: number;
   progressPercent: number;
   showBondProgress?: boolean;
+  evolutionDeferred?: boolean;
 }
 
 const XP_TIPS = [
-  { action: "Complete a habit", xp: "7-24 XP", icon: "✓" },
-  { action: "Finish all daily habits", xp: "+15 XP bonus", icon: "🎯" },
-  { action: "Complete agenda quests", xp: "8-28 XP (Main Quest 1.5x)", icon: "⚡" },
-  { action: "Challenge day bonus", xp: "25 XP", icon: "💪" },
-  { action: "Streak milestones", xp: "15 XP", icon: "🔥" },
-  { action: "Weekly challenge complete", xp: "60 XP", icon: "🏆" },
+  { action: "Complete a ritual", xp: `${HABIT_XP_REWARDS.EASY}–${HABIT_XP_REWARDS.HARD} base XP`, icon: "✓" },
+  { action: "Finish all daily rituals", xp: `+${SYSTEM_XP_REWARDS.ALL_HABITS_COMPLETE} base XP bonus`, icon: "🎯" },
+  { action: "Complete agenda quests", xp: `${QUEST_XP_REWARDS.EASY}–${QUEST_XP_REWARDS.HARD} base XP`, icon: "⚡" },
 ];
 
 export const NextEvolutionPreview = memo(({
@@ -39,9 +40,11 @@ export const NextEvolutionPreview = memo(({
   nextEvolutionXP,
   progressPercent,
   showBondProgress = true,
+  evolutionDeferred = false,
+  progressionContext,
 }: NextEvolutionPreviewProps) => {
-  const earnedLevel = resolveProgressionLevelFromXp(currentXP);
-  const readyBoundaryLevel = getNextUnclaimedVisualStageBoundaryLevel(currentStage, earnedLevel);
+  const earnedLevel = resolveProgressionLevelFromXp(currentXP, progressionContext);
+  const readyBoundaryLevel = evolutionDeferred ? null : getNextUnclaimedVisualStageBoundaryLevel(currentStage, earnedLevel);
   const nextLevel = Math.min(earnedLevel + 1, MAX_COMPANION_STAGE);
   const nextLevelLabel = getProgressionLevelAndTierDisplay(nextLevel);
   const readyBoundaryDisplay = readyBoundaryLevel === null
@@ -58,11 +61,11 @@ export const NextEvolutionPreview = memo(({
     : getVisualStageDisplay(nextVisualStageBoundaryLevel);
   const progressTargetXP = readyBoundaryLevel === null
     ? nextEvolutionXP
-    : getProgressionThreshold(readyBoundaryLevel) ?? nextEvolutionXP;
+    : getProgressionThreshold(readyBoundaryLevel, progressionContext) ?? nextEvolutionXP;
   const xpNeeded = Math.max(0, progressTargetXP - currentXP);
   const isMaxStage = earnedLevel >= MAX_COMPANION_STAGE;
   const canEvolve = readyBoundaryLevel !== null;
-  const nearEvolution = isNearEvolution({ progressToNext: progressPercent, canEvolve });
+  const nearEvolution = !evolutionDeferred && isNearEvolution({ progressToNext: progressPercent, canEvolve });
 
   const { currentBond, isLoading: bondLoading } = useCompanionMemories();
 
@@ -137,7 +140,7 @@ export const NextEvolutionPreview = memo(({
           <p className="text-xs text-muted-foreground">
             {currentXP} / {progressTargetXP} XP
           </p>
-          {!isMaxStage && nextVisualStageBoundaryLevel !== null && nextVisualStageDisplay && (
+          {!evolutionDeferred && !isMaxStage && nextVisualStageBoundaryLevel !== null && nextVisualStageDisplay && (
             <p className="text-xs text-muted-foreground">
               Next form: {nextVisualStageDisplay} at {getProgressionLevelLabel(nextVisualStageBoundaryLevel)}
             </p>
@@ -168,7 +171,7 @@ export const NextEvolutionPreview = memo(({
         <div className="space-y-2 pt-2 border-t border-border/50">
           <p className="text-xs font-medium text-muted-foreground">Quick XP Tips:</p>
           <div className="space-y-1.5">
-            {XP_TIPS.slice(0, 3).map((tip, index) => (
+            {XP_TIPS.map((tip, index) => (
               <div key={index} className="flex items-center justify-between text-xs">
                 <span className="text-muted-foreground flex items-center gap-1.5">
                   <span>{tip.icon}</span>
@@ -178,6 +181,9 @@ export const NextEvolutionPreview = memo(({
               </div>
             ))}
           </div>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Main Quests earn {MAIN_QUEST_XP_MULTIPLIER}× base XP. Streak boosts and daily limits can change the final award.
+          </p>
         </div>
       </div>
     </Card>

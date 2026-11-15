@@ -1,3 +1,4 @@
+import { formatHoursEstimate } from '@/utils/formatHoursEstimate';
 import { useState, useMemo, type CSSProperties } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Clock, RotateCcw, Sparkles } from 'lucide-react';
@@ -43,7 +44,7 @@ export function RitualEditor({
     }, 0);
   }, [rituals]);
 
-  const weeklyHours = Math.round((weeklyMinutes / 60) * 10) / 10;
+  const weeklyHours = formatHoursEstimate(weeklyMinutes / 60);
 
   const handleUpdateRitual = (updatedRitual: JourneyRitual) => {
     onRitualsChange(

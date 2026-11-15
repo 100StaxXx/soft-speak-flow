@@ -1,3 +1,6 @@
+import { useTranscriptFollow } from "@/hooks/useTranscriptFollow";
+import { GuideMessageBackdrop } from "@/components/GuideMessageBackdrop";
+import { COSMIQ_PEP_TALK_CACHE_VERSION, isActiveCosmiqPepTalk } from "@/lib/pepTalkContent";
 import { useEffect, useState, useRef, useCallback, memo, useMemo } from "react";
 import { flushSync } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,6 +53,7 @@ interface DailyPepTalk {
 interface TodayPepTalkQueryData {
   pepTalk: DailyPepTalk | null;
   mentorSlug: string | null;
+  mentorAvatarUrl?: string | null;
   isFallback: boolean;
 }
 
@@ -64,7 +68,7 @@ const TODAY_PEP_TALK_QUERY_ROOT = ["today-pep-talk"] as const;
 const transparentShellClassName = "bg-transparent backdrop-blur-none shadow-none border-white/[0.08]";
 
 function buildTodayPepTalkQueryKey(mentorId: string | null | undefined, effectiveDate: string) {
-  return [...TODAY_PEP_TALK_QUERY_ROOT, mentorId ?? null, effectiveDate] as const;
+  return [...TODAY_PEP_TALK_QUERY_ROOT, COSMIQ_PEP_TALK_CACHE_VERSION, mentorId ?? null, effectiveDate] as const;
 }
 
 function isCaptionWord(word: unknown): word is CaptionWord {
@@ -105,7 +109,7 @@ async function fetchTodayPepTalk(
 ): Promise<TodayPepTalkQueryData> {
   const { data: mentor, error: mentorError } = await supabase
     .from("mentors")
-    .select("slug, name")
+    .select("slug, name, avatar_url")
     .eq("id", resolvedMentorId)
     .maybeSingle();
 
@@ -126,6 +130,8 @@ async function fetchTodayPepTalk(
   const { data: todayPepTalk, error: pepTalkError } = await supabase
     .from("daily_pep_talks")
     .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
     .eq("for_date", effectiveDate)
     .eq("mentor_slug", mentorSlug)
     .maybeSingle();
@@ -134,10 +140,11 @@ async function fetchTodayPepTalk(
     throw pepTalkError;
   }
 
-  if (todayPepTalk) {
+  if (isActiveCosmiqPepTalk(todayPepTalk)) {
     return {
       pepTalk: normalizeDailyPepTalk(todayPepTalk as Record<string, unknown>, mentor.name),
       mentorSlug,
+      mentorAvatarUrl: mentor.avatar_url,
       isFallback: false,
     };
   }
@@ -150,7 +157,10 @@ async function fetchTodayPepTalk(
   const { data: fallbackPepTalk, error: fallbackError } = await supabase
     .from("daily_pep_talks")
     .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
     .eq("mentor_slug", mentorSlug)
+    .lte("for_date", effectiveDate)
     .order("for_date", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -159,10 +169,11 @@ async function fetchTodayPepTalk(
     throw fallbackError;
   }
 
-  if (!fallbackPepTalk) {
+  if (!isActiveCosmiqPepTalk(fallbackPepTalk)) {
     return {
       pepTalk: null,
       mentorSlug,
+      mentorAvatarUrl: mentor.avatar_url,
       isFallback: false,
     };
   }
@@ -175,6 +186,7 @@ async function fetchTodayPepTalk(
   return {
     pepTalk: normalizeDailyPepTalk(fallbackPepTalk as Record<string, unknown>, mentor.name),
     mentorSlug,
+    mentorAvatarUrl: mentor.avatar_url,
     isFallback: true,
   };
 }
@@ -204,8 +216,6 @@ export const TodaysPepTalk = memo(() => {
   const activeWordRef = useRef<HTMLSpanElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const seekDebounceRef = useRef<number | null>(null);
-  const transcriptScrollRafRef = useRef<number | null>(null);
-  const lastTranscriptScrollTopRef = useRef<number>(0);
   const transcriptSyncAttemptedIdsRef = useRef<Set<string>>(new Set());
   const isAwardingXPRef = useRef(false);
   const hasAwardedXPRef = useRef(false);
@@ -455,8 +465,8 @@ export const TodaysPepTalk = memo(() => {
             ? (data as { pepTalk?: Record<string, unknown> }).pepTalk
             : null;
 
-        if (!generatedPepTalk) {
-          throw new Error("No pep talk data returned");
+        if (!isActiveCosmiqPepTalk(generatedPepTalk)) {
+          throw new Error("No active Cosmiq pep talk returned");
         }
 
         setGenerationStage("loading");
@@ -673,49 +683,13 @@ export const TodaysPepTalk = memo(() => {
 
   useEffect(() => {
     return () => {
-      if (transcriptScrollRafRef.current !== null) {
-        window.cancelAnimationFrame(transcriptScrollRafRef.current);
-      }
       if (seekDebounceRef.current) {
         window.clearTimeout(seekDebounceRef.current);
       }
     };
   }, []);
 
-  useEffect(() => {
-    if (activeWordRef.current && transcriptRef.current && showFullTranscript) {
-      const container = transcriptRef.current;
-      const activeWord = activeWordRef.current;
-
-      const visibleTop = container.scrollTop;
-      const visibleBottom = visibleTop + container.clientHeight;
-      const wordTop = activeWord.offsetTop;
-      const wordBottom = wordTop + activeWord.offsetHeight;
-      const isWordOutsideViewport = wordTop < visibleTop || wordBottom > visibleBottom;
-
-      if (isWordOutsideViewport) {
-        const centeredTarget = wordTop - (container.clientHeight / 2) + (activeWord.offsetHeight / 2);
-        const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-        const nextScrollTop = Math.max(0, Math.min(centeredTarget, maxScrollTop));
-
-        if (Math.abs(nextScrollTop - visibleTop) < 1) return;
-        if (Math.abs(nextScrollTop - lastTranscriptScrollTopRef.current) < 1) return;
-
-        if (transcriptScrollRafRef.current !== null) {
-          window.cancelAnimationFrame(transcriptScrollRafRef.current);
-        }
-
-        transcriptScrollRafRef.current = window.requestAnimationFrame(() => {
-          container.scrollTo({
-            top: nextScrollTop,
-            behavior: "smooth",
-          });
-          lastTranscriptScrollTopRef.current = nextScrollTop;
-          transcriptScrollRafRef.current = null;
-        });
-      }
-    }
-  }, [activeWordIndex, showFullTranscript]);
+  useTranscriptFollow(transcriptRef, activeWordRef, activeWordIndex, showFullTranscript);
 
   const togglePlayPause = async () => {
     const audio = audioRef.current;
@@ -746,6 +720,9 @@ export const TodaysPepTalk = memo(() => {
     const playedAfterReload = await safePlay(audio);
     if (playedAfterReload) {
       setIsPlaying(true);
+    } else {
+      setIsPlaying(false);
+      toast.error("Couldn't play this recording. Check your connection and tap Play to retry.");
     }
   };
 
@@ -805,7 +782,7 @@ export const TodaysPepTalk = memo(() => {
         <div
           ref={transcriptRef}
           data-testid="pep-talk-transcript"
-          className="text-sm leading-relaxed max-h-64 overflow-y-auto scroll-smooth pr-2 text-foreground/80"
+          className="text-sm leading-relaxed max-h-64 overflow-y-auto scroll-auto [overflow-anchor:none] pr-2 text-foreground/80"
         >
           {pepTalk.script}
         </div>
@@ -816,7 +793,7 @@ export const TodaysPepTalk = memo(() => {
       <div
         ref={transcriptRef}
         data-testid="pep-talk-transcript"
-        className="text-sm leading-relaxed max-h-64 overflow-y-auto scroll-smooth pr-2 text-foreground/80"
+        className="text-sm leading-relaxed max-h-64 overflow-y-auto scroll-auto [overflow-anchor:none] pr-2 text-foreground/80"
       >
         {displayTranscript.map((wordData: CaptionWord, index: number) => (
           <span
@@ -825,7 +802,7 @@ export const TodaysPepTalk = memo(() => {
             className={cn(
               "transition-colors duration-200",
               index === activeWordIndex
-                ? "text-primary font-semibold bg-primary/10 px-1 rounded"
+                ? "text-primary bg-primary/10 rounded shadow-[0_0_0_2px_hsl(var(--primary)/0.1)]"
                 : "text-foreground/80",
             )}
           >
@@ -979,6 +956,9 @@ export const TodaysPepTalk = memo(() => {
         </div>
 
         <div className="space-y-6 p-6 rounded-2xl bg-gradient-to-br from-card/90 to-card/70 backdrop-blur-sm border-2 border-primary/30 shadow-glow">
+          <div data-testid="daily-message-player" className="relative isolate overflow-hidden rounded-t-2xl -mx-6 -mt-6 p-6 text-white bg-[#20232a]">
+          <GuideMessageBackdrop slug={mentorSlug} avatarUrl={pepTalkQuery.data?.mentorAvatarUrl}/>
+          <div className="relative space-y-6">
           {isFallback && (
             <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground bg-muted/50 rounded-full px-3 py-1 mx-auto w-fit">
               <span>From {new Date(pepTalk.for_date + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
@@ -1002,10 +982,10 @@ export const TodaysPepTalk = memo(() => {
             </div>
           )}
           <div className="space-y-3 text-center">
-            <h3 className="text-xl md:text-2xl font-bold text-foreground">
+            <h3 className="text-xl md:text-2xl font-bold text-white">
               {pepTalk.title}
             </h3>
-            <p className="text-sm text-muted-foreground leading-relaxed">
+            <p className="text-sm text-white/85 leading-relaxed">
               {pepTalk.summary}
             </p>
           </div>
@@ -1064,7 +1044,7 @@ export const TodaysPepTalk = memo(() => {
                 <SkipBack className="h-4 w-4" />
               </Button>
 
-              <div className="text-xs text-muted-foreground font-medium">
+              <div className="text-xs text-white/80 font-medium">
                 {formatTime(currentTime)} / {formatTime(duration)}
               </div>
 
@@ -1091,7 +1071,10 @@ export const TodaysPepTalk = memo(() => {
               />
             </div>
 
-            <div className="space-y-2 p-4 rounded-2xl bg-background/60 backdrop-blur-sm border border-primary/20 shadow-soft">
+          </div>
+          </div>
+          </div>
+            <div data-testid="daily-message-transcript" className="space-y-2 p-4 rounded-2xl bg-background border border-primary/20 shadow-soft">
               {!showFullTranscript ? renderTranscriptPreview() : renderFullTranscript()}
 
               {pepTalk.script && (
@@ -1112,7 +1095,6 @@ export const TodaysPepTalk = memo(() => {
                 </Button>
               )}
             </div>
-          </div>
 
           <Button
             variant="outline"

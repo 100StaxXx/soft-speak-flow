@@ -1,0 +1,42 @@
+[
+  {
+    "asset": "src/assets/arcade/galaxy.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: portrait background artwork for Cosmiq mobile arcade games. Create a gorgeous high-end painted galactic space vista, edge-to-edge 1024x1536 portrait. Sweeping luminous violet, magenta and electric turquoise nebula clouds with intricate wispy interstellar dust, an elegant large ringed planet in the upper right partially cropped, tiny distant moons, layered pinprick stars. Rich saturated jewel colors and cinematic depth, polished science fantasy game environment. Composition: colorful detailed clouds and celestial bodies around the perimeter and upper third; broad dark indigo negative space through the center/lower middle so white game pieces are readable. The dark space should have nuanced color and fine stars, never flat black. No text, no UI, no characters, no logos, no border, no large bright stars that resemble targets. This is actual background art, not a phone mockup."
+  },
+  {
+    "asset": "src/assets/arcade/aurora.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: portrait scenic background for Cosmiq mobile arcade game. Paint a magnificent alien aurora world, 1024x1536 portrait, full-bleed premium science fantasy environment. Emerald, turquoise and jade aurora ribbons arch across a deep cobalt and amethyst starry galaxy; small luminous lavender planet near the upper left. Distant jagged alien mountains and a glassy teal lake in the bottom quarter, hints of bioluminescent crystals only at bottom corners. Beautiful textured atmospheric painting, glowing color gradients, convincing vast depth. Keep central 60 percent calm dark midnight teal with fine stars so game pieces remain legible. Bright colors around edges, not a giant white central light. No characters, no text, no UI, no logos or borders. Actual background artwork, not a mockup."
+  },
+  {
+    "asset": "src/assets/arcade/horizon.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: portrait game background for Cosmiq mobile arcade. Create a lush colorful cosmic sunset planet scene, 1024x1536 portrait, edge-to-edge cinematic digital painting with exquisite atmosphere and fine star detail. A huge curved planet horizon in the lower quarter with luminous golden coral atmosphere fading into magenta and royal purple nebula ribbons. Distant small moons in the upper corners, a delicate dusty galactic spiral in the upper left, infinite midnight blue stars. Beautiful warm amber, peach, electric pink and violet highlights against dark indigo space. Broad quiet dark indigo middle section for overlaying readable game pieces, color and bright detail concentrated at the perimeter and bottom horizon. Atmospheric rich depth, not geometric flat art. No text, no interface, no characters, no logos, no border. Actual background art, not a device mockup."
+  },
+  {
+    "asset": "src/assets/arcade/nebula.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: wide landscape starfield background for a space dodge/shooter arcade game, actual artwork not a mockup. Create a premium painterly galactic nebula panorama, landscape 1536x1024. Sweeping detailed sapphire, electric cyan and amethyst nebula clouds curling along left and right edges, a distant small ringed planet partly cropped in upper left, scarlet and coral dust glowing softly in upper right. Tiny sharp distant star specks and convincing layered cosmic depth. Keep central 65 percent and lower middle quiet dark blue-violet space with delicate stars, absolutely no large bright points that look like projectiles or gameplay targets. Rich colorful space around edges, cinematic, inviting science fantasy. No text, UI, ships, characters, watermarks, or borders. Suitable to crop to phone portrait or panoramic landscape without losing the dark readable central playfield."
+  },
+  {
+    "asset": "src/assets/arcade/crystal-moon.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: premium Cosmiq arcade background art. Create one full-bleed 1024x1536 portrait cinematic painted science-fantasy cosmic vista. A luminous alien crystal moon: cobalt and teal crystalline ridges framing the lower corners, immense violet ringed planet partially cropped at the upper right, pale mint aurora sheets, dark sapphire starfield and curling fuchsia interstellar dust. Cool glassy crystalline atmosphere. Keep the central 65 percent quiet and dark with nuanced fine texture so bright game pieces remain readable. Bright detail stays near the perimeter, no central white flare. Rich colorful high-end game environment, exquisite subtle textures and depth. Safe to crop to landscape. No people, characters, ships, text, UI, border, watermark, or large star points resembling targets. Actual artwork, not a phone mockup."
+  },
+  {
+    "asset": "src/assets/arcade/solar-garden.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: premium Cosmiq arcade background art. Create one full-bleed 1024x1536 portrait cinematic painted science-fantasy cosmic vista. A dreamlike solar garden in space: delicate coral-orange and rose-gold nebula petals flowing along the edges, tiny amber distant suns, faint emerald cosmic dust, a small dark lavender moon upper left. Rich warm golden light, graceful organic shapes, deep plum and navy central void. Keep the central 65 percent quiet and dark with nuanced fine texture so bright game pieces remain readable. Bright detail stays near the perimeter, no central white flare. Rich colorful high-end game environment, exquisite subtle textures and depth. Safe to crop to landscape. No people, characters, ships, text, UI, border, watermark, or large star points resembling targets. Actual artwork, not a phone mockup."
+  },
+  {
+    "asset": "src/assets/arcade/tidal-cosmos.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: premium Cosmiq arcade background art. Create one full-bleed 1024x1536 portrait cinematic painted science-fantasy cosmic vista. A cosmic ocean under twin distant moons: luminous turquoise horizon and soft undulating blue-violet clouds along the lower edge, sweeping magenta aurora in upper corners, distant silver stars over deep oceanic midnight space. Immersive tranquil otherworldly depth. Keep the central 65 percent quiet and dark with nuanced fine texture so bright game pieces remain readable. Bright detail stays near the perimeter, no central white flare. Rich colorful high-end game environment, exquisite subtle textures and depth. Safe to crop to landscape. No people, characters, ships, text, UI, border, watermark, or large star points resembling targets. Actual artwork, not a phone mockup."
+  },
+  {
+    "asset": "src/assets/arcade/amethyst-rift.webp",
+    "tool": "built-in image_gen",
+    "prompt": "Use case: stylized-concept. Asset type: premium Cosmiq arcade background art. Create one full-bleed 1024x1536 portrait cinematic painted science-fantasy cosmic vista. A majestic interstellar rift: sweeping amethyst and magenta cloud canyon walls toward the outer edges, thin electric cyan rim light, tiny distant star clusters, hints of luminous sapphire geodes at bottom corners. Broad mysterious dark indigo central starfield; cinematic dimensional atmosphere. Keep the central 65 percent quiet and dark with nuanced fine texture so bright game pieces remain readable. Bright detail stays near the perimeter, no central white flare. Rich colorful high-end game environment, exquisite subtle textures and depth. Safe to crop to landscape. No people, characters, ships, text, UI, border, watermark, or large star points resembling targets. Actual artwork, not a phone mockup."
+  }
+]

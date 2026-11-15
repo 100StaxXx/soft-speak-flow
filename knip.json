@@ -15,6 +15,9 @@
   ],
   "ignoreDependencies": [
     "@capacitor/android",
-    "@capgo/capacitor-social-login"
+    "@capgo/capacitor-social-login",
+    "@imagemagick/magick-wasm",
+    "pngjs",
+    "@types/pngjs"
   ]
 }

@@ -10,6 +10,7 @@ import {
   type LazyExoticComponent,
 } from "react";
 import { MainTabVisibilityProvider } from "@/contexts/MainTabVisibilityContext";
+import { RouteLoadingSkeleton } from "@/components/skeletons/RouteLoadingSkeleton";
 import { logger } from "@/utils/logger";
 
 type MainTabPath = "/mentor" | "/journeys" | "/campaigns" | "/companion";
@@ -34,14 +35,6 @@ const initialScrollPositions: Record<MainTabPath, number> = {
 };
 
 const SCROLL_RESTORE_EPSILON_PX = 1;
-
-const MainTabLoadingFallback = memo(() => (
-  <div className="flex min-h-[60vh] items-center justify-center" aria-label="Loading tab">
-    <div className="h-10 w-10 rounded-full border-4 border-primary border-t-transparent animate-spin" />
-  </div>
-));
-
-MainTabLoadingFallback.displayName = "MainTabLoadingFallback";
 
 export const MainTabsKeepAlive = memo(({ activePath }: { activePath: MainTabPath }) => {
   const [mountedTabs, setMountedTabs] = useState<MainTabPath[]>([activePath]);
@@ -105,7 +98,7 @@ export const MainTabsKeepAlive = memo(({ activePath }: { activePath: MainTabPath
   return (
     <div className="relative">
       {TAB_ORDER.map((path) => {
-        if (!mountedTabs.includes(path)) return null;
+        if (path !== activePath && !mountedTabs.includes(path)) return null;
 
         const TabPage = TAB_COMPONENTS[path];
         const isActive = path === activePath;
@@ -114,7 +107,7 @@ export const MainTabsKeepAlive = memo(({ activePath }: { activePath: MainTabPath
           <div key={path} style={{ display: isActive ? "block" : "none" }} aria-hidden={!isActive}>
             <MainTabVisibilityProvider isTabActive={isActive}>
               <section>
-                <Suspense fallback={isActive ? <MainTabLoadingFallback /> : null}>
+                <Suspense fallback={isActive ? <RouteLoadingSkeleton path={path} /> : null}>
                   <TabPage />
                 </Suspense>
               </section>

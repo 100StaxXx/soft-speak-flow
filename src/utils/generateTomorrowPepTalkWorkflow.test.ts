@@ -31,6 +31,20 @@ function createLogger() {
 }
 
 describe("insertTomorrowDailyPepTalkAndSync", () => {
+  it("preserves a ready generated transcript without another paid transcription", async () => {
+    const {supabase, spies} = createMockSupabase();
+    const beforeSync = vi.fn().mockResolvedValue(undefined);
+    const transcript = [{word:"Start",start:0,end:0.4}];
+    const result = await insertTomorrowDailyPepTalkAndSync({
+      supabase, mentorSlug:"charles", logger:createLogger(), beforeSync,
+      insertPayload:{product_mode:"cosmiq", transcript_status:"ready", transcript},
+    });
+    expect(beforeSync).toHaveBeenCalledWith("daily-123");
+    expect(spies.invoke).not.toHaveBeenCalled();
+    expect(spies.update).not.toHaveBeenCalled();
+    expect(result.transcriptSyncAttempted).toBe(false);
+    expect(result.transcriptSyncData?.transcript).toEqual(transcript);
+  });
   it("invokes transcript sync only after daily insert succeeds", async () => {
     const { supabase, spies } = createMockSupabase();
     spies.invoke.mockResolvedValue({

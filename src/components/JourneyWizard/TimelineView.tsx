@@ -1,3 +1,4 @@
+import { formatHoursEstimate } from '@/utils/formatHoursEstimate';
 import { useMemo, type CSSProperties } from 'react';
 import { motion } from 'framer-motion';
 import { format, parseISO } from 'date-fns';
@@ -112,7 +113,7 @@ export function TimelineView({
       <div className={`${plannerPathfinderTheme.mutedPanel} flex flex-wrap items-center gap-4 px-4 py-3 text-sm text-muted-foreground`}>
         <div className="flex items-center gap-1.5">
           <Clock className="w-4 h-4 text-celestial-blue" />
-          <span>~{weeklyHoursEstimate} hrs/week</span>
+          <span>~{formatHoursEstimate(weeklyHoursEstimate)} hrs/week</span>
         </div>
         <div className="flex items-center gap-1.5">
           <Star className="w-4 h-4 text-stardust-gold" />
@@ -161,7 +162,7 @@ export function TimelineView({
               <Flag className="w-5 h-5 text-epic-nature" />
             </div>
             <div>
-              <p className="font-semibold">Goal Complete!</p>
+              <p className="font-semibold">Target date</p>
               <p className="text-sm text-epic-nature/85">
                 {format(parseISO(deadline), 'EEEE, MMMM d, yyyy')}
               </p>

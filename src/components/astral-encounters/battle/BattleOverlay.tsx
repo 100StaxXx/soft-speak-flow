@@ -9,8 +9,7 @@ interface BattleOverlayProps {
   adversaryImageUrl?: string;
   adversaryName: string;
   showScreenShake?: boolean;
-  battleTimeLeft?: number;
-  battleTimeTotal?: number;
+  compact?: boolean;
 }
 
 export const BattleOverlay = memo(function BattleOverlay({
@@ -18,14 +17,13 @@ export const BattleOverlay = memo(function BattleOverlay({
   adversaryImageUrl,
   adversaryName,
   showScreenShake = false,
-  battleTimeLeft,
-  battleTimeTotal,
+  compact = false,
 }: BattleOverlayProps) {
   const isLowHP = battleState.playerHPPercent < 25;
   
   return (
     <motion.div
-      className="relative w-full"
+      className="relative w-full shrink-0"
       animate={showScreenShake ? {
         x: [0, -3, 3, -2, 2, 0],
         y: [0, 2, -2, 1, -1, 0],
@@ -57,7 +55,14 @@ export const BattleOverlay = memo(function BattleOverlay({
           paddingRight: 'env(safe-area-inset-right, 0px)',
         }}
       >
-        <div className="px-2 pt-0.5 pb-1">
+        <div className={compact ? "rhythm-battle-summary px-3 pb-2 pr-16" : "px-2 pt-0.5 pb-1"}>
+          {compact ? (
+            <div className="mb-1 flex h-10 items-center gap-2">
+              {adversaryImageUrl && <img src={adversaryImageUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />}
+              <h2 className="truncate text-xs font-bold uppercase tracking-wide text-purple-200">{adversaryName}</h2>
+            </div>
+          ) : <>
+
           {/* Large Widescreen Adversary Image */}
           <BossPortraitWidescreen
             imageUrl={adversaryImageUrl}
@@ -80,6 +85,7 @@ export const BattleOverlay = memo(function BattleOverlay({
             <span className="text-purple-400 text-xs">⚔️</span>
           </motion.div>
           
+          </>}
           {/* Full-Width Adversary HP Bar */}
           <div className="w-full px-1">
             <BattleHPBar
@@ -90,31 +96,7 @@ export const BattleOverlay = memo(function BattleOverlay({
             />
           </div>
           
-          {/* Battle Timer */}
-          {battleTimeLeft !== undefined && battleTimeTotal !== undefined && (
-            <div className="w-full px-1 mt-1">
-              <div className="flex items-center gap-2">
-                <div className="flex-1 h-1.5 bg-muted/30 rounded-full overflow-hidden">
-                  <motion.div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${(battleTimeLeft / battleTimeTotal) * 100}%`,
-                      background: battleTimeLeft <= 10 
-                        ? 'linear-gradient(90deg, #ef4444, #f87171)' 
-                        : 'linear-gradient(90deg, hsl(var(--primary)), hsl(var(--accent)))',
-                    }}
-                    animate={battleTimeLeft <= 10 ? { opacity: [1, 0.6, 1] } : {}}
-                    transition={{ duration: 0.5, repeat: Infinity }}
-                  />
-                </div>
-                <span className={`text-xs font-mono font-bold min-w-[32px] text-right ${
-                  battleTimeLeft <= 10 ? 'text-red-400' : 'text-muted-foreground'
-                }`}>
-                  {battleTimeLeft}s
-                </span>
-              </div>
-            </div>
-          )}
+
         </div>
       </div>
     </motion.div>

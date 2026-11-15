@@ -1,3 +1,6 @@
+vi.mock("@/features/campaign-plan/CampaignIdeas", () => ({ CampaignIdeas: () => null }));
+vi.mock("@/features/storybook/JourneyTodayQuests", () => ({ JourneyTodayQuests: () => <div data-testid="today-quests">Today’s Quests</div> }));
+vi.mock("@/features/schedule/CommitmentScheduleDialog", () => ({ CommitmentScheduleDialog: () => <div data-testid="time-block-settings"/> }));
 import type { HTMLAttributes, ReactNode } from "react";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -116,3 +119,5 @@ describe("Campaigns rename wiring", () => {
   });
 });
 vi.mock("@/components/GoalsActivity", () => ({ GoalsActivity: () => <div data-testid="goals-activity" /> }));
+
+vi.mock("@/features/storybook/ArcOverview", () => ({ ArcOverview: () => <div data-testid="arc-overview" /> }));

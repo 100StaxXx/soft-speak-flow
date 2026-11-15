@@ -207,7 +207,7 @@ export function FrequencyPresets({
               key={index}
               type="button"
               onClick={() => toggleWeekday(index)}
-              title={DAY_FULL[index]}
+              title={DAY_FULL[index]} aria-label={DAY_FULL[index]} aria-pressed={customDays.includes(index)} data-weekday-chip
               className={cn(
                 "w-7 h-7 rounded-full text-[10px] font-bold transition-all border",
                 isPlannerVariant

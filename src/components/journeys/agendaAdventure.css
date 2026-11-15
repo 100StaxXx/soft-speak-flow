@@ -24,19 +24,13 @@
   box-shadow: 0 10px 28px rgba(0,0,0,.32), 0 0 18px hsl(var(--primary) / .25);
 }
 .agenda-companion-beacon { animation: agenda-arrive .65s ease-out both; }
-.agenda-companion-beacon::after {
-  content: "";
-  position: absolute;
-  right: 5px;
-  top: 8px;
-  width: 13px;
-  height: 11px;
-  border-radius: 7px 7px 7px 1px;
-  border: 1px solid rgba(255,255,255,.55);
-  background: rgba(25,31,45,.9);
-  box-shadow: 0 0 10px rgba(167,139,250,.2);
-}
 .agenda-chat { color-scheme: dark; --foreground: 210 20% 96%; --muted-foreground: 215 16% 68%; }
+.agenda-chat-sparkles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.agenda-chat-sparkles span { position: absolute; color: #ffe3a5; opacity: .35; animation: agenda-chat-twinkle 6s ease-in-out infinite; }
+.agenda-chat-sparkles span:nth-child(1) { top: 16%; right: 7%; }
+.agenda-chat-sparkles span:nth-child(2) { top: 56%; left: 4%; animation-delay: -2s; font-size: 10px; }
+.agenda-chat-sparkles span:nth-child(3) { bottom: 20%; right: 13%; animation-delay: -4s; font-size: 9px; }
+@keyframes agenda-chat-twinkle { 0%,100% { opacity: .15; transform: scale(.8); } 50% { opacity: .55; transform: scale(1.1); } }
 .agenda-chat-welcome { animation: agenda-arrive .28s ease-out both; }
 .agenda-atmosphere { pointer-events: none; position: absolute; inset: 0; overflow: hidden; }
 .agenda-atmosphere span {
@@ -51,7 +45,7 @@
 @keyframes agenda-firefly { 0%,100% { opacity: 0; transform: translateY(12px); } 45% { opacity: .4; } 80% { transform: translateY(-45px); } }
 @keyframes agenda-complete { 0% { box-shadow: 0 0 0 0 rgba(110,231,183,.28); } 100% { box-shadow: 0 0 0 9px rgba(110,231,183,0); } }
 @media (prefers-reduced-motion: reduce) {
-  .agenda-companion-beacon, .agenda-chat-welcome,
+  .agenda-companion-beacon, .agenda-chat-welcome, .agenda-chat-sparkles span,
   [data-agenda-adventure] [data-quest-complete="true"], .agenda-atmosphere span { animation: none; }
   .agenda-atmosphere { display: none; }
 }

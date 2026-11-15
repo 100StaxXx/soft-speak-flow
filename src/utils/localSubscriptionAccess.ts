@@ -117,6 +117,7 @@ export function buildLocalSubscriptionAccessState(
     !subscriptionEnd &&
     (
       !options?.allowActivationGraceWithoutExpiration ||
+      Boolean(transaction?.expirationDate) ||
       transaction?.cancelled ||
       transaction?.pending ||
       transaction?.revocationDate
@@ -135,6 +136,7 @@ export function buildLocalSubscriptionAccessState(
     access_source: "subscription",
     trial_ends_at: null,
     subscribed: true,
+    verification_pending: true,
     status: "active",
     plan,
     subscription_end: subscriptionEnd ?? fallbackSubscriptionEnd,
@@ -229,19 +231,31 @@ function readLocalSubscriptionAccessRecord(
 }
 
 export function readLocalSubscriptionAccess(userId: string | null | undefined): AccessState | null {
-  return readLocalSubscriptionAccessRecord(userId)?.accessState ?? null;
+  const record = readLocalSubscriptionAccessRecord(userId);
+  if (record?.accessState.verification_pending === true) {
+    const deadline = getActivationGraceEnd(record);
+    if (deadline === null || Date.now() >= deadline) return null;
+  }
+  return record?.accessState ?? null;
 }
 
 export function readFreshLocalSubscriptionAccess(userId: string | null | undefined): AccessState | null {
   const record = readLocalSubscriptionAccessRecord(userId);
+  const graceEndsAt = getActivationGraceEnd(record);
+  return graceEndsAt !== null && Date.now() < graceEndsAt ? record?.accessState ?? null : null;
+}
+
+function getActivationGraceEnd(record: ParsedLocalSubscriptionAccessRecord | null): number | null {
   if (!record || record.isLegacy || !record.storedAt) return null;
+  const storedAtMs = Date.parse(record.storedAt);
+  if (!Number.isFinite(storedAtMs) || storedAtMs > Date.now()) return null;
+  return Math.min(storedAtMs + LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS,
+    Date.parse(record.accessState.subscription_end ?? ""));
+}
 
-  const storedAtMs = new Date(record.storedAt).getTime();
-  if (Number.isNaN(storedAtMs)) return null;
-
-  return Date.now() - storedAtMs <= LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS
-    ? record.accessState
-    : null;
+/** Original activation deadline, never extended by a render or app restart. */
+export function getLocalSubscriptionActivationGraceEnd(userId: string | null | undefined): number | null {
+  return getActivationGraceEnd(readLocalSubscriptionAccessRecord(userId));
 }
 
 export function rememberLocalSubscriptionAccess(
@@ -344,8 +358,6 @@ export function storeKitTransactionRejectedForUser(
   transaction: StoreKitTransaction | null,
   userId: string | null | undefined,
 ): boolean {
-  if (transaction?.isSandbox) return false;
-
   const keys = transactionKeys(transaction);
   if (!keys.length) return false;
 

@@ -29,13 +29,13 @@ export interface TierBattleConfig {
 }
 
 // Battle duration limits by tier (in seconds)
-// Keep resist + regular encounters at a 90s baseline for longer sessions.
+// Tier changes difficulty, never the short round budget.
 export const TIER_BATTLE_DURATION: Record<AdversaryTier, number> = {
-  common: 90,
-  uncommon: 90,
-  rare: 90,
-  epic: 90,
-  legendary: 120,
+  common: 40,
+  uncommon: 40,
+  rare: 40,
+  epic: 40,
+  legendary: 40,
 };
 
 // HP configurations by tier - rebalanced for longer encounter battles

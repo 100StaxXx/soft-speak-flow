@@ -1,5 +1,8 @@
+import { COMPANION_EVOLUTION_WAIT_MESSAGE } from "@/lib/companionPreparationCopy";
+import { clearLocalEvolutionPresentationGuards, markEvolutionPresentedLocally, wasEvolutionPresentedLocally } from "@/lib/evolutionPresentation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { getEvolutionFailureMessage } from "@/lib/companionEvolutionAvailability";
 import { useNavigate } from "react-router-dom";
 import { CompanionEvolution } from "@/components/CompanionEvolution";
 import { supabase } from "@/integrations/supabase/client";
@@ -20,17 +23,23 @@ import {
   isCompanionHatchStartedDetail,
 } from "@/lib/companionEvolutionEvents";
 import { logger } from "@/utils/logger";
+import { isEvolutionRevealBundleReady } from "@/services/evolutionRevealBundle";
 import {
   extractErrorMessage,
   isNetworkLikeError,
 } from "@/utils/networkErrors";
 import { isSupabaseMissingRelationError } from "@/utils/supabaseSchemaErrors";
 import {
+  getCurrentVisualStageBoundaryLevel,
   getProgressionLevelDisplay,
   getProgressionTierLabelForLevel,
   isTierBoundaryLevel,
 } from "@/config/progression";
 import { useCompanionMotionSafe } from "@/contexts/CompanionMotionContext";
+import {
+  createEvolutionJobRetryScheduler,
+  isEvolutionCooldown,
+} from "@/lib/companionEvolutionJobRetry";
 
 const EVOLUTION_RECORD_RETRY_DELAYS_MS = [0, 75, 150] as const;
 const EVOLUTION_ANIMATION_DISCOVERY_TIMEOUT_MS = 20_000;
@@ -101,6 +110,8 @@ type PersistedEvolutionJobMetadata = {
   requestedAt: string | null;
   completedAt: string | null;
   updatedAt: string | null;
+  nextRetryAt: string | null;
+  retryCount: number;
 };
 
 type AnimationRetryResult = {
@@ -140,14 +151,12 @@ type EvolutionPresentationRequest = Omit<
 
 const sleep = (delayMs: number) =>
   new Promise((resolve) => setTimeout(resolve, delayMs));
-const PRESENTED_EVOLUTION_STORAGE_PREFIX = "companion-evolution-presented";
 const FAILED_EVOLUTION_JOB_STORAGE_PREFIX = "companion-evolution-job-failed";
-const locallyPresentedEvolutionKeys = new Set<string>();
 const locallyNotifiedFailedEvolutionJobKeys = new Set<string>();
 const FAILED_EVOLUTION_JOB_NOTIFICATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export const clearLocalEvolutionPresentationGuardsForTest = () => {
-  locallyPresentedEvolutionKeys.clear();
+  clearLocalEvolutionPresentationGuards();
   locallyNotifiedFailedEvolutionJobKeys.clear();
   transientSupabaseReadLogTimes.clear();
 };
@@ -364,6 +373,12 @@ const toPersistedEvolutionJobMetadata = (
       typeof row?.completed_at === "string" ? row.completed_at : null,
     updatedAt:
       typeof row?.updated_at === "string" ? row.updated_at : null,
+    nextRetryAt:
+      typeof row?.next_retry_at === "string" ? row.next_retry_at : null,
+    retryCount:
+      typeof row?.retry_count === "number" && Number.isFinite(row.retry_count)
+        ? row.retry_count
+        : 0,
   };
 };
 
@@ -375,7 +390,7 @@ const fetchLatestEvolutionJobMetadata = async ({
   const { data, error } = await supabase
     .from("companion_evolution_jobs")
     .select(
-      "id, companion_id, requested_stage, status, error_code, error_message, requested_at, completed_at, updated_at",
+      "id, companion_id, requested_stage, status, error_code, error_message, requested_at, completed_at, updated_at, next_retry_at, retry_count",
     )
     .eq("user_id", userId)
     .order("requested_at", { ascending: false })
@@ -472,40 +487,10 @@ const isUniqueViolation = (error: unknown): boolean =>
   "code" in error &&
   (error as { code?: unknown }).code === "23505";
 
-const getPresentedEvolutionStorageKey = (
-  userId: string,
-  evolutionId: string,
-): string => `${PRESENTED_EVOLUTION_STORAGE_PREFIX}:${userId}:${evolutionId}`;
-
 const getFailedEvolutionJobStorageKey = (
   userId: string,
   jobId: string,
 ): string => `${FAILED_EVOLUTION_JOB_STORAGE_PREFIX}:${userId}:${jobId}`;
-
-const markEvolutionPresentedLocally = (userId: string, evolutionId: string) => {
-  const storageKey = getPresentedEvolutionStorageKey(userId, evolutionId);
-  locallyPresentedEvolutionKeys.add(storageKey);
-
-  try {
-    window.localStorage.setItem(storageKey, new Date().toISOString());
-  } catch {
-    // localStorage can be unavailable in privacy modes; the RPC remains authoritative.
-  }
-};
-
-const wasEvolutionPresentedLocally = (
-  userId: string,
-  evolutionId: string,
-): boolean => {
-  const storageKey = getPresentedEvolutionStorageKey(userId, evolutionId);
-  if (locallyPresentedEvolutionKeys.has(storageKey)) return true;
-
-  try {
-    return Boolean(window.localStorage.getItem(storageKey));
-  } catch {
-    return false;
-  }
-};
 
 const markFailedEvolutionJobNotifiedLocally = (userId: string, jobId: string) => {
   const storageKey = getFailedEvolutionJobStorageKey(userId, jobId);
@@ -904,28 +889,45 @@ const waitForEvolutionAnimation = async ({
 };
 
 const markEvolutionAnimationPresented = async (evolutionId: string) => {
-  const { error } = await supabase.rpc(
-    "mark_companion_evolution_animation_presented",
-    {
-      p_evolution_id: evolutionId,
-    },
-  );
-
-  if (error) {
+  try {
+    const { error } = await supabase.rpc(
+      "mark_companion_evolution_animation_presented",
+      { p_evolution_id: evolutionId },
+    );
+    if (error) throw error;
+    return true;
+  } catch (error) {
+    // The local receipt already records the completed reveal. A transport
+    // rejection must not escape the fire-and-forget server acknowledgement.
     logger.warn(
       "Evolution listener: Failed to mark evolution animation as presented",
-      {
-        evolutionId,
-        error: error.message,
-      },
+      { evolutionId, error: extractErrorMessage(error) },
     );
     return false;
   }
-
-  return true;
 };
 
 export const GlobalEvolutionListener = () => {
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const previousUserId = useRef(userId);
+  const { setPendingEvolutionReveal, setIsEvolvingLoading } = useEvolution();
+  const { setEvolutionInProgress } = useCelebration();
+
+  useEffect(() => {
+    if (previousUserId.current === userId) return;
+    previousUserId.current = userId;
+    setPendingEvolutionReveal(null);
+    setIsEvolvingLoading(false);
+    setEvolutionInProgress(false);
+  }, [userId, setPendingEvolutionReveal, setIsEvolvingLoading, setEvolutionInProgress]);
+
+  // Dispose timers, subscriptions, preloads, and in-flight presentation guards
+  // together. A new account must never resume another account's hatch.
+  return userId ? <AccountEvolutionListener key={userId} /> : null;
+};
+
+const AccountEvolutionListener = () => {
   const { user } = useAuth();
   const { mentorId: resolvedMentorId } = useMentorConnection();
   const navigate = useNavigate();
@@ -955,6 +957,10 @@ export const GlobalEvolutionListener = () => {
   const recentLocalHatchKeysRef = useRef(new Map<string, number>());
   const recordedEvolutionMemoryIdsRef = useRef(new Set<string>());
   const mountedRef = useRef(true);
+  const evolutionJobSchedulerRef = useRef<ReturnType<
+    typeof createEvolutionJobRetryScheduler<PersistedEvolutionJobMetadata>
+  > | null>(null);
+  const evolutionJobStatusNotificationsRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -962,6 +968,41 @@ export const GlobalEvolutionListener = () => {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const scheduler = createEvolutionJobRetryScheduler<PersistedEvolutionJobMetadata>(
+      async (job) => {
+        const pending = pendingEvolutionRevealRef.current;
+        if (
+          !mountedRef.current ||
+          (pending?.status === "ready" &&
+            pending.companionId === job.companionId &&
+            pending.newStage === job.requestedStage) ||
+          activeEvolutionKeyRef.current === `${job.companionId}:${job.requestedStage}`
+        ) return;
+
+        const { error } = await supabase.functions.invoke("process-companion-evolution-job", {
+          body: { jobId: job.id },
+        });
+        if (error) throw error;
+      },
+      (error, jobId) => {
+        logEvolutionSupabaseReadError({
+          logKey: "process-evolution-job",
+          message: "Evolution listener: Evolution job request failed",
+          context: { jobId },
+          error,
+        });
+      },
+    );
+    evolutionJobSchedulerRef.current = scheduler;
+    evolutionJobStatusNotificationsRef.current.clear();
+    return () => {
+      scheduler.dispose();
+      evolutionJobSchedulerRef.current = null;
+    };
+  }, [user?.id]);
 
   const buildEvolutionKey = useCallback(
     (companionId: string, stage: number) => `${companionId}:${stage}`,
@@ -1364,7 +1405,7 @@ export const GlobalEvolutionListener = () => {
         if (!presentationRetryNotifiedKeysRef.current.has(key)) {
           presentationRetryNotifiedKeysRef.current.add(key);
           toast.info(
-            "Your companion animation is still preparing. We'll keep trying in the background.",
+            COMPANION_EVOLUTION_WAIT_MESSAGE,
           );
         }
 
@@ -1467,19 +1508,8 @@ export const GlobalEvolutionListener = () => {
               },
             );
             presentationRetryNotifiedKeysRef.current.delete(key);
-            if (user?.id) {
-              markEvolutionPresentedLocally(user.id, readyEvolution.id);
-            }
+            // A failed/unsupported movie was not watched. Never write a presentation receipt.
             clearPendingRevealForEvolution({ companionId, stage: level });
-            void markEvolutionAnimationPresented(readyEvolution.id).then(
-              (marked) => {
-                if (marked) {
-                  queryClient.invalidateQueries({
-                    queryKey: ["companion-evolution-moments"],
-                  });
-                }
-              },
-            );
             return false;
           }
 
@@ -1487,6 +1517,10 @@ export const GlobalEvolutionListener = () => {
           return false;
         }
 
+        if (!await isEvolutionRevealBundleReady(persistedEvolution.id)) {
+          schedulePresentationRetry("companion_moments_preparing");
+          return false;
+        }
         presentationRetryNotifiedKeysRef.current.delete(key);
         const readyPendingEvolution = {
           evolutionId: persistedEvolution.id,
@@ -1499,9 +1533,11 @@ export const GlobalEvolutionListener = () => {
           presetId,
           element,
         };
-        markPendingRevealReady(readyPendingEvolution);
         pendingPreloadKeyRef.current = key;
         setPendingEvolutionData(readyPendingEvolution);
+        // The server has finished the hatch. Hidden media buffering is only an
+        // optimization: iOS can defer it until the user taps the visible player.
+        markPendingRevealReady(readyPendingEvolution);
         queuedForPreload = true;
         return true;
       } finally {
@@ -1589,10 +1625,14 @@ export const GlobalEvolutionListener = () => {
         },
       );
 
+      // A failed preload is not readiness. Release the dedupe lock so the
+      // normal hydration poll can retry without publishing a false ready toast.
       pendingPreloadKeyRef.current = null;
+      pendingEvolutionKeysRef.current.delete(key);
+      setIsEvolvingLoading(false);
       setPendingEvolutionData(null);
     },
-    [buildEvolutionKey, pendingEvolutionData],
+    [buildEvolutionKey, pendingEvolutionData, setIsEvolvingLoading],
   );
 
   useEffect(() => {
@@ -1843,10 +1883,6 @@ export const GlobalEvolutionListener = () => {
       const currentPendingMatches =
         currentPending?.companionId === companionId &&
         currentPending.newStage === currentStage;
-      if (currentPendingMatches && currentPending.status === "ready") {
-        setIsEvolvingLoading(false);
-        return;
-      }
 
       const currentEvolution = await fetchPersistedEvolutionMetadata({
         companionId,
@@ -1862,7 +1898,7 @@ export const GlobalEvolutionListener = () => {
       }
 
       if (!shouldHydratePendingEvolutionReveal(currentEvolution)) {
-        if (currentPendingMatches && currentPending.status === "preparing") {
+        if (currentPendingMatches) {
           clearPendingRevealForEvolution({
             companionId,
             stage: currentStage,
@@ -1882,7 +1918,12 @@ export const GlobalEvolutionListener = () => {
         return;
       }
 
-      const previousStage = Math.max(0, currentStage - 1);
+      if (currentPendingMatches && currentPending.status === "ready") {
+        setIsEvolvingLoading(false);
+        return;
+      }
+
+      const previousStage = getCurrentVisualStageBoundaryLevel(currentStage - 1);
       let previousImageUrl: string | null =
         typeof companionRecord?.initial_image_url === "string"
           ? companionRecord.initial_image_url
@@ -1952,7 +1993,17 @@ export const GlobalEvolutionListener = () => {
         return;
       }
 
-      if (currentEvolution.animationVideoUrl) {
+      const bundleReady = currentEvolution.animationVideoUrl
+        ? await isEvolutionRevealBundleReady(currentEvolution.id)
+        : false;
+      // The same reveal may finish (or this account may unmount) while its
+      // readiness read is in flight. Never resurrect a watched presentation.
+      if (!mountedRef.current) return;
+      if (wasEvolutionPresentedLocally(user.id, currentEvolution.id)) {
+        clearPendingRevealForEvolution({ companionId, stage: currentStage });
+        return;
+      }
+      if (currentEvolution.animationVideoUrl && bundleReady) {
         const key = buildEvolutionKey(companionId, currentStage);
         const previousImageForPreload = currentPendingMatches && currentPending
           ? currentPending.previousImageUrl
@@ -1985,8 +2036,10 @@ export const GlobalEvolutionListener = () => {
 
         pendingEvolutionKeysRef.current.add(key);
         pendingPreloadKeyRef.current = key;
-        markPendingRevealReady(readyPendingEvolution);
         setPendingEvolutionData(readyPendingEvolution);
+        // Keep returning users out of Preparing even when offscreen preload is
+        // suspended. Actual playback still handles loading and interruption.
+        markPendingRevealReady(readyPendingEvolution);
         return;
       }
 
@@ -2041,6 +2094,9 @@ export const GlobalEvolutionListener = () => {
         )
         .eq("id", job.companionId)
         .maybeSingle();
+
+      // A terminal update or a newer retry can arrive during this read.
+      if (!evolutionJobSchedulerRef.current?.isCurrent(job)) return;
 
       if (error) {
         logEvolutionSupabaseReadError({
@@ -2156,12 +2212,11 @@ export const GlobalEvolutionListener = () => {
 
       markFailedEvolutionJobNotifiedLocally(user.id, job.id);
       const normalizedCode = normalizeAnimationReason(job.errorCode);
-      const message =
-        normalizedCode === "not_enough_xp"
-          ? "Your companion is not ready to evolve yet."
-          : normalizedCode === "rate_limited"
-            ? "Evolution is on cooldown. Please try again in a little while."
-            : "Unable to evolve your companion. Please try again.";
+      if (normalizedCode === "cinema_event_preparing") {
+        toast.info(COMPANION_EVOLUTION_WAIT_MESSAGE);
+        return;
+      }
+      const message = getEvolutionFailureMessage(normalizedCode);
 
       toast.error(message);
     },
@@ -2170,16 +2225,37 @@ export const GlobalEvolutionListener = () => {
 
   const handleEvolutionJobMetadata = useCallback(
     async (job: PersistedEvolutionJobMetadata) => {
+      if (!evolutionJobSchedulerRef.current?.update(job)) return;
       invalidateCompanionQueries();
       const key = buildEvolutionKey(job.companionId, job.requestedStage);
 
       if (job.status === "queued" || job.status === "processing") {
-        await setPreparingStateForEvolutionJob(job);
-        if (job.status === "queued") {
-          void supabase.functions.invoke("process-companion-evolution-job", {
-            body: { jobId: job.id },
-          });
+        const currentPending = pendingEvolutionRevealRef.current;
+        if (
+          (currentPending?.status === "ready" &&
+            currentPending.companionId === job.companionId &&
+            currentPending.newStage === job.requestedStage) ||
+          activeEvolutionKeyRef.current === key
+        ) return;
+
+        const code = normalizeAnimationReason(job.errorCode);
+        const isCooldown = job.status === "queued" && isEvolutionCooldown(code);
+        if (isCooldown || code === "cinema_event_preparing") {
+          const notificationKey = `${job.id}:${isCooldown ? "cooldown" : "cinema"}`;
+          if (!evolutionJobStatusNotificationsRef.current.has(notificationKey)) {
+            evolutionJobStatusNotificationsRef.current.add(notificationKey);
+            toast.info(isCooldown
+              ? getTimestampMs(job.nextRetryAt) !== null
+                ? "Evolution is on cooldown. We'll try again when the cooldown ends."
+                : "Evolution is on cooldown. Please try again later."
+              : COMPANION_EVOLUTION_WAIT_MESSAGE);
+          }
         }
+        if (isCooldown) {
+          clearPendingRevealForEvolution({ companionId: job.companionId, stage: job.requestedStage });
+          return;
+        }
+        await setPreparingStateForEvolutionJob(job);
         return;
       }
 
@@ -2210,6 +2286,7 @@ export const GlobalEvolutionListener = () => {
     },
     [
       buildEvolutionKey,
+      clearPendingRevealForEvolution,
       clearPresentationRetryTimer,
       hydratePendingEvolutionReveal,
       invalidateCompanionQueries,
@@ -2222,9 +2299,10 @@ export const GlobalEvolutionListener = () => {
 
   const hydrateLatestEvolutionJob = useCallback(async () => {
     if (!user?.id) return;
+    const scheduler = evolutionJobSchedulerRef.current;
 
     const latestJob = await fetchLatestEvolutionJobMetadata({ userId: user.id });
-    if (!latestJob || !mountedRef.current) {
+    if (!latestJob || !mountedRef.current || scheduler !== evolutionJobSchedulerRef.current) {
       return;
     }
 
@@ -2271,6 +2349,7 @@ export const GlobalEvolutionListener = () => {
   useEffect(() => {
     if (!user?.id) return;
 
+    let subscribed = true;
     const jobChannel = supabase
       .channel(`companion-evolution-jobs-${user.id}`)
       .on(
@@ -2282,6 +2361,7 @@ export const GlobalEvolutionListener = () => {
           filter: `user_id=eq.${user.id}`,
         },
         async (payload) => {
+          if (!subscribed) return;
           const metadata = toPersistedEvolutionJobMetadata(
             payload.new as Record<string, unknown> | null,
           );
@@ -2304,6 +2384,7 @@ export const GlobalEvolutionListener = () => {
       });
 
     return () => {
+      subscribed = false;
       supabase.removeChannel(jobChannel);
     };
   }, [handleEvolutionJobMetadata, user?.id]);
@@ -2466,58 +2547,48 @@ export const GlobalEvolutionListener = () => {
       {isEvolving && evolutionData && (
         <CompanionEvolution
           isEvolving={isEvolving}
+          companionId={evolutionData.companionId}
           previousStage={evolutionData.previousLevel}
           newStage={evolutionData.level}
           previousImageUrl={evolutionData.previousImageUrl}
           newImageUrl={evolutionData.imageUrl}
+          newImageRole="portrait"
           animationVideoUrl={evolutionData.animationVideoUrl}
           presetId={evolutionData.presetId}
           element={evolutionData.element}
-          onAnimationError={() => {
-            const key = buildEvolutionKey(
-              evolutionData.companionId,
-              evolutionData.level,
-            );
+          onPlaybackInterrupted={() => {
             setIsEvolving(false);
             setEvolutionData(null);
             activeEvolutionKeyRef.current = null;
-            pendingEvolutionKeysRef.current.delete(key);
-            setIsEvolvingLoading(true);
+            setIsEvolvingLoading(false);
             setEvolutionInProgress(false);
             setPendingRevealState({
-              status: "preparing",
-              evolutionId: evolutionData.evolutionId,
+              status: "ready", evolutionId: evolutionData.evolutionId,
               companionId: evolutionData.companionId,
-              previousStage: evolutionData.previousLevel,
-              newStage: evolutionData.level,
-              previousImageUrl: evolutionData.previousImageUrl,
-              newImageUrl: evolutionData.imageUrl,
-              animationVideoUrl: null,
-              presetId: evolutionData.presetId ?? null,
-              element: evolutionData.element ?? null,
+              previousStage: evolutionData.previousLevel, newStage: evolutionData.level,
+              previousImageUrl: evolutionData.previousImageUrl, newImageUrl: evolutionData.imageUrl,
+              animationVideoUrl: evolutionData.animationVideoUrl,
+              presetId: evolutionData.presetId ?? null, element: evolutionData.element ?? null,
             });
-            toast.info(
-              "Your companion animation needs another pass. We'll try again.",
-            );
-            void requestAnimationJobRetry({
-              companionId: evolutionData.companionId,
-              stage: evolutionData.level,
-              reason: "playback_error",
-              force: true,
-            }).then(() => {
-              void beginEvolutionPresentationWhenReady({
-                companionId: evolutionData.companionId,
-                previousLevel: evolutionData.previousLevel,
-                level: evolutionData.level,
-                previousImageUrl: evolutionData.previousImageUrl,
-                imageUrl: evolutionData.imageUrl,
-                presetId: evolutionData.presetId,
-                element: evolutionData.element,
-                dispatchLoadingStart: false,
-              });
-            });
+            toast.info("Your reveal is saved. Tap Reveal to watch it again.");
           }}
           onComplete={() => {
+            if (user?.id) markEvolutionPresentedLocally(user.id, evolutionData.evolutionId);
+            // The reveal is backed by a completed persisted evolution. Apply its
+            // appearance immediately, then reconcile the rest of the server row.
+            if (user?.id) queryClient.setQueryData(["companion", user.id], (cached: Record<string, unknown> | undefined) => {
+              if (!cached || cached.id !== evolutionData.companionId || cached.user_id !== user.id
+                || Number(cached.current_stage) > evolutionData.level) return cached;
+              if (cached.current_stage === evolutionData.level && cached.current_image_url === evolutionData.imageUrl) return cached;
+              return {...cached, current_stage:evolutionData.level, current_image_url:evolutionData.imageUrl,
+                current_image_focal_x:null, current_image_focal_y:null, cached_creature_name:null,
+                launcher_image_url:null, launcher_image_source_url:null,
+                launcher_image_focal_x:null, launcher_image_focal_y:null};
+            });
+            // Completion must refresh the claimed appearance even if realtime
+            // was missed while the movie was playing. No app restart required.
+            invalidateCompanionQueries();
+            queryClient.invalidateQueries({queryKey:["companion-animation-package"]});
             const completedEvolutionId = evolutionData.evolutionId;
             const completedKey = buildEvolutionKey(
               evolutionData.companionId,

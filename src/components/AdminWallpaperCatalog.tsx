@@ -13,9 +13,8 @@ import {
   type WallpaperPublishState,
 } from "@/shared/wallpaperCatalog";
 
-type WallpaperAssetRow = Database["public"]["Tables"]["wallpaper_assets"]["Row"];
-type DailyWallpaperAssignmentInsert = Database["public"]["Tables"]["daily_wallpaper_assignments"]["Insert"];
-type DailyWallpaperAssignmentRow = Database["public"]["Tables"]["daily_wallpaper_assignments"]["Row"];
+type WallpaperAssetRow = Database["public"]["Tables"]["cosmiq_wallpaper_assets"]["Row"];
+type DailyWallpaperAssignmentRow = Database["public"]["Tables"]["cosmiq_daily_wallpaper_assignments"]["Row"];
 
 const stateBadgeClasses: Record<WallpaperPublishState, string> = {
   ready: "bg-emerald-500/15 text-emerald-300 border border-emerald-400/20",
@@ -57,12 +56,12 @@ export const AdminWallpaperCatalog = () => {
 
     const [assetsResult, assignmentsResult] = await Promise.all([
       supabase
-        .from("wallpaper_assets")
+        .from("cosmiq_wallpaper_assets")
         .select("*")
         .order("created_at", { ascending: false })
         .limit(24),
       supabase
-        .from("daily_wallpaper_assignments")
+        .from("cosmiq_daily_wallpaper_assignments")
         .select("id, page_key, for_date, wallpaper_asset_id, assignment_source, created_at, updated_at")
         .eq("for_date", todayKey),
     ]);
@@ -98,7 +97,7 @@ export const AdminWallpaperCatalog = () => {
   const regenerateDailySet = useCallback(async () => {
     setIsGeneratingBacklog(true);
 
-    const { data, error } = await supabase.functions.invoke("rotate-daily-wallpapers", {
+    const { data, error } = await supabase.functions.invoke("cosmiq-rotate-daily-wallpapers", {
       body: {
         startDate: todayKey,
         daysAhead: 4,
@@ -128,10 +127,9 @@ export const AdminWallpaperCatalog = () => {
   const setAssetState = useCallback(async (asset: WallpaperAssetRow, publishState: WallpaperPublishState) => {
     setMutatingId(asset.id);
 
-    const { error } = await supabase
-      .from("wallpaper_assets")
-      .update({ publish_state: publishState })
-      .eq("id", asset.id);
+    const { error } = await supabase.functions.invoke("cosmiq-rotate-daily-wallpapers", {
+      body: { action: "set_state", assetId: asset.id, publishState, forDate: todayKey },
+    });
 
     if (error) {
       console.error(`Failed to set wallpaper state to ${publishState}:`, error);
@@ -140,33 +138,17 @@ export const AdminWallpaperCatalog = () => {
       return;
     }
 
-    if (liveAssignments[asset.page_key]?.wallpaper_asset_id === asset.id) {
-      await supabase
-        .from("daily_wallpaper_assignments")
-        .delete()
-        .eq("page_key", asset.page_key)
-        .eq("for_date", todayKey)
-        .eq("wallpaper_asset_id", asset.id);
-    }
-
     toast.success(`Wallpaper marked as ${publishState.replaceAll("_", " ")}`);
     setMutatingId(null);
     await fetchCatalog();
-  }, [fetchCatalog, liveAssignments, todayKey]);
+  }, [fetchCatalog, todayKey]);
 
   const featureAssetToday = useCallback(async (asset: WallpaperAssetRow) => {
     setMutatingId(asset.id);
 
-    const payload: DailyWallpaperAssignmentInsert = {
-      page_key: asset.page_key,
-      for_date: todayKey,
-      wallpaper_asset_id: asset.id,
-      assignment_source: "admin_override",
-    };
-
-    const { error } = await supabase
-      .from("daily_wallpaper_assignments")
-      .upsert(payload, { onConflict: "page_key,for_date" });
+    const { error } = await supabase.functions.invoke("cosmiq-rotate-daily-wallpapers", {
+      body: { action: "feature", assetId: asset.id, forDate: todayKey },
+    });
 
     if (error) {
       console.error("Failed to feature wallpaper:", error);

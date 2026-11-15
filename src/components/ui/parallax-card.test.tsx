@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const capacitorMocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(),
   getPlatform: vi.fn(),
+  useScroll: vi.fn(() => ({ scrollYProgress: 0 })),
 }));
 
 vi.mock("@capacitor/core", () => ({
@@ -23,7 +24,7 @@ vi.mock("framer-motion", () => ({
     ),
   },
   useReducedMotion: () => false,
-  useScroll: () => ({ scrollYProgress: 0 }),
+  useScroll: capacitorMocks.useScroll,
   useTransform: () => 0,
   useSpring: (value: unknown) => value,
 }));
@@ -32,6 +33,7 @@ import { ParallaxCard } from "./parallax-card";
 
 describe("ParallaxCard", () => {
   beforeEach(() => {
+    capacitorMocks.useScroll.mockClear();
     capacitorMocks.isNativePlatform.mockReset();
     capacitorMocks.getPlatform.mockReset();
     capacitorMocks.isNativePlatform.mockReturnValue(false);
@@ -48,6 +50,7 @@ describe("ParallaxCard", () => {
       </ParallaxCard>,
     );
 
+    expect(capacitorMocks.useScroll).not.toHaveBeenCalled();
     expect(screen.queryByTestId("motion-wrapper")).not.toBeInTheDocument();
     expect(screen.getByText("Card Body")).toBeInTheDocument();
   });

@@ -3,6 +3,7 @@ import type { AccessState } from "@/hooks/useAccessState";
 import type { StoreKitTransaction } from "@/types/subscription";
 import {
   buildLocalSubscriptionAccessState,
+  getLocalSubscriptionActivationGraceEnd,
   LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS,
   readFreshLocalSubscriptionAccess,
   readLocalSubscriptionAccess,
@@ -35,6 +36,39 @@ const transaction = (overrides: Partial<StoreKitTransaction> = {}): StoreKitTran
 });
 
 describe("localSubscriptionAccess", () => {
+  it("bounds remembered unverified access during outages without shortening verified subscriptions", () => {
+    rememberLocalSubscriptionAccess(userId, { ...activeAccessState, verification_pending: true }, transaction());
+    expect(readLocalSubscriptionAccess(userId)?.has_access).toBe(true);
+    vi.advanceTimersByTime(LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS);
+    expect(readLocalSubscriptionAccess(userId)).toBeNull();
+    rememberLocalSubscriptionAccess(userId, { ...activeAccessState, verification_pending: false }, transaction());
+    vi.advanceTimersByTime(LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS);
+    expect(readLocalSubscriptionAccess(userId)?.has_access).toBe(true);
+  });
+
+  it("does not trust a legacy unverified cache without an original activation timestamp", () => {
+    localStorage.setItem(storageKey, JSON.stringify({ ...activeAccessState, verification_pending: true }));
+    expect(readLocalSubscriptionAccess(userId)).toBeNull();
+  });
+  it("keeps activation grace anchored to purchase storage time and does not extend it on reads", () => {
+    rememberLocalSubscriptionAccess(userId, activeAccessState, transaction());
+    const initialDeadline = getLocalSubscriptionActivationGraceEnd(userId);
+    expect(initialDeadline).toBe(Date.now() + LOCAL_SUBSCRIPTION_ACTIVATION_GRACE_MS);
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(getLocalSubscriptionActivationGraceEnd(userId)).toBe(initialDeadline);
+    expect(readFreshLocalSubscriptionAccess(userId)).not.toBeNull();
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(readFreshLocalSubscriptionAccess(userId)).toBeNull();
+  });
+
+  it("never treats a future-dated cache record as fresh activation", () => {
+    rememberLocalSubscriptionAccess(userId, activeAccessState, transaction());
+    const record = JSON.parse(localStorage.getItem(storageKey)!);
+    record.storedAt = new Date(Date.now() + 60_000).toISOString();
+    localStorage.setItem(storageKey, JSON.stringify(record));
+    expect(getLocalSubscriptionActivationGraceEnd(userId)).toBeNull();
+    expect(readFreshLocalSubscriptionAccess(userId)).toBeNull();
+  });
   it("honors the entire 14-day Apple trial instead of ending access after three days", () => {
     const trial = transaction({ purchaseDate: "2026-05-18T12:00:00.000Z", expirationDate: "2026-06-01T12:00:00.000Z" });
     vi.setSystemTime(new Date("2026-05-22T12:00:00.000Z"));
@@ -166,15 +200,11 @@ describe("localSubscriptionAccess", () => {
     expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
-  it("does not let a cached rejection block an active sandbox transaction", () => {
+  it("honors an account-binding rejection for sandbox transactions too", () => {
     rememberRejectedLocalSubscriptionTransaction(userId, transaction());
 
     expect(buildLocalSubscriptionAccessState(transaction({
       isSandbox: true,
-    }), userId, "yearly")).toMatchObject({
-      has_access: true,
-      subscribed: true,
-      plan: "yearly",
-    });
+    }), userId, "yearly")).toBeNull();
   });
 });

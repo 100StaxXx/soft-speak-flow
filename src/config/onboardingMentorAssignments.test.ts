@@ -247,3 +247,24 @@ describe("buildOnboardingAssignmentKey", () => {
     expect(key).toBe("either_works|emotions_healing|encouraging_supportive|belief_support");
   });
 });
+
+
+describe('multiple focus matching', () => {
+  it('considers every focus, stays order-independent and respects guide preference across all combinations', () => {
+    let changedFromFirstFocus = 0;
+    for (let mask = 1; mask < 16; mask++) {
+      const focuses = FOCUS_OPTION_IDS.filter((_, index) => mask & (1 << index));
+      for (const energy of ENERGY_OPTION_IDS) for (const tone of TONE_OPTION_IDS) for (const progress of PROGRESS_OPTION_IDS) {
+        const answers = makeAnswers(energy, focuses[0], tone, progress).map(answer => answer.questionId === 'focus_area' ? {...answer, optionIds: focuses} : answer);
+        const winner = resolvePreassignedMentorSlug(answers);
+        expect(winner).toBeTruthy();
+        if (energy === 'feminine_presence') expect(feminineSlugs.has(winner!)).toBe(true);
+        if (energy === 'masculine_presence') expect(masculineSlugs.has(winner!)).toBe(true);
+        const reversed = answers.map(answer => answer.questionId === 'focus_area' ? {...answer, optionIds: [...focuses].reverse().concat(focuses)} : answer);
+        expect(resolvePreassignedMentorSlug(reversed)).toBe(winner);
+        if (winner !== resolvePreassignedMentorSlug(makeAnswers(energy, focuses[0], tone, progress))) changedFromFirstFocus++;
+      }
+    }
+    expect(changedFromFirstFocus).toBeGreaterThan(0);
+  });
+});

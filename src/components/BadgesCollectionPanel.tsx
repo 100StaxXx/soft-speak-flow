@@ -1,3 +1,4 @@
+import { BadgeCollections } from '@/features/badges/BadgeCollections';
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -5,7 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Card } from "./ui/card";
 import { Badge } from "./ui/badge";
 import { Skeleton } from "./ui/skeleton";
-import { Award, Lock } from "lucide-react";
+import { Award } from "lucide-react";
 import { BADGE_CATALOG, BadgeCategory, CATEGORY_LABELS, BadgeDefinition } from "@/data/badgeCatalog";
 import {
   Dialog,
@@ -16,6 +17,8 @@ import {
 import type { CompanionLayoutMode } from "@/hooks/useCompanionLayoutMode";
 import { normalizeAchievementType } from "@/lib/achievementTypes";
 import { isSupabaseMissingRelationError } from "@/utils/supabaseSchemaErrors";
+import { isCoreBadge } from "@/config/collectionMilestones";
+import { Button } from "./ui/button";
 
 type FilterCategory = 'all' | BadgeCategory;
 
@@ -29,11 +32,19 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
   const [selectedBadge, setSelectedBadge] = useState<{ badge: BadgeDefinition; earned: boolean } | null>(null);
   const isDesktop = layoutMode === "desktop";
 
-  const { data: earnedAchievements, isLoading } = useQuery({
+  const { data: earnedAchievements, isLoading, isError, refetch } = useQuery({
     queryKey: ["achievements", user?.id],
     enabled: !!user,
     queryFn: async () => {
       if (!user?.id) return [];
+      // Quiet reconciliation of the eight milestones only; never rolls gifts.
+      try {
+        const { error: syncError } = await supabase.rpc("sync_core_badges");
+        if (syncError) throw syncError;
+      } catch (syncError) {
+        // Older servers or a failed reconciliation must not hide earned history.
+        console.warn("Core badge sync deferred", syncError);
+      }
       const { data, error } = await supabase
         .from("achievements")
         .select("achievement_type, earned_at")
@@ -54,21 +65,24 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
     );
   }, [earnedAchievements]);
 
-  const filteredBadges = useMemo(() => {
-    if (activeFilter === 'all') return BADGE_CATALOG;
-    return BADGE_CATALOG.filter(b => b.category === activeFilter);
-  }, [activeFilter]);
+  const availableBadges = useMemo(() => BADGE_CATALOG.filter(b =>
+    isCoreBadge(b.achievementType) || earnedTypes.has(b.achievementType)
+  ), [earnedTypes]);
+  // A category can disappear after switching accounts. Do not leave a blank tab.
+  const effectiveFilter = availableBadges.some(b => b.category === activeFilter) ? activeFilter : 'all';
+  const filteredBadges = useMemo(() => effectiveFilter === 'all' ? availableBadges
+    : availableBadges.filter(b => b.category === effectiveFilter), [effectiveFilter, availableBadges]);
 
   const earnedBadges = useMemo(() => {
-    return filteredBadges.filter(b => earnedTypes.has(b.achievementType));
+    return filteredBadges.filter(b => earnedTypes.has(b.achievementType) && isCoreBadge(b.achievementType));
   }, [filteredBadges, earnedTypes]);
+  const earlierBadges = filteredBadges.filter(b => earnedTypes.has(b.achievementType) && !isCoreBadge(b.achievementType));
 
   const lockedBadges = useMemo(() => {
     return filteredBadges.filter(b => !earnedTypes.has(b.achievementType));
   }, [filteredBadges, earnedTypes]);
 
   const totalEarned = BADGE_CATALOG.filter(b => earnedTypes.has(b.achievementType)).length;
-  const totalAvailable = BADGE_CATALOG.length;
 
   const filterCategories: FilterCategory[] = [
     'all',
@@ -91,28 +105,36 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
     );
   }
 
+  if (isError) return <Card className="p-6" role="alert">
+    <p>We couldn't load your badges. Your earned badges are still saved.</p>
+    <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
+  </Card>;
+
   return (
     <div className={`space-y-6 ${isDesktop ? "mt-0" : "mt-6"}`}>
       {/* Header Stats */}
-      <Card className="p-5 bg-black/20 border-white/10">
+      <Card className="rounded-3xl p-5 bg-gradient-to-br from-primary/10 via-black/20 to-amber-200/5 border-white/10">
         <div className="flex items-center gap-3 mb-2">
           <Award className="h-6 w-6 text-primary" />
           <h3 className="text-lg font-semibold">Your Badges</h3>
         </div>
         <p className="text-2xl font-bold">
           <span className="text-primary">{totalEarned}</span>
-          <span className="text-muted-foreground text-lg font-normal"> / {totalAvailable} collected</span>
+          <span className="text-muted-foreground text-lg font-normal"> earlier badges earned</span>
         </p>
+        <p className="mt-2 text-sm text-muted-foreground">Your first milestones and the adventures beyond them.</p>
       </Card>
 
       {/* Filter Tabs */}
       <div className={`flex gap-2 pb-2 ${isDesktop ? "flex-wrap overflow-visible" : "overflow-x-auto scrollbar-hide"}`}>
-        {filterCategories.map((cat) => (
+        {filterCategories.filter(cat => cat === 'all' || availableBadges.some(b => b.category === cat)).map((cat) => (
           <button
             key={cat}
+            type="button"
             onClick={() => setActiveFilter(cat)}
+            aria-pressed={effectiveFilter === cat}
             className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
-              activeFilter === cat
+              effectiveFilter === cat
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-secondary/50 text-muted-foreground hover:bg-secondary'
             }`}
@@ -126,7 +148,7 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
       {earnedBadges.length > 0 && (
         <div className="space-y-3">
           <h4 className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
-            <span className="text-primary">✨</span> EARNED ({earnedBadges.length})
+            Milestones reached
           </h4>
           <div className={`grid gap-3 ${isDesktop ? "grid-cols-4 xl:grid-cols-5" : "grid-cols-3 sm:grid-cols-4"}`}>
             {earnedBadges.map((badge) => (
@@ -140,7 +162,7 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
       {lockedBadges.length > 0 && (
         <div className="space-y-3">
           <h4 className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
-            <Lock className="h-4 w-4" /> LOCKED ({lockedBadges.length})
+            Still to come
           </h4>
           <div className={`grid gap-3 ${isDesktop ? "grid-cols-4 xl:grid-cols-5" : "grid-cols-3 sm:grid-cols-4"}`}>
             {lockedBadges.map((badge) => (
@@ -150,6 +172,14 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
         </div>
       )}
 
+      {earlierBadges.length > 0 && <details className="rounded-2xl border border-white/10 bg-black/10 p-4">
+        <summary className="cursor-pointer text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Earlier badges ({earlierBadges.length})</summary>
+        <p className="mt-2 text-xs text-muted-foreground">Part of your story. Always yours.</p>
+        <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
+          {earlierBadges.map(badge => <BadgeCard key={badge.id} badge={badge} earned onSelect={b => setSelectedBadge({ badge: b, earned: true })} />)}
+        </div>
+      </details>}
+
       {filteredBadges.length === 0 && (
         <Card className="p-8 text-center">
           <Award className="h-12 w-12 mx-auto mb-3 text-muted-foreground/50" />
@@ -157,12 +187,14 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
         </Card>
       )}
 
+      <BadgeCollections key={user?.id || "signed-out"} />
+
       {/* Badge Detail Dialog */}
       <Dialog open={!!selectedBadge} onOpenChange={() => setSelectedBadge(null)}>
-        <DialogContent className="max-w-[340px] rounded-2xl border-white/10 bg-[#141c22]/95 font-body backdrop-blur-xl">
+        <DialogContent aria-describedby={undefined} className="max-w-[340px] rounded-2xl border-white/10 bg-[#141c22]/95 font-body backdrop-blur-xl">
           <DialogHeader>
             <DialogTitle className="text-center">
-              {selectedBadge?.earned ? selectedBadge.badge.title : 'Locked Badge'}
+              {selectedBadge?.badge.title}
             </DialogTitle>
           </DialogHeader>
           {selectedBadge && (
@@ -171,7 +203,7 @@ export const BadgesCollectionPanel = ({ layoutMode = "mobile" }: BadgesCollectio
                 {selectedBadge.earned ? (
                   <BadgePreview badge={selectedBadge.badge} className="h-40 w-40 rounded-2xl mx-auto object-contain" />
                 ) : (
-                  "🔒"
+                  <BadgePreview badge={selectedBadge.badge} className="h-40 w-40 rounded-2xl mx-auto object-contain opacity-60" />
                 )}
               </div>
               {selectedBadge.earned ? (
@@ -207,7 +239,7 @@ const BadgeCard = ({ badge, earned, onSelect }: BadgeCardProps) => {
   return (
     <button
       type="button"
-      aria-label={earned ? `${badge.title}, ${badge.tier}` : `Locked badge: ${badge.unlockHint}`}
+      aria-label={earned ? `${badge.title}, ${badge.tier}` : `${badge.title}: ${badge.unlockHint}`}
       onClick={() => onSelect(badge)}
       className={`relative rounded-xl border p-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
         earned
@@ -220,13 +252,13 @@ const BadgeCard = ({ badge, earned, onSelect }: BadgeCardProps) => {
         {earned ? (
           <BadgePreview badge={badge} className="h-20 w-20 max-w-full rounded-xl mx-auto object-contain" />
         ) : (
-          <Lock className="h-12 w-12 mx-auto my-4 opacity-40" aria-hidden="true" />
+          <BadgePreview badge={badge} className="h-20 w-20 max-w-full rounded-xl mx-auto object-contain opacity-50" />
         )}
       </div>
 
       {/* Badge Title */}
       <p className={`text-xs font-medium line-clamp-2 ${earned ? 'text-foreground' : 'text-muted-foreground'}`}>
-        {earned ? badge.title : '???'}
+        {badge.title}
       </p>
 
       {/* Tier Indicator */}

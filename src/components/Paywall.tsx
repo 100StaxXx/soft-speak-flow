@@ -68,6 +68,7 @@ export type PaywallVariant = "pre_trial_signup" | "trial_expired";
 
 interface PaywallProps {
   variant?: PaywallVariant;
+  codesOnly?: boolean;
 }
 
 interface PaywallStorySection {
@@ -137,8 +138,8 @@ const paywallStorySections: PaywallStorySection[] = [
 const paywallBenefits: PaywallBenefit[] = [
   {
     icon: MessageCircle,
-    title: "Unlimited companion chat",
-    text: "Ask your companion for planning help, motivation, reflection, and calmer next steps whenever the day gets noisy.",
+    title: "Unlimited planning support",
+    text: "Use Planner to organize your day and Guide for motivation, reflection, and calmer next steps.",
   },
   {
     icon: Target,
@@ -245,7 +246,7 @@ const PaywallLandscapeSection = ({
   </section>
 );
 
-export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
+export const Paywall = ({ variant = "pre_trial_signup", codesOnly = false }: PaywallProps) => {
   const [selectedPlan, setSelectedPlan] = useState<PlanType>("yearly");
   const [offerCode, setOfferCode] = useState("");
   const [isRedeemingAppleCode, setIsRedeemingAppleCode] = useState(false);
@@ -273,12 +274,12 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
     activeYearlyOffer,
     hasAppliedReferralCode,
     appliedReferralCode,
-    offerCodePurchaseReady,
     recoveringExistingSubscription,
+    activationRecoveryPending,
   } = useAppleSubscription();
   const { toast } = useToast();
   const { user, signOut } = useAuth();
-  const { hasAccess, loading: accessStatusLoading } = useAccessStatus();
+  const { hasEntitlement: hasAccess, loading: accessStatusLoading } = useAccessStatus();
   const { applyReferralCode } = useReferrals();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -293,7 +294,8 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
     [selectedPlan, products],
   );
   const selectedProduct = selectedPlan === "yearly" ? yearlyProduct : monthlyProduct;
-  const freeTrialLabel = getFreeTrialLabel(selectedProduct);
+  // Standard introductory eligibility does not establish offer-code trial terms.
+  const freeTrialLabel = hasOfferCode && selectedPlan === "yearly" ? null : getFreeTrialLabel(selectedProduct);
 
   useEffect(() => {
     if (
@@ -311,15 +313,16 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
   }, [isAvailable, productError, products.length, productsLoading, reloadProducts]);
 
   useEffect(() => {
+    if (codesOnly) return;
     trackPaywallEvent("paywall_viewed", {
       surface: "paywall",
       variant,
       hasOfferCode,
     });
-  }, [hasOfferCode, variant]);
+  }, [codesOnly, hasOfferCode, variant]);
 
   const handleSubscribe = async () => {
-    if (purchaseInFlightRef.current || loading || recoveringExistingSubscription || isRedeemingAppleCode || accessStatusLoading || hasAccess) return;
+    if (purchaseInFlightRef.current || loading || recoveringExistingSubscription || activationRecoveryPending || isRedeemingAppleCode || accessStatusLoading || hasAccess) return;
     if (!selectedProduct) {
       await reloadProducts();
       return;
@@ -571,13 +574,13 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
       setAppleRedemptionFallbackUrl(null);
       if (result.code_type === "special") {
         toast({
-          title: "Genesis code applied",
-          description: "Your yearly plan is now discounted to $49.99 for the first year.",
+          title: "Genesis code saved",
+          description: "Your code is saved. Redeem it with Apple to confirm eligibility and your final price.",
         });
       } else if (result.code_type === "affiliate") {
         toast({
-          title: "Creator code applied",
-          description: "Your yearly plan is now discounted to $69.99 for the first year.",
+          title: "Creator code saved",
+          description: "Your code is saved. Redeem it with Apple to confirm eligibility and your final price.",
         });
       } else {
         toast({
@@ -758,7 +761,7 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
       duration: "1 year",
       fallbackPrice: hasOfferCode ? activeYearlyOfferPrice : "Price unavailable",
       period: "/year",
-      savings: hasOfferCode ? "Code applied" : "Best value",
+      savings: hasOfferCode ? "Code saved" : "Best value",
       fallbackUnitPrice: hasOfferCode
         ? activeYearlyOfferUnitPrice
         : "Connect to the App Store to see your localized price",
@@ -799,11 +802,11 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
   const copy = variant === "trial_expired"
     ? {
         checkoutEyebrow: "Keep the world open",
-        title: "Your journey is ready to continue.",
-        subtitle: "Subscribe to keep your companion, unlimited quests, campaigns, companion chat, and the full growth path active.",
+        title: "Keep your adventure going.",
+        subtitle: "Your free trial has ended. Your companion, stories, and progress are saved.",
         cta: `Subscribe ${selectedPlan === "yearly" ? "Yearly" : "Monthly"}`,
         legalIntro: hasSelectedCreatorYearlyOffer
-          ? `Your creator code unlocks ${activeYearlyOfferPrice} for the first year. After the first year, this plan renews at the standard yearly price unless canceled.`
+          ? `Redeem your code with Apple to confirm eligibility and the final localized price. The advertised U.S. offer is ${activeYearlyOfferPrice} for the first year, then the standard yearly price unless canceled.`
           : "Payment will be charged to your Apple ID account at confirmation of purchase.",
         heroBadge: "Continue with Cosmiq",
         shortcutLabel: "Plans",
@@ -818,7 +821,7 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
             ? `Start ${freeTrialLabel}`
             : `Subscribe ${selectedPlan === "yearly" ? "Yearly" : "Monthly"}`,
         legalIntro: hasSelectedCreatorYearlyOffer
-          ? `Your creator code unlocks ${activeYearlyOfferPrice} for the first year. After the first year, this plan renews at the standard yearly price unless canceled.`
+          ? `Redeem your code with Apple to confirm eligibility and the final localized price. The advertised U.S. offer is ${activeYearlyOfferPrice} for the first year, then the standard yearly price unless canceled.`
           : freeTrialLabel
             ? `Eligible new subscribers receive a ${freeTrialLabel}. Your Apple ID account will be charged when the trial ends unless canceled at least 24 hours before the end of the trial.`
             : "Payment will be charged to your Apple ID account at confirmation of purchase.",
@@ -826,9 +829,26 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
         shortcutLabel: freeTrialLabel ? "Start trial" : "View plans",
       };
   const ctaLabel = hasSelectedCreatorYearlyOffer
-    ? (offerCodePurchaseReady ? "Subscribe Yearly" : "Redeem Discount with Apple")
+    ? "Redeem Discount with Apple"
     : copy.cta;
-  const purchaseActionDisabled = !isAvailable || !selectedProduct || loading || purchaseInFlight || productsLoading || recoveringExistingSubscription || isRedeemingAppleCode || accessStatusLoading;
+  const purchaseActionDisabled = !isAvailable || !selectedProduct || loading || purchaseInFlight || productsLoading || recoveringExistingSubscription || activationRecoveryPending || isRedeemingAppleCode || accessStatusLoading;
+
+  if (codesOnly) {
+    return <details className="rounded-2xl border border-white/15 bg-background/70 p-4">
+      <summary className="cursor-pointer font-medium">Have a code?</summary>
+      <form className="mt-4 space-y-3" onSubmit={handleApplyOfferCode}>
+        <Input aria-label="Offer code" placeholder="Enter your code" value={offerCode} maxLength={256}
+          onChange={event=>{setOfferCode(event.target.value.toUpperCase());setAppleRedemptionFallbackUrl(null);}}/>
+        <Button type="submit" disabled={applyReferralCode.isPending||isRedeemingAppleCode||!offerCode.trim()}>
+          {isRedeemingAppleCode?'Redeeming with Apple…':applyReferralCode.isPending?'Applying…':'Apply Code'}
+        </Button>
+        <p className="text-xs text-muted-foreground">Creator and referral codes are saved to your account. Apple confirms any subscription offer and its terms before you accept.</p>
+      </form>
+      {hasOfferCode&&appliedReferralCode&&<Button className="mt-3" variant="outline" disabled={isRedeemingAppleCode} onClick={()=>void openAppleOfferCodeRedemption(appliedReferralCode)}>Redeem saved offer with Apple</Button>}
+      {appleRedemptionFallbackUrl&&<a className="mt-3 block underline" href={appleRedemptionFallbackUrl}>Open Apple redemption</a>}
+      <Button className="mt-3" variant="ghost" disabled={!isAvailable||loading||isRedeemingAppleCode} onClick={()=>void handleRestore('settings_code')}>Restore Purchases</Button>
+    </details>;
+  }
 
   if (!accessStatusLoading && hasAccess) {
     return null;
@@ -837,7 +857,8 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
   return (
     <div data-testid="paywall-overlay" className="fixed inset-0 z-[120] flex flex-col overflow-hidden bg-[#05080d] text-white">
       <header className="shrink-0 flex justify-end border-b border-white/10 bg-[#05080d] px-4 pb-3 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)]">
-      <button
+      {!activationRecoveryPending && <a href="/profile" className="mr-auto px-3 py-2 text-sm">Settings</a>}
+      {!activationRecoveryPending && <button
         type="button"
         onClick={scrollToCheckout}
         className="inline-flex h-10 items-center gap-2 border border-white/18 bg-black/32 px-4 text-xs font-semibold uppercase tracking-[0.18em] text-white/84 transition hover:bg-white/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-100"
@@ -845,109 +866,63 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
       >
         {copy.shortcutLabel}
         <ArrowDown className="h-3.5 w-3.5" />
-      </button>
+      </button>}
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {paywallStorySections.map((section, index) => {
-          const Icon = section.icon;
-
-          return (
-            <PaywallLandscapeSection
-              key={section.id}
-              id={section.id}
-              background={section.background}
-              imagePosition={section.imagePosition}
-              loading={index === 0 ? "eager" : "lazy"}
-              contentClassName={cn(
-                "flex-col justify-end pb-[calc(env(safe-area-inset-bottom,0px)+4.5rem)] pt-[calc(env(safe-area-inset-top,0px)+4.75rem)]",
-                index === 0 ? "items-center text-center sm:items-start sm:text-left" : "items-start text-left",
-              )}
-            >
-              <div className={cn("w-full", index === 0 ? "max-w-3xl" : "max-w-2xl")}>
-                <div className="mb-5 inline-flex items-center gap-2 border border-white/18 bg-black/24 px-3 py-2 text-xs font-semibold uppercase tracking-[0.24em] text-cyan-100 backdrop-blur-md">
-                  <Icon className="h-4 w-4" />
-                  {section.eyebrow}
-                </div>
-                <h1 className={cn(
-                  "font-display font-semibold leading-[0.96] tracking-normal text-white",
-                  index === 0 ? "text-5xl sm:text-7xl lg:text-8xl" : "text-4xl sm:text-6xl lg:text-7xl",
-                )}>
-                  {section.title}
-                </h1>
-                <p className="mt-6 max-w-2xl text-lg leading-7 text-white/82 sm:text-2xl sm:leading-8">
-                  {section.body}
-                </p>
-                {index === 0 ? (
-                  <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-                    <button
-                      type="button"
-                      onClick={scrollToCheckout}
-                      className="inline-flex h-14 items-center justify-center gap-2 border border-cyan-100/70 bg-cyan-100 px-6 text-sm font-semibold uppercase tracking-[0.18em] text-slate-950 transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-100 sm:min-w-[15rem]"
-                    >
-                      See plans
-                      <ArrowDown className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { void handleSubscribe(); }}
-                      disabled={purchaseActionDisabled}
-                      className="inline-flex h-14 items-center justify-center border border-white/18 bg-black/20 px-5 text-xs font-semibold uppercase tracking-[0.18em] text-white/72 backdrop-blur-md transition hover:border-white/36 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-100 disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      {copy.heroBadge}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            </PaywallLandscapeSection>
-          );
-        })}
-
+        {activationRecoveryPending ? (
+          <section className="mx-auto flex min-h-full max-w-lg flex-col justify-center gap-5 px-6 py-12">
+            <Crown className="h-10 w-10 text-stardust-gold" />
+            <h1 className="font-display text-3xl text-white">
+              {isSubscriptionAlreadyLinkedError ? "Use the account that owns this subscription" : "Check your existing purchase"}
+            </h1>
+            <p className="text-sm leading-6 text-white/75">
+              {productError ?? "Your Apple purchase still needs to be confirmed. Restore Purchases to retry; you don't need to buy again."}
+            </p>
+            {isSubscriptionAlreadyLinkedError && <>
+              <p className="text-sm leading-6 text-white/75">
+                Creating a new Cosmiq login does not create a new Apple subscription. Restoring the same purchase again will not move it to this account. Your companion and progress are saved; you do not need to delete your account or buy again.
+              </p>
+              <Button onClick={handleSignOut} disabled={isSigningOut}>
+                {isSigningOut ? "Signing out..." : "Sign in to another Cosmiq account"}
+              </Button>
+              <p className="text-sm leading-6 text-white/75">
+                If you changed the Apple purchasing account on this device, check its purchases below. Otherwise, contact support for help with account ownership.
+              </p>
+            </>}
+            <Button variant={isSubscriptionAlreadyLinkedError ? "outline" : "default"} disabled={!isAvailable || loading || recoveringExistingSubscription} onClick={() => { void handleRestore("paywall_activation_recovery"); }}>
+              {loading ? "Checking purchases..." : isSubscriptionAlreadyLinkedError ? "Check purchases after switching Apple account" : "Restore Purchases"}
+            </Button>
+            <Button variant="outline" onClick={handleContactSupport}>Contact support</Button>
+            <div className="flex justify-center gap-4">
+              <Button variant="link" onClick={handleSignOut} disabled={isSigningOut}>
+                {isSigningOut ? "Signing out..." : "Sign out"}
+              </Button>
+              <Button variant="link" onClick={() => setShowDeleteDialog(true)}>Delete account</Button>
+            </div>
+          </section>
+        ) : <>
         <PaywallLandscapeSection
           id={PAYWALL_CHECKOUT_ID}
           background={paywallBackdrops.profile}
           imagePosition="50% 55%"
-          contentClassName="items-start py-[calc(env(safe-area-inset-top,0px)+4.5rem)] pb-[calc(env(safe-area-inset-bottom,0px)+3rem)]"
+          contentClassName="items-start py-6 pb-[calc(env(safe-area-inset-bottom,0px)+2rem)]"
         >
-          <div className="grid w-full gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(360px,440px)] lg:items-center">
+          <div className="mx-auto grid w-full max-w-md gap-5">
             <div className="space-y-6">
               <div>
                 <div className="mb-4 inline-flex items-center gap-2 border border-white/18 bg-black/24 px-3 py-2 text-xs font-semibold uppercase tracking-[0.24em] text-cyan-100 backdrop-blur-md">
                   <Crown className="h-4 w-4" />
                   {copy.checkoutEyebrow}
                 </div>
-                <h2 className="max-w-3xl font-display text-4xl font-semibold leading-[0.98] tracking-normal text-white sm:text-6xl lg:text-7xl">
+                <h2 className="font-display text-3xl font-semibold text-white">
                   {copy.title}
                 </h2>
-                <p className="mt-5 max-w-2xl text-lg leading-7 text-white/82 sm:text-xl sm:leading-8">
+                <p className="mt-3 text-sm leading-6 text-white/80">
                   {copy.subtitle}
                 </p>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                {paywallBenefits.map((benefit) => {
-                  const Icon = benefit.icon;
-
-                  return (
-                    <div
-                      key={benefit.title}
-                      className="border border-white/14 bg-black/24 p-4 backdrop-blur-md"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 items-center justify-center border border-cyan-100/22 bg-cyan-100/10 text-cyan-100">
-                          <Icon className="h-4 w-4" />
-                        </span>
-                        <h3 className="text-sm font-semibold uppercase tracking-[0.18em] text-white">
-                          {benefit.title}
-                        </h3>
-                      </div>
-                      <p className="mt-3 text-sm leading-6 text-white/72">
-                        {benefit.text}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
 
             <div className="border border-white/16 bg-black/42 p-4 shadow-[0_28px_80px_rgba(0,0,0,0.38)] backdrop-blur-2xl sm:p-5">
@@ -958,7 +933,7 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
                       Cosmiq
                     </p>
                     <h3 className="mt-2 text-2xl font-semibold text-white">
-                      Choose your path
+                      Choose your plan
                     </h3>
                   </div>
                   <div className="flex h-12 w-12 items-center justify-center border border-white/16 bg-white/10">
@@ -990,85 +965,6 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
                   </div>
                 ) : null}
 
-                <div className="space-y-3 border border-white/12 bg-white/[0.04] p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="mt-0.5 bg-cyan-100/12 p-2 text-cyan-100">
-                      <Gift className="h-5 w-5" />
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="text-base font-semibold text-white">Have a creator or Apple offer code?</h4>
-                      <p className="text-sm text-white/68">
-                        Enter it here to unlock Apple offer pricing.
-                      </p>
-                    </div>
-                  </div>
-
-                  {hasAppliedReferralCode ? (
-                    <div className="border border-cyan-100/26 bg-cyan-100/10 p-3">
-                      <div className="flex items-start gap-3">
-                        <CheckCircle2 className="mt-0.5 h-5 w-5 text-cyan-100" />
-                        <div className="space-y-1">
-                          <p className="font-medium text-white">
-                            {hasOfferCode ? "Creator code applied" : "Referral code applied"}
-                          </p>
-                          <p className="text-sm text-white/70">
-                            {hasOfferCode
-                              ? `Your annual plan is discounted to ${activeYearlyOfferPrice} for the first year.`
-                              : "This code is saved to your account, but it does not unlock the Apple creator discount."}
-                          </p>
-                          {hasOfferCode && appliedReferralCode ? (
-                            <p className="text-xs text-white/64">
-                              Use <span className="font-mono tracking-[0.18em] text-white">{appliedReferralCode}</span> in Apple&apos;s offer-code redemption screen.
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <form className="space-y-3" onSubmit={handleApplyOfferCode}>
-                      <Input
-                        placeholder="ENTER CODE"
-                        value={offerCode}
-                        onChange={(event) => {
-                          setOfferCode(event.target.value.toUpperCase());
-                          setAppleRedemptionFallbackUrl(null);
-                        }}
-                        maxLength={256}
-                        className="h-12 border-white/15 bg-black/40 text-center text-base uppercase tracking-[0.2em] text-white placeholder:text-white/36"
-                      />
-                      <Button
-                        type="submit"
-                        disabled={applyReferralCode.isPending || isRedeemingAppleCode || !offerCode.trim()}
-                        className="w-full"
-                      >
-                        {isRedeemingAppleCode
-                          ? "Redeeming with Apple..."
-                          : applyReferralCode.isPending
-                            ? "Applying..."
-                            : "Apply Code"}
-                      </Button>
-                      <p className="text-center text-xs text-white/54">
-                        Entering a valid creator or Apple offer code unlocks discounted annual pricing.
-                      </p>
-                      {appleRedemptionFallbackUrl ? (
-                        <div className="border border-cyan-100/24 bg-cyan-100/10 p-3 text-center">
-                          <p className="text-xs leading-5 text-white/68">
-                            If Apple redemption did not appear, open the link below, redeem the code, then return and tap Restore Purchases.
-                          </p>
-                          <a
-                            href={appleRedemptionFallbackUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-2 inline-flex text-xs font-semibold uppercase tracking-[0.18em] text-cyan-100 underline underline-offset-4"
-                          >
-                            Open Apple redemption link
-                          </a>
-                        </div>
-                      ) : null}
-                    </form>
-                  )}
-                </div>
-
                 <div className="grid grid-cols-2 gap-3">
                   {(["monthly", "yearly"] as PlanType[]).map((plan) => (
                     <button
@@ -1090,7 +986,7 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
                       <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/58">
                         {plans[plan].title}
                       </p>
-                      <p className="mt-5 text-2xl font-bold text-white">
+                      <p className="mt-2 text-2xl font-bold text-white">
                         {getPlanDisplayPrice(plan)}
                       </p>
                       <p className="text-xs text-white/58">
@@ -1123,6 +1019,80 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
                   {loading ? "Processing..." : ctaLabel}
                   {!loading && <ArrowRight className="ml-2 h-4 w-4" />}
                 </Button>
+
+                <details open={hasAppliedReferralCode || undefined} className="border-t border-white/12 pt-3">
+                  <summary className="min-h-11 cursor-pointer py-3 text-sm text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-100">
+                    Have a code? (optional)
+                  </summary>
+                  <div className="space-y-3 pb-3 pt-2">
+                    <p className="text-xs text-white/60">No code is needed for an eligible free trial. Use this for a different offer.</p>
+                  {hasAppliedReferralCode ? (
+                    <div className="border border-cyan-100/26 bg-cyan-100/10 p-3">
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 text-cyan-100" />
+                        <div className="space-y-1">
+                          <p className="font-medium text-white">
+                            {hasOfferCode ? "Creator code saved" : "Referral code applied"}
+                          </p>
+                          <p className="text-sm text-white/70">
+                            {hasOfferCode
+                              ? `Code saved. Advertised U.S. offer: ${activeYearlyOfferPrice} for the first year. Apple confirms eligibility and final pricing.`
+                              : "This code is saved to your account, but it does not unlock the Apple creator discount."}
+                          </p>
+                          {hasOfferCode && appliedReferralCode ? (
+                            <p className="text-xs text-white/64">
+                              Use <span className="font-mono tracking-[0.18em] text-white">{appliedReferralCode}</span> in Apple&apos;s offer-code redemption screen.
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <form className="space-y-3" onSubmit={handleApplyOfferCode}>
+                      <Input
+                        aria-label="Offer code"
+                        placeholder="ENTER CODE"
+                        value={offerCode}
+                        onChange={(event) => {
+                          setOfferCode(event.target.value.toUpperCase());
+                          setAppleRedemptionFallbackUrl(null);
+                        }}
+                        maxLength={256}
+                        className="h-12 border-white/15 bg-black/40 text-center text-base uppercase tracking-[0.2em] text-white placeholder:text-white/36"
+                      />
+                      <Button
+                        type="submit"
+                        disabled={applyReferralCode.isPending || isRedeemingAppleCode || !offerCode.trim()}
+                        className="w-full"
+                      >
+                        {isRedeemingAppleCode
+                          ? "Redeeming with Apple..."
+                          : applyReferralCode.isPending
+                            ? "Applying..."
+                            : "Apply Code"}
+                      </Button>
+                      <p className="text-center text-xs text-white/54">
+                        Save your creator or Apple offer code here, then redeem it with Apple to confirm the offer.
+                      </p>
+                      {appleRedemptionFallbackUrl ? (
+                        <div className="border border-cyan-100/24 bg-cyan-100/10 p-3 text-center">
+                          <p className="text-xs leading-5 text-white/68">
+                            If Apple redemption did not appear, open the link below, redeem the code, then return and tap Restore Purchases.
+                          </p>
+                          <a
+                            href={appleRedemptionFallbackUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-2 inline-flex text-xs font-semibold uppercase tracking-[0.18em] text-cyan-100 underline underline-offset-4"
+                          >
+                            Open Apple redemption link
+                          </a>
+                        </div>
+                      ) : null}
+                    </form>
+                  )}
+                  </div>
+                </details>
 
                 <Button
                   asChild
@@ -1249,6 +1219,7 @@ export const Paywall = ({ variant = "pre_trial_signup" }: PaywallProps) => {
             </div>
           </div>
         </PaywallLandscapeSection>
+        </>}
       </main>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={handleDeleteDialogOpenChange}>

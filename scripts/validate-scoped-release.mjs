@@ -7,6 +7,10 @@ const reviewedFunctions = new Set([
   "process-companion-evolution-job", "generate-companion-stat-analysis",
   // Live v22 and its dependency closure reconciled before release 359.
   "process-companion-cinema-event",
+  // Read-only endpoint reviewed against the dedicated hatch/cinema helpers.
+  "get-companion-evolution-status",
+  // Billing v31/v60/v24 reconciled against both apps; Graceward snapshots pinned.
+  "verify-apple-receipt", "check-apple-subscription", "apple-webhook",
 ]);
 
 export function validateScopedRelease(expected, live) {

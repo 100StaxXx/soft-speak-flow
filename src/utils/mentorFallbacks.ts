@@ -20,6 +20,13 @@ export const getFallbackResponse = (
   const isTough = /tough|direct/i.test(mentorTone);
   const isEmpathetic = /empathetic|supportive/i.test(mentorTone);
 
+  // Be useful about current features even when the live reply is unavailable.
+  if (/campaign|ritual/.test(lowerMessage)) return {isFallback:true,content:"Open your campaign in Journey to review its rituals. Pick days that fit your week; it does not have to be daily. This reply has not changed your plan."};
+  if (/quest|agenda|schedule|planner/.test(lowerMessage)) return {isFallback:true,content:"Open Agenda and choose Add a Quest. Start with one small task and review its time before saving. This reply has not added anything."};
+  if (/episode|story/.test(lowerMessage)) return {isFallback:true,content:"You can find your Episodes in Journey. The scheduled time is when preparation starts, so a chapter may be ready later. I can’t check its live status right now."};
+  if (/hatch|companion|evol/.test(lowerMessage)) return {isFallback:true,content:"Open Companion to check your hatch or evolution. Your little companion may take 5-10 Earth minutes to get ready. We’ll notify you when it’s time to meet them. I can’t check their progress from this chat."};
+  if (/check.?in/.test(lowerMessage)) return {isFallback:true,content:"Your Morning Check-in is on the Guide tab. Choose your mood and share what matters today. If you already saved it, you can read your reply there."};
+
   // Context-specific responses
   if (lowerMessage.includes('habit') || lowerMessage.includes('consistent')) {
     return {
@@ -72,7 +79,7 @@ export const getFallbackResponse = (
 
 function getHabitResponse(isTough: boolean, isEmpathetic: boolean): string {
   if (isTough) {
-    return "Consistency isn't built overnight. Track your habits daily, hold yourself accountable, and don't make excuses. Small actions compound over time - but only if you show up.";
+    return "Consistency isn't built overnight. Choose days that fit your week and keep each step small. Small actions compound over time - but only if you show up.";
   }
   if (isEmpathetic) {
     return "Building habits takes time and patience. Start with one small habit and be gentle with yourself when you miss a day. What matters is that you keep coming back. You're doing great!";
@@ -92,10 +99,10 @@ function getMotivationResponse(isTough: boolean, isEmpathetic: boolean): string 
 
 function getStartDayResponse(isTough: boolean, isEmpathetic: boolean): string {
   if (isTough) {
-    return "Stop overthinking and start doing. Plan your top 3 priorities and execute them. No distractions, no excuses. Your future self will thank you.";
+    return "Pick one task you can start in five minutes. Keep it small enough to fit the time and energy you have.";
   }
   if (isEmpathetic) {
-    return "Good morning! Today is a fresh start full of possibilities. Take a moment to set a clear intention for what you want to accomplish. You've got this!";
+    return "You can start with one small step. Take a moment to set a clear intention for what you want to accomplish. You've got this!";
   }
   return "Start your day with clarity. Choose your top 3 priorities and tackle them first. Build momentum with small wins and maintain that energy throughout the day.";
 }

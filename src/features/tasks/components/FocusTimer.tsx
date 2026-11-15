@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { useFocusQuest } from '../hooks/useFocusQuest';
+import type { FocusSession } from '../hooks/useFocusSession';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Play, Pause, Square, Zap, Brain, Coffee, SkipForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,9 +15,16 @@ interface FocusTimerProps {
   onComplete?: () => void;
 }
 
-export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onComplete }: FocusTimerProps) {
+export function FocusTimer({ taskId, taskName, compact = false, onComplete }: FocusTimerProps) {
+  const [completedSession, setCompletedSession] = useState<FocusSession | null>(null);
+  const [completionDismissed, setCompletionDismissed] = useState(false);
+  const [questError, setQuestError] = useState('');
+  const [minutes, setMinutes] = useState(25);
   const {
     timerState,
+    ownerId,
+    currentSession,
+    setSessionType,
     startSession,
     pauseSession,
     resumeSession,
@@ -22,7 +32,29 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
     logDistraction,
     skipCooldown,
     stats,
-  } = useFocusSession();
+    isLoading,
+    isSaving,
+    completionError,
+    loadError,
+    retryLoad,
+    retryCompletion,
+  } = useFocusSession({ onSessionCompleted: session => { setCompletedSession(session); setCompletionDismissed(false); onComplete?.(); }, onSessionStarted: () => { setCompletedSession(null); setQuestError(''); } });
+  useEffect(() => {
+    setCompletedSession(null);
+    setCompletionDismissed(false);
+    setQuestError('');
+  }, [taskId, ownerId]);
+  useEffect(() => {
+    if (!timerState.isRunning && !timerState.isCooldown && !isLoading && !isSaving && !loadError && timerState.totalTime !== minutes * 60) {
+      setSessionType(minutes === 25 ? 'pomodoro' : 'custom', minutes);
+    }
+  }, [timerState.isRunning, timerState.isCooldown, timerState.totalTime, minutes, isLoading, isSaving, loadError, setSessionType]);
+  // A restored session owns its quest. Never relabel it with a newly tapped quest.
+  const effectiveTaskId = timerState.isRunning ? currentSession?.task_id : (completedSession ? completedSession.task_id : taskId);
+  const quest = useFocusQuest(effectiveTaskId);
+  const questUnavailable = Boolean(effectiveTaskId && !timerState.isRunning && (quest.isLoading || quest.isError || !quest.data));
+  const displayedTaskName = quest.data?.task_text ?? (effectiveTaskId === taskId ? taskName : undefined);
+
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -42,7 +74,7 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
     : timerState.timeRemaining;
 
   const handleStart = () => {
-    startSession(taskId, 'pomodoro');
+    startSession(effectiveTaskId ?? undefined, minutes === 25 ? 'pomodoro' : 'custom', minutes);
   };
 
   const handleToggle = () => {
@@ -59,19 +91,25 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
         <div className="text-lg font-mono font-bold text-foreground">
           {formatTime(displayTime)}
         </div>
-        {!timerState.isRunning && !timerState.isCooldown ? (
-          <Button size="sm" variant="ghost" onClick={handleStart}>
+        {completionError ? (
+          <Button size="sm" variant="outline" disabled={isSaving} onClick={retryCompletion}>Retry saving</Button>
+        ) : loadError ? (
+          <Button size="sm" variant="outline" disabled={isLoading} onClick={() => void retryLoad()}>Retry loading</Button>
+        ) : !timerState.isRunning && !timerState.isCooldown ? (
+          <Button size="sm" variant="ghost" aria-label="Start focus" disabled={isLoading || isSaving || questUnavailable} onClick={handleStart}>
             <Play className="w-4 h-4" />
           </Button>
         ) : timerState.isCooldown ? (
-          <Button size="sm" variant="ghost" onClick={skipCooldown}>
+          <Button size="sm" variant="ghost" aria-label="Skip break" onClick={skipCooldown}>
             <SkipForward className="w-4 h-4" />
           </Button>
         ) : (
-          <Button size="sm" variant="ghost" onClick={handleToggle}>
+          <Button size="sm" variant="ghost" aria-label={timerState.isPaused ? 'Resume focus' : 'Pause focus'} disabled={isSaving || timerState.timeRemaining === 0} onClick={handleToggle}>
             {timerState.isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
           </Button>
         )}
+        {isSaving && <span role="status" className="text-xs text-muted-foreground">Saving…</span>}
+        {(completionError || loadError) && <span role="alert" className="sr-only">{completionError || loadError}</span>}
       </div>
     );
   }
@@ -79,13 +117,32 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
   return (
     <Card className="overflow-hidden">
       <CardContent className="p-6">
+        {(completionError || loadError) && <div role="alert" className="mb-4 rounded-xl border border-amber-300/20 p-3 text-sm">
+          <p>{completionError || loadError}</p>
+          <Button className="mt-2" variant="outline" disabled={isSaving || isLoading}
+            onClick={completionError ? retryCompletion : () => void retryLoad()}>
+            {completionError ? 'Retry saving' : 'Retry loading'}
+          </Button>
+        </div>}
+        {isSaving && <p role="status" className="mb-3 text-center text-sm text-muted-foreground">Saving focus progress…</p>}
+        {effectiveTaskId && (quest.isError || (!quest.isLoading && !quest.data)) && <p role="alert" className="mb-3 text-sm">This quest could not load. Return to Agenda to check it, or <button className="underline" onClick={()=>void quest.refetch()}>try again</button>.</p>}
+        {completedSession && !completionDismissed && <div className="mb-5 space-y-3 rounded-2xl border border-emerald-300/20 bg-emerald-300/5 p-4">
+          <p className="font-medium">Focus session saved{displayedTaskName ? ` · ${displayedTaskName}` : ''}</p>
+          <p className="text-sm text-muted-foreground">{completedSession.actual_duration ?? completedSession.planned_duration} minutes of focused time. You decide when the quest is done.</p>
+          <div className="flex flex-wrap gap-2">
+            {quest.data && <Button disabled={quest.isCompleting || !!quest.data.completed} onClick={async()=>{setQuestError('');try{await quest.complete();}catch{setQuestError('Your session is saved, but the quest could not be completed. Please try again.');}}}>{quest.data.completed?'Quest completed':'Complete quest'}</Button>}
+            <Button variant="outline" onClick={()=>{skipCooldown();setCompletionDismissed(true);}}>Keep working</Button>
+            <Button variant="ghost" onClick={()=>setCompletionDismissed(true)}>Take a break</Button>
+          </div>
+          {questError&&<p role="alert" className="text-sm">{questError}</p>}
+        </div>}
         {/* Pomodoro Explanation - Show when not running and not in cooldown */}
         {!timerState.isRunning && !timerState.isCooldown && (
           <div className="flex items-start gap-3 mb-6 p-3 rounded-lg bg-muted/50">
             <Brain className="w-5 h-5 text-primary shrink-0 mt-0.5" />
             <p className="text-sm text-muted-foreground">
               <span className="font-medium text-foreground">Pomodoro Technique:</span>{' '}
-              Focus for 25 minutes, then take a 5-minute break. This helps maintain concentration and avoid burnout.
+              Choose a focus session, then take a five-minute break. Keep your attention on one quest at a time.
             </p>
           </div>
         )}
@@ -100,6 +157,11 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
           </div>
         )}
 
+        {!timerState.isRunning && !timerState.isCooldown && <label className="mb-5 flex items-center justify-center gap-3 text-sm">Focus minutes
+          <select aria-label="Focus minutes" className="min-h-11 rounded-xl border bg-background px-3" value={minutes} onChange={event=>{const value=Number(event.target.value);setMinutes(value);setSessionType(value===25?'pomodoro':'custom',value);}} disabled={isLoading||isSaving}>
+            {[10,15,25,45,60].map(value=><option key={value} value={value}>{value} minutes</option>)}
+          </select>
+        </label>}
         {/* Timer Display */}
         <div className="relative flex justify-center mb-6">
           <div className="relative w-48 h-48">
@@ -157,10 +219,10 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
         </div>
 
         {/* Task Name */}
-        {taskName && !timerState.isCooldown && (
+        {displayedTaskName && !timerState.isCooldown && (
           <div className="text-center mb-4">
             <span className="text-sm text-muted-foreground">Working on:</span>
-            <p className="font-medium text-foreground truncate">{taskName}</p>
+            <p className="font-medium text-foreground truncate">{displayedTaskName}</p>
           </div>
         )}
 
@@ -172,7 +234,7 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
               Skip Break
             </Button>
           ) : !timerState.isRunning ? (
-            <Button onClick={handleStart} size="lg" className="gap-2">
+            <Button onClick={handleStart} disabled={isLoading || isSaving || Boolean(loadError) || questUnavailable} size="lg" className="gap-2">
               <Play className="w-5 h-5" />
               Start Focus
             </Button>
@@ -182,6 +244,8 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
                 variant="outline"
                 size="icon"
                 onClick={cancelSession}
+                aria-label="Cancel focus"
+                disabled={isSaving || timerState.timeRemaining === 0}
                 className="h-12 w-12"
               >
                 <Square className="w-5 h-5" />
@@ -189,6 +253,7 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
               <Button
                 size="lg"
                 onClick={handleToggle}
+                disabled={isSaving || timerState.timeRemaining === 0}
                 className="gap-2 px-8"
               >
                 {timerState.isPaused ? (
@@ -207,6 +272,8 @@ export function FocusTimer({ taskId, taskName, compact = false, onComplete: _onC
                 variant="outline"
                 size="icon"
                 onClick={logDistraction}
+                aria-label="Log distraction"
+                disabled={isSaving || timerState.timeRemaining === 0}
                 className="h-12 w-12"
                 title="Log distraction"
               >

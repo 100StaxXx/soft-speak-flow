@@ -1,6 +1,8 @@
+import { useGameSession } from './GameSession';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Timer, Zap, Star, Pause, Play } from 'lucide-react';
-import { useEffect, useState, memo } from 'react';
+import './countdown.css';
+import { Zap, Star, Pause, Play } from 'lucide-react';
+import { useEffect, useState, useRef, memo } from 'react';
 
 interface GameHUDProps {
   score?: number;
@@ -45,7 +47,7 @@ const StatBadge = memo(({
   >
     <div 
       className={compact ? "p-1 rounded-md" : "p-1.5 rounded-lg"}
-      style={{ backgroundColor: `${color}20` }}
+      style={{ backgroundColor: `color-mix(in srgb, ${color} 13%, transparent)` }}
     >
       {icon}
     </div>
@@ -65,8 +67,6 @@ StatBadge.displayName = 'StatBadge';
 export const GameHUD = memo(({
   score,
   maxScore,
-  timeLeft,
-  totalTime,
   combo = 0,
   showCombo = false,
   phase,
@@ -79,22 +79,23 @@ export const GameHUD = memo(({
   secondaryStat,
   compact = false,
 }: GameHUDProps) => {
+  const session = useGameSession();
   const [prevScore, setPrevScore] = useState(score);
   const [scoreAnimation, setScoreAnimation] = useState(false);
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     if (score !== prevScore && score !== undefined && score > (prevScore || 0)) {
       setScoreAnimation(true);
-      setTimeout(() => setScoreAnimation(false), 250);
+      timer = setTimeout(() => setScoreAnimation(false), 250);
     }
     setPrevScore(score);
+    return () => clearTimeout(timer);
   }, [score, prevScore]);
 
-  const timeProgress = totalTime && timeLeft !== undefined ? (timeLeft / totalTime) * 100 : 100;
-  const isTimeLow = timeLeft !== undefined && timeLeft <= 3;
 
   return (
-    <div className={`w-full ${compact ? 'px-2 py-1 mb-1' : 'px-3 py-2 mb-2'}`}>
+    <div className={`relative z-30 w-full shrink-0 ${compact ? 'px-2 py-1 mb-1' : 'px-3 py-2 mb-2'}`}>
       {/* Title row - hidden in compact mode */}
       {!compact && (
         <div className="flex items-center justify-between mb-2">
@@ -107,7 +108,7 @@ export const GameHUD = memo(({
             )}
           </div>
           
-          {onPauseToggle && (
+          {onPauseToggle && !session && (
             <motion.button
               onClick={onPauseToggle}
               className="p-2.5 rounded-full transition-all"
@@ -133,11 +134,11 @@ export const GameHUD = memo(({
       <div className={`flex items-center justify-between gap-1.5 overflow-x-auto scrollbar-hide ${compact ? 'mb-1' : 'mb-2'}`}>
         {score !== undefined && (
           <StatBadge
-            icon={<Star className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-purple-400`} />}
+            icon={<Star className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-violet-200`} />}
             label="Score"
             value={score}
             maxValue={maxScore}
-            color="#a855f7"
+            color="#c9adff"
             animate={scoreAnimation}
             compact={compact}
           />
@@ -182,23 +183,9 @@ export const GameHUD = memo(({
           />
         )}
 
-        {timeLeft !== undefined && (
-          <motion.div
-            animate={isTimeLow ? { scale: [1, 1.05, 1] } : {}}
-            transition={{ duration: 0.4, repeat: isTimeLow ? Infinity : 0 }}
-          >
-            <StatBadge
-              icon={<Timer className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} ${isTimeLow ? 'text-red-400' : 'text-white/60'}`} />}
-              label="Time"
-              value={`${timeLeft}s`}
-              color={isTimeLow ? '#ef4444' : '#94a3b8'}
-              compact={compact}
-            />
-          </motion.div>
-        )}
 
         {/* Pause button in compact mode - moved to stats row */}
-        {compact && onPauseToggle && (
+        {compact && onPauseToggle && !session && (
           <motion.button
             onClick={onPauseToggle}
             className="p-1.5 rounded-full transition-all flex-shrink-0"
@@ -217,39 +204,6 @@ export const GameHUD = memo(({
           </motion.button>
         )}
       </div>
-
-      {/* Premium timer progress bar with animated glow */}
-      {totalTime !== undefined && timeLeft !== undefined && (
-        <div 
-          className={`${compact ? 'h-1.5' : 'h-2.5'} rounded-full overflow-hidden`}
-          style={{
-            background: 'linear-gradient(90deg, rgba(255,255,255,0.03), rgba(255,255,255,0.06))',
-            border: '1px solid rgba(255,255,255,0.08)',
-            boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.4)',
-          }}
-        >
-          <motion.div
-            className="h-full rounded-full"
-            style={{
-              background: isTimeLow 
-                ? 'linear-gradient(90deg, #ef4444, #f97316, #ef4444)' 
-                : 'linear-gradient(90deg, hsl(var(--primary)), hsl(var(--accent)), hsl(var(--primary)))',
-              backgroundSize: '200% 100%',
-              boxShadow: isTimeLow 
-                ? '0 0 20px rgba(239, 68, 68, 0.6), inset 0 1px 0 rgba(255,255,255,0.3)' 
-                : '0 0 20px hsl(var(--primary) / 0.5), inset 0 1px 0 rgba(255,255,255,0.3)',
-            }}
-            animate={{ 
-              width: `${timeProgress}%`,
-              backgroundPosition: ['0% center', '200% center'],
-            }}
-            transition={{
-              width: { duration: 0.3 },
-              backgroundPosition: { duration: 2.5, repeat: Infinity, ease: 'linear' },
-            }}
-          />
-        </div>
-      )}
 
       {/* Phase dots - hidden in compact mode */}
       {!compact && phase !== undefined && totalPhases !== undefined && totalPhases > 1 && (
@@ -279,8 +233,8 @@ export const GameHUD = memo(({
         .stat-pill {
           background: linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.02) 100%);
           border: 1px solid rgba(255, 255, 255, 0.1);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
           box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
         }
         .scrollbar-hide::-webkit-scrollbar { display: none; }
@@ -291,96 +245,39 @@ export const GameHUD = memo(({
 });
 GameHUD.displayName = 'GameHUD';
 
-// Premium countdown overlay
 interface CountdownOverlayProps {
   count: number;
   onComplete: () => void;
+  title?: string;
+  hint?: string;
 }
 
-export const CountdownOverlay = memo(({ count, onComplete }: CountdownOverlayProps) => {
+/** One three-second entrance shared by every game, including a short GO beat. */
+export const CountdownOverlay = memo(({ count, onComplete, title = 'Find your focus', hint = 'One moment. Just for you.' }: CountdownOverlayProps) => {
   const [current, setCurrent] = useState(count);
-
+  const callback = useRef(onComplete);
+  const finished = useRef(false);
+  callback.current = onComplete;
   useEffect(() => {
-    if (current <= 0) {
-      onComplete();
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setCurrent(c => c - 1);
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, [current, onComplete]);
-
-  return (
-    <AnimatePresence>
-      {current > 0 && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="absolute inset-0 z-50 flex items-center justify-center"
-          style={{
-            background: 'radial-gradient(circle at center, rgba(0,0,0,0.92) 0%, rgba(5,5,15,0.97) 100%)',
-            backdropFilter: 'blur(12px) saturate(120%)',
-          }}
-        >
-          <motion.div
-            key={current}
-            initial={{ scale: 2.5, opacity: 0, rotate: -15 }}
-            animate={{ scale: 1, opacity: 1, rotate: 0 }}
-            exit={{ scale: 0.5, opacity: 0, rotate: 15 }}
-            transition={{ type: "spring", stiffness: 350, damping: 22 }}
-            className="relative"
-          >
-            {/* Multiple expanding rings */}
-            {[0, 1, 2].map((i) => (
-              <motion.div
-                key={i}
-                className="absolute inset-0 rounded-full"
-                style={{
-                  border: '2px solid',
-                  borderColor: `hsl(var(--primary) / ${0.6 - i * 0.2})`,
-                }}
-                initial={{ scale: 1, opacity: 0.8 }}
-                animate={{ scale: 2 + i * 0.5, opacity: 0 }}
-                transition={{ duration: 1, delay: i * 0.15 }}
-              />
-            ))}
-            
-            {/* Main number circle with cosmic glow */}
-            <div 
-              className="w-36 h-36 rounded-full flex items-center justify-center relative"
-              style={{
-                background: 'linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--accent)) 100%)',
-                boxShadow: '0 0 60px hsl(var(--primary) / 0.6), 0 0 120px hsl(var(--primary) / 0.3), inset 0 2px 0 rgba(255,255,255,0.25), inset 0 -2px 0 rgba(0,0,0,0.15)',
-              }}
-            >
-              {/* Inner highlight */}
-              <div className="absolute inset-2 rounded-full bg-gradient-to-br from-white/25 to-transparent" />
-              
-              <span 
-                className="text-7xl font-black text-white relative z-10"
-                style={{ textShadow: '0 4px 20px rgba(0,0,0,0.4), 0 0 40px rgba(255,255,255,0.2)' }}
-              >
-                {current}
-              </span>
-            </div>
-          </motion.div>
-          
-          <motion.p
-            className="absolute bottom-[30%] text-lg font-semibold text-white/70 tracking-wide"
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-          >
-            Get Ready
-          </motion.p>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+    const timers = Array.from({ length: count }, (_, index) =>
+      setTimeout(() => setCurrent(count - index - 1), (index + 1) * 840));
+    timers.push(setTimeout(() => {
+      if (!finished.current) { finished.current = true; callback.current(); }
+    }, count * 840 + 480));
+    return () => timers.forEach(clearTimeout);
+  }, [count]);
+  return <div className="cosmiq-countdown" role="status" aria-live="polite" aria-label={current > 0 ? `${title}, starting in ${current}` : `${title}, go`}>
+    <div className="cosmiq-countdown-lines" aria-hidden="true" />
+    <div className="cosmiq-countdown-eyebrow">{current > 0 ? 'GET READY' : 'YOUR MOMENT'}</div>
+    <h3>{title}</h3>
+    <div className="cosmiq-countdown-dial" key={current}>
+      <svg viewBox="0 0 180 180" aria-hidden="true"><circle className="countdown-track" cx="90" cy="90" r="80"/><circle className="countdown-sweep" cx="90" cy="90" r="80"/></svg>
+      <strong className={current <= 0 ? 'countdown-go' : ''}>{current > 0 ? current : 'GO'}</strong>
+      <i aria-hidden="true" />
+    </div>
+    <div className="cosmiq-countdown-steps" aria-hidden="true">{[3,2,1].map(step => <span key={step} data-lit={current <= step} />)}</div>
+    <p>{hint}</p>
+  </div>;
 });
 CountdownOverlay.displayName = 'CountdownOverlay';
 
@@ -431,6 +328,8 @@ interface PauseOverlayProps {
 }
 
 export const PauseOverlay = memo(({ onResume }: PauseOverlayProps) => {
+  const session = useGameSession();
+  if (session) return null;
   return (
     <motion.div
       initial={{ opacity: 0 }}

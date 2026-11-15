@@ -1,339 +1,137 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { useAuth } from "@/hooks/useAuth";
+import { Mic, Shield, Timer } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { JourneysCompanionLauncher } from "@/components/journeys/JourneysCompanionLauncher";
-import { JourneysCompanionLauncherPopup } from "@/components/journeys/JourneysCompanionLauncherPopup";
+import { JourneysCompanionLauncherPopup, type CompanionQuickAction } from "@/components/journeys/JourneysCompanionLauncherPopup";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { useDraggableFAB } from "@/hooks/useDraggableFAB";
-import { useCompanionLauncherImage } from "@/hooks/useCompanionLauncherImage";
 import { useJourneysCompanionVisual } from "@/hooks/useJourneysCompanionVisual";
-import { COMPANION_LAUNCHER_IMAGE_GENERATION_ENABLED } from "@/config/companionLauncherFeatureFlags";
-import { cn } from "@/lib/utils";
-import {
-  type CompanionLatencyTimer,
-  finishCompanionLatencyTimer,
-  startCompanionLatencyTimer,
-} from "@/utils/companionLatencyMetrics";
-import {
-  createCompanionPlannerLaunchIntentId,
-} from "@/shared/companionPlannerSurfaceActions";
-import { getJourneysCompanionLauncherTemplates } from "@/shared/journeysCompanionLauncherTemplates";
+import { usePostOnboardingMentorGuidance } from "@/hooks/usePostOnboardingMentorGuidance";
+import { createCompanionPlannerLaunchIntentId } from "@/shared/companionPlannerSurfaceActions";
 import type { CompanionPlannerLaunchIntent } from "@/types/companionPlanner";
+import "@/components/journeys/companionQuickActions.css";
 
 interface DraggableFABProps {
   onOpenCompanionPlanner?: (intent?: CompanionPlannerLaunchIntent | null) => void;
+  onAskSchedule?: (mode: "chat" | "talk") => void;
   onCreateQuest?: () => void;
+  onStartFocus?: () => void;
+  onStartResist?: () => void;
   createPlanDayLaunchIntent?: () => CompanionPlannerLaunchIntent;
   planDayLabel?: string;
   onTap?: () => void;
-  openChatDirectly?: boolean;
+  children?: React.ReactNode;
+  onDismissTalk?: () => void;
 }
 
-const FLOATING_LAUNCHER_SIZE_PX = 96;
-const POPUP_VIEWPORT_GUTTER_PX = 16;
-const POPUP_TAIL_SIZE_PX = 24;
-const POPUP_TAIL_EDGE_INSET_PX = 28;
-
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-const getPopupWidthPx = () => {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return 0;
-  }
-
-  const rootFontSize = Number.parseFloat(
-    window.getComputedStyle(document.documentElement).fontSize || "16",
-  );
-  const safeRootFontSize = Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize : 16;
-  return Math.max(0, Math.min(19 * safeRootFontSize, window.innerWidth - (POPUP_VIEWPORT_GUTTER_PX * 2)));
-};
-
 export const DraggableFAB = ({
-  onOpenCompanionPlanner,
-  onCreateQuest,
-  createPlanDayLaunchIntent,
-  planDayLabel,
-  onTap,
-  openChatDirectly = false,
+  onOpenCompanionPlanner, onAskSchedule, onCreateQuest, onStartFocus, onStartResist,
+  createPlanDayLaunchIntent, planDayLabel, onTap, children, onDismissTalk,
 }: DraggableFABProps) => {
-  const { user } = useAuth();
+  const visual = useJourneysCompanionVisual();
+  const { currentStep } = usePostOnboardingMentorGuidance();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef(true);
   const suppressTapRef = useRef(false);
-  const suppressTapResetRef = useRef<number | null>(null);
-  const popupOpenTimerRef = useRef<CompanionLatencyTimer | null>(null);
-  const {
-    companionId,
-    companionLabel,
-    isGeneratedCompanion,
-    currentSceneImageUrl,
-    launcherAwayImageUrl,
-    launcherAwayFocalX,
-    launcherAwayFocalY,
-    launcherAwayUsesPortraitShell,
-    launcherAwayHasTransparentBackground,
-    needsLauncherImage,
-  } = useJourneysCompanionVisual();
-  useCompanionLauncherImage({
-    companionId,
-    sourceImageUrl: currentSceneImageUrl,
-    enabled: COMPANION_LAUNCHER_IMAGE_GENERATION_ENABLED && needsLauncherImage,
-  });
+  const suppressTapResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const popupId = useId();
   const handleDragCompleted = useCallback(() => {
     suppressTapRef.current = true;
-    if (suppressTapResetRef.current !== null) {
-      window.clearTimeout(suppressTapResetRef.current);
-    }
-    suppressTapResetRef.current = window.setTimeout(() => {
-      suppressTapRef.current = false;
-      suppressTapResetRef.current = null;
-    }, 0);
+    if (suppressTapResetRef.current !== null) clearTimeout(suppressTapResetRef.current);
+    suppressTapResetRef.current = setTimeout(() => { suppressTapRef.current = false; }, 0);
   }, []);
-  const {
-    position,
-    popupAlignment,
-    isDragging,
-    isLongPressing,
-    longPressHandlers,
-    positionStyles,
-  } = useDraggableFAB({
-    onDragEnd: handleDragCompleted,
-  });
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-
-  const canTriggerTap = !isDragging && !isLongPressing;
-  const shouldUseStrictLauncherArt =
-    isGeneratedCompanion || needsLauncherImage || launcherAwayHasTransparentBackground;
-  const launcherTemplates = useMemo(
-    () =>
-      getJourneysCompanionLauncherTemplates({ userId: user?.id ?? null })
-        .map((template) =>
-          template.id === "plan-day" && planDayLabel
-            ? { ...template, label: planDayLabel }
-            : template
-        ),
-    [planDayLabel, user?.id],
-  );
-  const launcherImageUrlOverride = shouldUseStrictLauncherArt
-    ? launcherAwayImageUrl
-    : isMenuOpen ? null : launcherAwayImageUrl;
-  const launcherFocalXOverride = shouldUseStrictLauncherArt
-    ? launcherAwayImageUrl ? launcherAwayFocalX : undefined
-    : isMenuOpen ? null : launcherAwayFocalX;
-  const launcherFocalYOverride = shouldUseStrictLauncherArt
-    ? launcherAwayImageUrl ? launcherAwayFocalY : undefined
-    : isMenuOpen ? null : launcherAwayFocalY;
-  const launcherUsesPortraitShellOverride = shouldUseStrictLauncherArt
-    ? launcherAwayImageUrl ? launcherAwayUsesPortraitShell : undefined
-    : isMenuOpen ? undefined : launcherAwayUsesPortraitShell;
-
-  const popupPlacement = useMemo(() => {
-    if (typeof window === "undefined") {
-      return {
-        popupStyle: undefined,
-        tailStyle: undefined,
-      };
-    }
-
-    const popupWidth = getPopupWidthPx();
-    const minLeft = POPUP_VIEWPORT_GUTTER_PX - position.x;
-    const maxLeft = window.innerWidth - POPUP_VIEWPORT_GUTTER_PX - popupWidth - position.x;
-    const idealLeft = popupAlignment.horizontal === "left"
-      ? 0
-      : FLOATING_LAUNCHER_SIZE_PX - popupWidth;
-    const offsetLeft = clamp(idealLeft, minLeft, maxLeft);
-    const popupViewportLeft = position.x + offsetLeft;
-    const launcherCenterX = position.x + (FLOATING_LAUNCHER_SIZE_PX / 2);
-    const minTailOffset = POPUP_TAIL_EDGE_INSET_PX;
-    const maxTailOffset = Math.max(
-      minTailOffset,
-      popupWidth - POPUP_TAIL_EDGE_INSET_PX - POPUP_TAIL_SIZE_PX,
-    );
-    const tailLeft = clamp(
-      launcherCenterX - popupViewportLeft - (POPUP_TAIL_SIZE_PX / 2),
-      minTailOffset,
-      maxTailOffset,
-    );
-
-    return {
-      popupStyle: {
-        left: `${offsetLeft}px`,
-      },
-      tailStyle: {
-        left: `${tailLeft}px`,
-      },
-    };
-  }, [popupAlignment.horizontal, position.x]);
-
-  const closeMenu = useCallback(() => {
-    setIsMenuOpen(false);
-  }, []);
+  const { popupAlignment, isDragging, isLongPressing, longPressHandlers, positionStyles } = useDraggableFAB({ onDragEnd: handleDragCompleted });
 
   useEffect(() => {
-    if (!isDragging && !isLongPressing) return;
-    setIsMenuOpen(false);
+    if (isDragging || isLongPressing) setIsMenuOpen(false);
   }, [isDragging, isLongPressing]);
-
-  useEffect(() => {
-    if (!isMenuOpen || !popupOpenTimerRef.current) return;
-
-    finishCompanionLatencyTimer(popupOpenTimerRef.current, {
-      surface: "journeys",
-    });
-    popupOpenTimerRef.current = null;
-  }, [isMenuOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (suppressTapResetRef.current !== null) {
-        window.clearTimeout(suppressTapResetRef.current);
-      }
-    };
+  useEffect(() => () => {
+    if (suppressTapResetRef.current !== null) clearTimeout(suppressTapResetRef.current);
   }, []);
+  // Never leave a previous companion's menu open across account/portrait changes.
+  useEffect(() => { setIsMenuOpen(false); }, [visual.companionId, visual.currentSceneImageUrl]);
 
-  useEffect(() => {
-    if (!isMenuOpen) return;
+  const actions = useMemo<CompanionQuickAction[]>(() => [
+    { id: "quest", label: "Add Quest", description: "A fresh little beginning", disabled: !onCreateQuest && !onTap },
+    { id: "plan-day", label: planDayLabel || "Plan My Day", description: "Make room for what matters", disabled: !onOpenCompanionPlanner },
+    { id: "focus", label: "Start Focus", description: "One thing at a time", disabled: !onStartFocus },
+    { id: "resist", label: "Resist", description: "Ride out an urge", disabled: !onStartResist },
+  ], [onCreateQuest, onTap, onOpenCompanionPlanner, onStartFocus, onStartResist, planDayLabel]);
 
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (rootRef.current?.contains(event.target)) return;
-      closeMenu();
-    };
+  const handleAction = (id: CompanionQuickAction["id"] | "goal") => {
+    restoreFocusRef.current = false; // Do not steal focus from the destination sheet.
+    setIsMenuOpen(false);
+    if (id === "quest") { (onCreateQuest ?? onTap)?.(); return; }
+    if (id === "focus") { onStartFocus?.(); return; }
+    if (id === "resist") { onStartResist?.(); return; }
+    if (id === "goal") window.dispatchEvent(new CustomEvent("companion-new-goal-started"));
+    onOpenCompanionPlanner?.(id === "plan-day" && createPlanDayLaunchIntent
+      ? createPlanDayLaunchIntent()
+      : {
+        id: createCompanionPlannerLaunchIntentId(), target: "planner",
+        starterIntent: id === "goal" ? "goal_breakdown_start" : "plan_day",
+        message: id === "goal" ? "Let's lock in a new goal" : "Plan my day",
+        briefingContext: null,
+      });
+  };
 
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeMenu();
-      }
-    };
-
-    window.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [closeMenu, isMenuOpen]);
-
-  const handleOptionSelect = useCallback((template: (typeof launcherTemplates)[number]) => {
-    if (!onOpenCompanionPlanner) {
-      closeMenu();
-      return;
-    }
-    closeMenu();
-    if (template.id === "goal" && typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("companion-new-goal-started"));
-    }
-    if (template.id === "quest") {
-      if (onCreateQuest) {
-        onCreateQuest();
-        return;
-      }
-      onTap?.();
-      return;
-    }
-    if (template.id === "plan-day" && createPlanDayLaunchIntent) {
-      onOpenCompanionPlanner(createPlanDayLaunchIntent());
-      return;
-    }
-    const launchIntent: CompanionPlannerLaunchIntent = {
-      id: createCompanionPlannerLaunchIntentId(),
-      message: template.message,
-      starterIntent: template.starterIntent,
-      target: template.target,
-      briefingContext: null,
-    };
-    onOpenCompanionPlanner(launchIntent);
-  }, [
-    closeMenu,
-    createPlanDayLaunchIntent,
-    launcherTemplates,
-    onCreateQuest,
-    onOpenCompanionPlanner,
-    onTap,
-  ]);
-
-  const handleOpenHistory = useCallback(() => {
-    if (!onOpenCompanionPlanner) {
-      closeMenu();
-      return;
-    }
-    closeMenu();
-    const launchIntent: CompanionPlannerLaunchIntent = {
-      id: createCompanionPlannerLaunchIntentId(),
-      message: "",
-      starterIntent: "thread_history",
-      target: "planner",
-      briefingContext: null,
-    };
-    onOpenCompanionPlanner(launchIntent);
-  }, [closeMenu, onOpenCompanionPlanner]);
-
+  // Cached cutouts are preferred, with the current portrait as a transparent fallback:
+  // opening Agenda must not trigger paid generation or show another creature.
+  const hasLauncherArt = Boolean(visual.launcherAwayImageUrl);
   return (
-    <motion.div
-      ref={rootRef}
-      initial={{ scale: 0.94, opacity: 0 }}
-      animate={{ scale: 1, opacity: 1 }}
-      style={{
-        position: "fixed",
-        zIndex: 50,
-        WebkitTouchCallout: "none",
-        WebkitUserSelect: "none",
-        userSelect: "none",
-        ...positionStyles,
-      }}
-      className={cn("flex touch-none select-none flex-col gap-2")}
-      {...longPressHandlers}
-    >
-      <JourneysCompanionLauncherPopup
-        open={Boolean(onOpenCompanionPlanner) && isMenuOpen}
-        alignment={popupAlignment}
-        companionLabel={companionLabel}
-        options={launcherTemplates}
-        onSelect={handleOptionSelect}
-        onOpenHistory={handleOpenHistory}
-        popupStyle={popupPlacement.popupStyle}
-        tailStyle={popupPlacement.tailStyle}
-      />
-      <JourneysCompanionLauncher
-        variant="floating"
-        floatingSize="hero"
-        faceDirection={openChatDirectly || isMenuOpen ? "front" : "away"}
-        imageUrlOverride={launcherImageUrlOverride}
-        imageFocalXOverride={launcherFocalXOverride}
-        imageFocalYOverride={launcherFocalYOverride}
-        usesPortraitShellOverride={launcherUsesPortraitShellOverride}
-        allowImageFallback={!shouldUseStrictLauncherArt}
-        requireHeroCutout={isGeneratedCompanion && !launcherAwayHasTransparentBackground}
-        aria-label={openChatDirectly ? `Chat with ${companionLabel}` : "Open companion quick actions"}
-        data-tour="add-quest-fab"
-        data-planner-tour="companion-quick-actions"
-        data-testid="journeys-companion-launcher-floating"
-        onClick={() => {
-          if (suppressTapRef.current) {
-            return;
-          }
-          if (!onOpenCompanionPlanner) {
-            if (canTriggerTap) {
-              onTap?.();
-            }
-            return;
-          }
-          if (canTriggerTap) {
-            if (openChatDirectly) {
-              onOpenCompanionPlanner();
-              return;
-            }
-            if (!isMenuOpen) {
-              popupOpenTimerRef.current = startCompanionLatencyTimer(
-                "companion_fab_popup_visible",
-                {
-                  surface: "journeys",
-                },
-              );
-            }
-            setIsMenuOpen((previous) => !previous);
-          }
+    <Popover open={isMenuOpen} onOpenChange={setIsMenuOpen}>
+      <PopoverAnchor asChild>
+        <div ref={rootRef} className="companion-quick-launcher" data-open={isMenuOpen} data-dragging={isDragging}
+          data-horizontal={popupAlignment.horizontal} data-vertical={popupAlignment.vertical}
+          onContextMenu={event => { if (!(event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement)) event.preventDefault(); }} onDragStart={event => event.preventDefault()}
+          style={{ position: "fixed", zIndex: 50, WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", ...positionStyles, "--companion-x": `${positionStyles.left}px`, "--companion-y": `${positionStyles.top}px` } as React.CSSProperties}>
+          <JourneysCompanionLauncher
+            variant="floating" floatingSize="hero" faceDirection={isMenuOpen ? "front" : "away"}
+            imageUrlOverride={visual.launcherAwayImageUrl ?? visual.currentSceneImageUrl ?? undefined}
+            imageFocalXOverride={hasLauncherArt ? visual.launcherAwayFocalX : undefined}
+            imageFocalYOverride={hasLauncherArt ? visual.launcherAwayFocalY : undefined}
+            usesPortraitShellOverride={hasLauncherArt ? visual.launcherAwayUsesPortraitShell : undefined}
+            requireHeroCutout={!hasLauncherArt}
+            aria-label={onDismissTalk ? "Close Talk" : `${isMenuOpen ? "Close" : "Open"} quick actions with ${visual.companionLabel}`}
+            aria-expanded={isMenuOpen} aria-haspopup="dialog" aria-controls={isMenuOpen ? popupId : undefined}
+            data-tour="add-quest-fab" data-planner-tour="companion-quick-actions"
+            data-testid="journeys-companion-launcher-floating"
+            className="companion-quick-launcher-button touch-none select-none"
+            {...longPressHandlers}
+            onClick={() => {
+              if (suppressTapRef.current || isDragging || isLongPressing) return;
+              if (onDismissTalk) { onDismissTalk(); return; }
+              restoreFocusRef.current = true;
+              setIsMenuOpen(previous => !previous);
+            }}
+          />
+          {children}
+        </div>
+      </PopoverAnchor>
+      {onAskSchedule ? <PopoverContent id={popupId} aria-label="Companion actions"
+        side={popupAlignment.vertical==="bottom" ? "top" : "bottom"}
+        align={popupAlignment.horizontal==="right" ? "end" : "start"} sideOffset={6} collisionPadding={12}
+        className="companion-action-fan"
+        onInteractOutside={event=>{if(rootRef.current?.contains(event.detail.originalEvent.target as Node))event.preventDefault();}}
+        onCloseAutoFocus={event=>{event.preventDefault();if(restoreFocusRef.current)rootRef.current?.querySelector("button")?.focus();}}>
+        <button type="button" aria-label="Resist" disabled={!onStartResist} onClick={() => handleAction("resist")}><Shield /></button>
+        <button type="button" aria-label="Pomodoro timer" disabled={!onStartFocus} onClick={() => handleAction("focus")}><Timer /></button>
+        <button type="button" aria-label="Talk" onClick={() => {
+          restoreFocusRef.current = false;
+          setIsMenuOpen(false);
+          onAskSchedule("talk");
+        }}><Mic /></button>
+      </PopoverContent> : <JourneysCompanionLauncherPopup id={popupId} alignment={popupAlignment}
+        companionLabel={visual.companionLabel} options={actions} onSelect={option => handleAction(option.id)}
+        onClose={() => { restoreFocusRef.current = true; setIsMenuOpen(false); }}
+        onNewGoal={currentStep === "new_goal" && onOpenCompanionPlanner ? () => handleAction("goal") : undefined}
+        onInteractOutside={event => {
+          if (rootRef.current?.contains(event.detail.originalEvent.target as Node)) event.preventDefault();
         }}
-        className={cn("touch-none select-none", openChatDirectly && !isDragging && "agenda-companion-beacon")}
-      />
-    </motion.div>
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          if (restoreFocusRef.current) rootRef.current?.querySelector("button")?.focus();
+        }} />}
+    </Popover>
   );
 };

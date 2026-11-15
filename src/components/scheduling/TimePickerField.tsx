@@ -174,6 +174,24 @@ export function TimePickerField({
   className,
 }: TimePickerFieldProps) {
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismissOutside = (event: PointerEvent | FocusEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); setOpen(false); root.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus(); }
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("keydown", dismissEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside, true);
+      document.removeEventListener("focusin", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape, true);
+    };
+  }, [open]);
   const styles = getSchedulingFieldStyles(variant);
 
   const handleToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -198,7 +216,7 @@ export function TimePickerField({
   );
 
   return (
-    <div className={cn(styles.root, className)}>
+    <div ref={root} className={cn(styles.root, className)}>
       {label ? (
         <Label className={styles.label}>{label}</Label>
       ) : null}

@@ -1,3 +1,8 @@
+import { getLevelCelebrationMessage } from "@/config/evolutionCelebrationCopy";
+import { milestoneCelebrations } from "@/lib/milestoneCelebrations";
+import { loadCompanionRevealPresentation } from "@/services/companionRevealPresentation";
+import type { PendingEvolutionReveal } from "@/contexts/EvolutionContext";
+import { getUniversalEggGenerationUrl } from '@/config/companionEggArtwork';
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./useAuth";
@@ -41,6 +46,7 @@ import {
   resolveProgressionLevelFromXp,
 } from "@/config/progression";
 import { persistCompanionCustomName } from "@/lib/companionName";
+import { requireCompanionEvolutionAvailable } from "@/services/companionEvolutionAvailability";
 import {
   hasCompanionStoredVisual,
   isAiGeneratedCompanion,
@@ -48,7 +54,9 @@ import {
 } from "@/lib/companionPredicates";
 
 export interface Companion {
+  pending_reveal?: PendingEvolutionReveal | null;
   id: string;
+  progression_policy_version?: string | null;
   user_id: string;
   preset_id?: string | null;
   favorite_color: string;
@@ -113,6 +121,7 @@ const normalizeCompanionRecord = (companion: Companion | null): Companion | null
 
 const resolveHighestValidClaimedStageFromHistory = (
   historyRows: CompanionEvolutionHistoryRow[],
+  companion: Companion,
 ): {
   lastRealStage: number;
   imageUrlByStage: Map<number, string | null>;
@@ -124,7 +133,7 @@ const resolveHighestValidClaimedStageFromHistory = (
     const stage = typeof row.stage === "number" ? Math.max(0, Math.floor(row.stage)) : null;
     if (stage === null) return;
 
-    const stageThreshold = stage === 0 ? 0 : getProgressionThreshold(stage);
+    const stageThreshold = stage === 0 ? 0 : getProgressionThreshold(stage, companion);
     const xpAtEvolution = typeof row.xp_at_evolution === "number" ? row.xp_at_evolution : -1;
     const isValidStageRow =
       stage === 0 || (stageThreshold !== null && xpAtEvolution >= stageThreshold);
@@ -185,7 +194,7 @@ const reconcileCompanionClaimedStageLocally = async ({
     return companion;
   }
 
-  const { lastRealStage, imageUrlByStage } = resolveHighestValidClaimedStageFromHistory(historyRows);
+  const { lastRealStage, imageUrlByStage } = resolveHighestValidClaimedStageFromHistory(historyRows, companion);
 
   if (companion.current_stage <= lastRealStage) {
     return companion;
@@ -297,6 +306,11 @@ const repairStalePresetCompanionNormalImage = async ({
 };
 
 export const fetchCompanion = async (userId: string): Promise<Companion | null> => {
+  const record = await fetchCompanionRecord(userId);
+  return loadCompanionRevealPresentation(record);
+};
+
+const fetchCompanionRecord = async (userId: string): Promise<Companion | null> => {
   const { data, error } = await supabase
     .from("user_companion")
     .select("*")
@@ -495,7 +509,7 @@ const clearAiCompanionImageRequestKey = (userId: string): void => {
   }
 };
 
-const requestCompanionAnimationPrewarm = async ({
+export const requestCompanionAnimationPrewarm = async ({
   companionId,
   stage,
 }: {
@@ -789,6 +803,7 @@ const resolveKnownTerminalEvolutionFailure = (
   }
   if (
     normalizedSource.includes("rate_limited")
+    || normalizedSource.includes("rate_limit_exceeded")
     || normalizedSource.includes("rate limit")
     || normalizedSource.includes("too many requests")
     || normalizedSource.includes("429")
@@ -894,7 +909,8 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
     enabled: enabled && !!user,
     staleTime: 60000, // 1 minute - prevents unnecessary refetches and tab flash
     gcTime: 30 * 60 * 1000, // Keep companion cache warm across tab switches
-    placeholderData: (previousData) => previousData,
+    // Same-account refetches retain their keyed cache automatically. Carrying
+    // placeholder data across keys can show another account's egg/form on login.
     retry: 3, // Increased from 2 to 3 for better reliability after onboarding
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 5000), // Exponential backoff
   });
@@ -1020,7 +1036,7 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
 
         const eyeColor = "";
         const furColor = "";
-        let currentImageUrl = getUniversalEggAssetUrl(normalizedElement);
+        let currentImageUrl = getUniversalEggGenerationUrl(normalizedElement);
         let currentImageFocal = getBundledCompanionImageFocalPoint(currentImageUrl);
         let visualIdentityProfile: Record<string, unknown> | null = null;
         let imageLineageMetadata: Record<string, unknown> | null = null;
@@ -1049,7 +1065,7 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
 
         const generateAiCompanionEggImage = async (): Promise<GeneratedCompanionImageResponse> => {
           if (!aiImageRequest) {
-            throw new Error("AI companion image request was not prepared.");
+            throw new Error("Your companion portrait request was not prepared. Please try again.");
           }
 
           const { data: generatedImageData, error: generatedImageError } =
@@ -1059,12 +1075,12 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
 
           if (generatedImageError) {
             const parsed = await parseFunctionInvokeError(generatedImageError);
-            throw new Error(toUserFacingFunctionError(parsed, { action: "create your AI companion egg" }));
+            throw new Error(toUserFacingFunctionError(parsed, { action: "create your companion egg" }));
           }
 
           const generatedImage = (generatedImageData ?? null) as GeneratedCompanionImageResponse | null;
           if (!generatedImage?.imageUrl) {
-            throw new Error("AI companion image generation did not return an egg portrait.");
+            throw new Error("Your egg portrait could not be created. Please try again.");
           }
 
           return generatedImage;
@@ -1589,19 +1605,19 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
       // Ensure companion is loaded before awarding XP
       let companionToUse = companion;
 
-      if (!companionToUse) {
+      if (!companionToUse || companionToUse.user_id !== user.id) {
         logger.warn('Companion not loaded yet, fetching...');
         await queryClient.refetchQueries({ queryKey: ["companion", user.id] });
         companionToUse = queryClient.getQueryData(["companion", user.id]) as Companion | null;
 
-        if (!companionToUse) {
+        if (!companionToUse || companionToUse.user_id !== user.id) {
           throw new Error("No companion found. Please create one first.");
         }
       }
 
       return await performXPAward(companionToUse, xpAmount, eventType, metadata, user, idempotencyKey);
     },
-    onSuccess: ({ claimedStage, earnedLevel, earnedLevelBefore }) => {
+    onSuccess: ({ claimedStage, earnedLevel, earnedLevelBefore, xpAwarded, celebrationCompanion, recapReference }) => {
       queryClient.invalidateQueries({ queryKey: ["companion"] });
 
       const feedback = getLevelProgressFeedback({
@@ -1610,8 +1626,19 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
         earnedLevelBefore,
       });
 
-      if (feedback) {
-        toast.success(feedback.message);
+      if (feedback && xpAwarded > 0) {
+        milestoneCelebrations.enqueue({
+          id: `level:${celebrationCompanion.id}:${earnedLevel}`,
+          userId: celebrationCompanion.userId,
+          kind: "level",
+          title: `Level ${earnedLevel}`,
+          level: earnedLevel,
+          previousLevel: earnedLevelBefore,
+          imageUrl: celebrationCompanion.imageUrl,
+          description: getLevelCelebrationMessage(earnedLevel, celebrationCompanion.name, celebrationCompanion.id),
+          recapReference,
+          unlockMessage: getReadyVisualBoundaryLevel(claimedStage, earnedLevel) !== null ? feedback.message : undefined,
+        });
       }
     },
     onError: (error) => {
@@ -1706,12 +1733,13 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
     const newXP = awardResult.xp_after ?? companionData.current_xp;
     const earnedLevelBefore = resolveProgressionLevelFromXp(
       awardResult.xp_before ?? companionData.current_xp,
+      companionData,
     );
     const earnedLevel = typeof awardResult.earned_level_after === "number"
       ? awardResult.earned_level_after
       : typeof awardResult.level_after === "number"
         ? awardResult.level_after
-        : resolveProgressionLevelFromXp(newXP);
+        : resolveProgressionLevelFromXp(newXP, companionData);
     const claimedStage = typeof awardResult.claimed_stage_after === "number"
       ? awardResult.claimed_stage_after
       : companionData.current_stage;
@@ -1738,6 +1766,17 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
     });
 
     return {
+      recapReference: {
+        companionId: companionData.id,
+        idempotencyKey: requestIdempotencyKey,
+        startXp: getProgressionThreshold(earnedLevelBefore, companionData) ?? 0,
+      },
+      celebrationCompanion: {
+        id: companionData.id,
+        userId: currentUser.id,
+        name: companionData.companion_name || companionData.cached_creature_name || "Your companion",
+        imageUrl: resolveCompanionVisualAssetUrl(companionData),
+      },
       shouldEvolve: shouldEvolveNow,
       previousLevel,
       claimedStage,
@@ -1777,6 +1816,9 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
         setIsEvolvingLoading(true);
 
         try {
+          // Check again at the mutation boundary, even if the screen checked
+          // earlier. A pause must not create a job or start paid preparation.
+          await requireCompanionEvolutionAvailable();
           const { data: queuedJobData, error: queuedJobError } = await supabase.rpc(
             "request_companion_evolution_job",
           );
@@ -1863,24 +1905,24 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
   // Memoize calculated values to prevent unnecessary recalculations
   const nextEvolutionXP = useMemo(() => {
     if (!companion) return null;
-    if (companion.current_stage === 0) return getProgressionThreshold(1);
-    const earnedLevel = resolveProgressionLevelFromXp(companion.current_xp);
-    return getNextProgressionLevelXp(earnedLevel);
-  }, [companion?.current_stage, companion?.current_xp]);
+    if (companion.current_stage === 0) return getProgressionThreshold(1, companion);
+    const earnedLevel = resolveProgressionLevelFromXp(companion.current_xp, companion);
+    return getNextProgressionLevelXp(earnedLevel, companion);
+  }, [companion]);
 
   const earnedLevel = useMemo(() => {
     if (!companion) return 0;
-    return resolveProgressionLevelFromXp(companion.current_xp);
-  }, [companion?.current_xp]);
+    return resolveProgressionLevelFromXp(companion.current_xp, companion);
+  }, [companion]);
 
   const progressToNext = useMemo(() => {
     if (!companion) return 0;
     if (companion.current_stage === 0) {
-      const hatchThreshold = getProgressionThreshold(1) ?? 1;
+      const hatchThreshold = getProgressionThreshold(1, companion) ?? 1;
       return Math.min(100, Math.max(0, (companion.current_xp / hatchThreshold) * 100));
     }
-    return getProgressPercentToNextLevel(earnedLevel, companion.current_xp);
-  }, [companion?.current_stage, companion?.current_xp, earnedLevel]);
+    return getProgressPercentToNextLevel(earnedLevel, companion.current_xp, companion);
+  }, [companion, earnedLevel]);
 
   const canEvolve = useMemo(() => {
     if (!companion) return false;
@@ -1913,7 +1955,7 @@ export const useCompanion = (options: UseCompanionOptions = {}) => {
 
     if (!latestCompanion) return;
 
-    const latestEarnedLevel = resolveProgressionLevelFromXp(latestCompanion.current_xp);
+    const latestEarnedLevel = resolveProgressionLevelFromXp(latestCompanion.current_xp, latestCompanion);
     const nextVisualBoundaryLevel = getReadyVisualBoundaryLevel(
       latestCompanion.current_stage,
       latestEarnedLevel,

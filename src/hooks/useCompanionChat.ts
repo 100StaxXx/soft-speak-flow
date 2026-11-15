@@ -5,7 +5,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAIInteractionTracker } from "@/hooks/useAIInteractionTracker";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanion } from "@/hooks/useCompanion";
-import { useCompanionDialogue } from "@/hooks/useCompanionDialogue";
 import { useCompanionVoiceSettings } from "@/hooks/useCompanionVoiceSettings";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import {
@@ -97,7 +96,8 @@ interface UseCompanionChatOptions {
 export function useCompanionChat({ enabled = true }: UseCompanionChatOptions = {}) {
   const { user } = useAuth();
   const { companion } = useCompanion();
-  const { greeting, voiceStyle } = useCompanionDialogue();
+  const greeting = "What would you like to plan?";
+  const voiceStyle = "";
   const { trackInteraction } = useAIInteractionTracker();
   const queryClient = useQueryClient();
   const initialisedRef = useRef(false);

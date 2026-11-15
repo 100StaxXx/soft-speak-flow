@@ -1,0 +1,28 @@
+.tutorial-mentor-portrait {
+  position: relative;
+  flex: 0 0 clamp(90px, 26vw, 122px);
+  height: clamp(110px, 15dvh, 132px);
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  /* Fade the torso into the dialogue instead of showing a rectangular edge. */
+  mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+.tutorial-mentor-portrait img {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 140%;
+  max-width: none;
+  height: auto;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 0 8px #d9b76833);
+}
+.tutorial-mentor-portrait[data-mentor="sage"] img { width: 165%; }
+.tutorial-mentor-portrait[data-mentor="charles"] img { width: 155%; }
+
+.tutorial-mentor-portrait[data-mentor="icon"] img,
+.tutorial-mentor-portrait[data-mentor="operator"] img,
+.tutorial-mentor-portrait[data-mentor="reign"] img { width: 105%; }
+.tutorial-mentor-portrait[data-mentor="charles"] img { left: 75%; }

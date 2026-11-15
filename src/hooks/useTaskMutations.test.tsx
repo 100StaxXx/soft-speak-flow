@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     fromMock,
+    rpcMock: vi.fn(),
     toastMock,
     showXPToastMock,
     awardCustomXPMock,
@@ -92,6 +93,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: mocks.fromMock,
+    rpc: mocks.rpcMock,
   },
 }));
 
@@ -507,6 +509,7 @@ describe("useTaskMutations attachment handling", () => {
   });
 
   beforeEach(() => {
+    mocks.rpcMock.mockReset().mockResolvedValue({ data: 0, error: null });
     vi.clearAllMocks();
     mocks.resilienceState.shouldQueueWrites = false;
     mocks.resilienceState.state = "healthy";
@@ -746,6 +749,13 @@ describe("useTaskMutations attachment handling", () => {
         queueReason: null,
       }),
     );
+  });
+
+  it("persists a fixed recurring class as a zoned ordinary quest", async () => {
+    setOnline(true);
+    const { result } = renderHook(() => useTaskMutations("2026-10-27"), { wrapper: createWrapper(createTestQueryClient()) });
+    await act(async () => { await result.current.addTask({ taskText:"Biology",difficulty:"easy",taskDate:"2026-10-27",scheduledTime:"08:00",estimatedDuration:180,keepTimeFixed:true,recurrencePattern:"custom",recurrenceDays:[0,2,4] }); });
+    expect(mocks.dailyTasksInsertMock).toHaveBeenCalledWith(expect.objectContaining({flexibility:"fixed",must_calendar_block:true,schedule_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,recurrence_days:[0,2,4],estimated_duration:180}));
   });
 
   it("preserves an explicit voice source through local and remote quest creation", async () => {
@@ -2021,6 +2031,9 @@ describe("useTaskMutations attachment handling", () => {
 
     expect(completionUpdateSelectMock).not.toHaveBeenCalled();
     expect(mocks.awardCustomXPMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.rpcMock).toHaveBeenCalledWith(
+      "reconcile_planner_completion_xp", { p_task_id: "task-1" },
+    ));
     expect(mocks.toastMock.mock.calls.find(([toastArg]) => toastArg?.title === "Failed to toggle quest")).toBeUndefined();
     expect(mocks.toastMock.mock.calls.find(([toastArg]) => toastArg?.title === "Quest completed! ✨")).toBeUndefined();
   });
@@ -2064,6 +2077,9 @@ describe("useTaskMutations attachment handling", () => {
     expect(completionSelectMaybeSingleMock).toHaveBeenCalledTimes(2);
     expect(completionUpdateSelectMock).toHaveBeenCalledTimes(1);
     expect(mocks.awardCustomXPMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.rpcMock).toHaveBeenCalledWith(
+      "reconcile_planner_completion_xp", { p_task_id: "task-1" },
+    ));
     expect(mocks.toastMock.mock.calls.find(([toastArg]) => toastArg?.title === "Failed to toggle quest")).toBeUndefined();
     expect(mocks.toastMock.mock.calls.find(([toastArg]) => toastArg?.title === "Quest completed! ✨")).toBeUndefined();
   });
@@ -2177,6 +2193,66 @@ describe("useTaskMutations attachment handling", () => {
     expect(eqIdMock).toHaveBeenCalledTimes(1);
     expect(eqUserMock).toHaveBeenCalledWith("user_id", "user-1");
     expect(mocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Quest updated!" }));
+  });
+
+  describe("moving a single recurring occurrence", () => {
+    const move = {
+      taskId: "task-1",
+      updates: { scheduled_time: "20:30" },
+      expectedOccurrence: {
+        parentId: "series", date: "2026-11-14", time: "20:00", title: "Reading",
+        duration: 30, timezone: null, end: null,
+      },
+    };
+
+    function mockUpdate(response: { data: unknown; error: unknown }) {
+      const query = {
+        eq: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue(response),
+      };
+      mocks.dailyTasksUpdateMock.mockReturnValue(query);
+      return query;
+    }
+
+    it("requires the same dated child and previous schedule in the write itself", async () => {
+      const query = mockUpdate({ data: {id: "task-1", scheduled_time: "20:30", recurrence_override: true}, error: null });
+      const {result} = renderHook(() => useTaskMutations(move.expectedOccurrence.date), {wrapper: createWrapper()});
+      await act(async () => { await result.current.updateTask(move); });
+      expect(mocks.dailyTasksUpdateMock.mock.calls).toEqual([[{scheduled_time: "20:30", recurrence_override: true}]]);
+      expect(query.eq.mock.calls).toEqual(expect.arrayContaining([
+        ["id", "task-1"], ["user_id", "user-1"], ["parent_template_id", "series"], ["is_recurring", false],
+        ["task_date", "2026-11-14"], ["scheduled_time", "20:00"], ["task_text", "Reading"],
+        ["estimated_duration", 30], ["completed", false],
+      ]));
+      expect(query.is.mock.calls).toEqual(expect.arrayContaining([["habit_source_id", null], ["schedule_timezone", null], ["schedule_end_time", null]]));
+    });
+
+    it("requires a standalone quest to still be active and outside every series", async () => {
+      const query = mockUpdate({data: {id: move.taskId, scheduled_time: "20:30"}, error: null});
+      const { result } = renderHook(() => useTaskMutations(move.expectedOccurrence.date), {wrapper: createWrapper()});
+      await act(async () => {
+        await result.current.updateTask({...move, expectedOccurrence: {...move.expectedOccurrence, parentId: null}});
+      });
+      expect(mocks.dailyTasksUpdateMock.mock.calls).toEqual([[{scheduled_time: "20:30"}]]);
+      expect(query.is.mock.calls).toEqual(expect.arrayContaining([
+        ["parent_template_id", null], ["excluded_from_planner_at", null], ["session_outcome", null],
+      ]));
+      expect(query.eq.mock.calls).toEqual(expect.arrayContaining([
+        ["is_recurring", false], ["completed", false], ["task_date", move.expectedOccurrence.date], ["id", move.taskId],
+      ]));
+    });
+
+    it.each([
+      ["stale occurrence", {data: null, error: null}],
+      ["lost connection", {data: null, error: new TypeError("Failed to fetch")}],
+    ] as const)("leaves the local record alone and never queues an unscoped retry for a %s", async (_, response) => {
+      mockUpdate(response);
+      const {result} = renderHook(() => useTaskMutations(move.expectedOccurrence.date), {wrapper: createWrapper()});
+      await expect(result.current.updateTask(move)).rejects.toThrow();
+      expect(mocks.upsertPlannerRecordMock).not.toHaveBeenCalled();
+      expect(mocks.queueTaskActionMock).not.toHaveBeenCalled();
+      expect(mocks.dailyTasksUpdateMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("retries non-month recurrence updates when recurrence columns are unavailable", async () => {
@@ -2376,4 +2452,15 @@ describe("useTaskMutations attachment handling", () => {
     }));
     expect(mocks.toastMock).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Time removed" }));
   });
+});
+
+it('allows a corrected quest after an early recurring-time validation error', async () => {
+ const {result}=renderHook(()=>useTaskMutations('2026-02-20'),{wrapper:createWrapper()});
+ await act(async()=>{
+  await expect(result.current.addTask({taskText:'Work',difficulty:'medium',taskDate:'2026-02-20',recurrencePattern:'daily'})).rejects.toThrow();
+ });
+ await act(async()=>{
+  await expect(result.current.addTask({taskText:'Work',difficulty:'medium',taskDate:'2026-02-20',scheduledTime:'09:00',recurrencePattern:'daily'})).resolves.toBeTruthy();
+ });
+ expect(result.current.isAdding).toBe(false);
 });

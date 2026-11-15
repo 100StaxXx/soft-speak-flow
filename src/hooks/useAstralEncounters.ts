@@ -1,10 +1,10 @@
+import { readCompletionDrafts, removeCompletionDraft } from '@/services/encounterCompletionDrafts';
+import { persistEncounterCompletion, type EncounterCompletionInput } from '@/services/encounterCompletion';
 import { useState, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useCompanion } from '@/hooks/useCompanion';
-import { useXPRewards } from '@/hooks/useXPRewards';
-import { useAchievements } from '@/hooks/useAchievements';
 import { 
   Adversary, 
   AstralEncounter, 
@@ -19,13 +19,11 @@ import {
 } from '@/types/astralEncounters';
 import { 
   generateAdversary, 
-  calculateXPReward, 
   getResultFromAccuracy 
 } from '@/utils/adversaryGenerator';
 import { isMacSession } from '@/utils/platformTargets';
 import { toast } from "@/components/ui/sonner";
 import { useLivingCompanionSafe } from '@/hooks/useLivingCompanion';
-import { useCompanionAttributes } from "@/hooks/useCompanionAttributes";
 
 export type EncounterTriggerReason =
   | 'not_authenticated'
@@ -33,7 +31,9 @@ export type EncounterTriggerReason =
   | 'trigger_in_progress'
   | 'unsupported_platform'
   | 'pending_lookup_failed'
-  | 'start_failed';
+  | 'start_failed'
+  | 'different_pending'
+  | 'save_pending';
 
 export interface EncounterTriggerResult {
   ok: boolean;
@@ -46,12 +46,14 @@ export interface EncounterCompletionResult {
   result: ReturnType<typeof getResultFromAccuracy>;
   xpAwarded: number;
   xpCapApplied: boolean;
+  resisted?: boolean | null;
 }
 
 const RECENT_ADVERSARY_HISTORY_LIMIT = 10;
 const RECENT_MINIGAME_HISTORY_LIMIT = 2;
 const UNSUPPORTED_PLATFORM_ERROR_CODE = 'unsupported_platform';
 const VALID_MINI_GAME_TYPES = new Set<MiniGameType>([
+  'word_rush', 'word_connect', 'number_merge',
   'energy_beam',
   'tap_sequence',
   'astral_frequency',
@@ -84,9 +86,6 @@ const isUnsupportedPlatformError = (error: unknown): error is EncounterUnsupport
 export const useAstralEncounters = () => {
   const { user } = useAuth();
   const { companion } = useCompanion();
-  const { awardResolveForUrgeResist } = useCompanionAttributes();
-  const { awardCustomXP } = useXPRewards();
-  const { checkAdversaryDefeatAchievements } = useAchievements();
   const queryClient = useQueryClient();
 
   // Living companion reaction system - safe hook returns no-op when outside provider
@@ -196,15 +195,19 @@ export const useAstralEncounters = () => {
         throw createUnsupportedPlatformError();
       }
 
+      // Read history before selecting: a cold/stale query cache must not repeat the last game.
+      const { data: recentHistory, error: historyError } = await supabase.from('astral_encounters')
+        .select('adversary_name, adversary_theme, mini_game_type').eq('user_id', user.id).order('created_at', { ascending: false }).limit(10);
+      if (historyError) throw historyError;
       const recentAdversaryNames = Array.from(
         new Set(
-          (encounters ?? [])
+          (recentHistory ?? [])
             .slice(0, RECENT_ADVERSARY_HISTORY_LIMIT)
             .map((encounter) => encounter.adversary_name?.trim())
             .filter((name): name is string => Boolean(name)),
         ),
       );
-      const recentMiniGames = (encounters ?? [])
+      const recentMiniGames = (recentHistory ?? [])
         .map((encounter) => encounter.mini_game_type)
         .filter((gameType): gameType is MiniGameType => VALID_MINI_GAME_TYPES.has(gameType as MiniGameType))
         .slice(0, RECENT_MINIGAME_HISTORY_LIMIT);
@@ -217,6 +220,7 @@ export const useAstralEncounters = () => {
         {
           avoidNames: recentAdversaryNames,
           recentMiniGames,
+          recentThemes: (recentHistory ?? []).map(encounter => encounter.adversary_theme),
         },
       );
 
@@ -259,269 +263,17 @@ export const useAstralEncounters = () => {
 
   // Complete an encounter
   const completeEncounter = useMutation({
-    mutationFn: async (params: {
-      encounterId: string;
-      accuracy: number;
-      phasesCompleted: number;
-      usedTiltControls: boolean;
-    }) => {
-      if (!user?.id || !companion?.id || !activeEncounter) {
-        throw new Error('Missing required data');
+    mutationFn: async (params: EncounterCompletionInput) => {
+      if (!user?.id) throw new Error('Not authenticated');
+      const receipt = await persistEncounterCompletion(params);
+      if (receipt.result !== 'fail' && activeEncounter?.encounter.id === params.encounterId) {
+        // Cosmetic claims already have their own idempotent receipts; defer failures.
+        try { await supabase.rpc('claim_astral_keepsakes', { p_theme: activeEncounter.adversary.theme }); } catch { /* Recovered on a later win. */ }
       }
-
-      const result = getResultFromAccuracy(params.accuracy);
-      const rawXpEarned = calculateXPReward(
-        activeEncounter.adversary.tier,
-        params.accuracy,
-        params.usedTiltControls,
-      );
-      let xpAwarded = 0;
-      let xpCapApplied = false;
-
-      // Update encounter
-      const { error: updateError } = await supabase
-        .from('astral_encounters')
-        .update({
-          result,
-          accuracy_score: params.accuracy,
-          xp_earned: 0,
-          essence_earned: result !== 'fail' ? activeEncounter.adversary.essenceName : null,
-          stat_boost_type: result !== 'fail' ? activeEncounter.adversary.statType : null,
-          stat_boost_amount: result !== 'fail' ? activeEncounter.adversary.statBoost : 0,
-          phases_completed: params.phasesCompleted,
-          completed_at: new Date().toISOString(),
-          retry_available_at: result === 'fail' 
-            ? new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString() 
-            : null,
-        })
-        .eq('id', params.encounterId);
-
-      if (updateError) throw updateError;
-
-      // If successful, create essence and update codex
-      if (result !== 'fail') {
-        // Create essence
-        const { error: essenceInsertError } = await supabase.from('adversary_essences').insert({
-          user_id: user.id,
-          companion_id: companion.id,
-          encounter_id: params.encounterId,
-          essence_name: activeEncounter.adversary.essenceName,
-          essence_description: activeEncounter.adversary.essenceDescription,
-          stat_type: activeEncounter.adversary.statType,
-          stat_boost: activeEncounter.adversary.statBoost,
-          adversary_name: activeEncounter.adversary.name,
-          adversary_theme: activeEncounter.adversary.theme,
-          rarity: activeEncounter.adversary.tier,
-        });
-        throwIfSupabaseError(essenceInsertError, 'Failed to insert adversary essence');
-
-        // Update or insert codex entry and check for achievements
-        const { data: existingEntry, error: existingEntryError } = await supabase
-          .from('cosmic_codex_entries')
-          .select('id, times_defeated')
-          .eq('user_id', user.id)
-          .eq('adversary_theme', activeEncounter.adversary.theme)
-          .maybeSingle();
-        throwIfSupabaseError(existingEntryError, 'Failed to query cosmic codex entry');
-
-        let newTimesDefeated = 1;
-        if (existingEntry) {
-          newTimesDefeated = existingEntry.times_defeated + 1;
-          const { error: codexUpdateError } = await supabase
-            .from('cosmic_codex_entries')
-            .update({
-              times_defeated: newTimesDefeated,
-              last_defeated_at: new Date().toISOString(),
-            })
-            .eq('id', existingEntry.id);
-          throwIfSupabaseError(codexUpdateError, 'Failed to update cosmic codex entry');
-        } else {
-          const { error: codexInsertError } = await supabase.from('cosmic_codex_entries').insert({
-            user_id: user.id,
-            adversary_theme: activeEncounter.adversary.theme,
-            adversary_name: activeEncounter.adversary.name,
-            adversary_lore: activeEncounter.adversary.lore,
-          });
-          throwIfSupabaseError(codexInsertError, 'Failed to insert cosmic codex entry');
-        }
-
-        // Check for theme mastery achievements and potential loot rolls
-        const theme = activeEncounter.adversary.theme as AdversaryTheme;
-        const { shouldRollLoot, lootTier } = await checkAdversaryDefeatAchievements(theme, newTimesDefeated);
-
-        // Roll for theme-specific loot at milestones
-        if (shouldRollLoot && lootTier) {
-          // Build rarity filter based on loot tier
-          const allowedRarities = lootTier === 'legendary' 
-            ? ['rare', 'epic', 'legendary'] 
-            : lootTier === 'epic' 
-              ? ['rare', 'epic'] 
-              : ['rare'];
-          
-          const { data: themeLoot, error: themeLootError } = await supabase
-            .from('epic_rewards')
-            .select('*')
-            .eq('adversary_theme', theme)
-            .in('rarity', allowedRarities);
-          throwIfSupabaseError(themeLootError, 'Failed to fetch theme loot');
-
-          if (themeLoot && themeLoot.length > 0) {
-            // Pick a random reward based on weight
-            const totalWeight = themeLoot.reduce((sum, r) => sum + (r.drop_weight || 100), 0);
-            let random = Math.random() * totalWeight;
-            let selectedReward = themeLoot[0];
-            
-            for (const reward of themeLoot) {
-              random -= (reward.drop_weight || 100);
-              if (random <= 0) {
-                selectedReward = reward;
-                break;
-              }
-            }
-
-            // Check if user already has this reward
-            const { data: existing, error: existingRewardError } = await supabase
-              .from('user_epic_rewards')
-              .select('id')
-              .eq('user_id', user.id)
-              .eq('reward_id', selectedReward.id)
-              .maybeSingle();
-            throwIfSupabaseError(existingRewardError, 'Failed to check existing epic reward');
-
-            if (!existing) {
-              // Award the loot
-              const { error: rewardInsertError } = await supabase.from('user_epic_rewards').insert({
-                user_id: user.id,
-                reward_id: selectedReward.id,
-              });
-              throwIfSupabaseError(rewardInsertError, 'Failed to award epic reward');
-              
-              toast.success(`🎁 New Loot: ${selectedReward.name}!`, {
-                description: selectedReward.description,
-              });
-            }
-          }
-        }
-
-        // Award XP
-        if (rawXpEarned > 0) {
-          const awardResult = await awardCustomXP(rawXpEarned, 'astral_encounter');
-          xpAwarded = awardResult?.xpAwarded ?? 0;
-          xpCapApplied = Boolean(awardResult?.capApplied) || Boolean(awardResult && xpAwarded < rawXpEarned);
-        }
-
-        const { error: encounterXpUpdateError } = await supabase
-          .from('astral_encounters')
-          .update({ xp_earned: xpAwarded })
-          .eq('id', params.encounterId);
-        throwIfSupabaseError(encounterXpUpdateError, 'Failed to sync encounter XP');
-
-        if (activeEncounter.encounter.trigger_type !== 'urge_resist') {
-          if (xpAwarded > 0) {
-            toast.success(`Victory! +${xpAwarded} XP`);
-          } else if (xpCapApplied) {
-            toast.success('Victory! Daily Astral XP cap reached.', {
-              description: 'You can keep playing, but Astral encounters will not award more XP until tomorrow.',
-            });
-          }
-        }
-      }
-
-      // If this was an urge_resist encounter, update habit stats
-      if (activeEncounter.encounter.trigger_type === 'urge_resist') {
-        const habitId = activeEncounter.encounter.trigger_source_id;
-        if (habitId) {
-          // Fetch the habit
-          const { data: habit, error: habitQueryError } = await supabase
-            .from('user_bad_habits')
-            .select('*')
-            .eq('id', habitId)
-            .maybeSingle();
-          throwIfSupabaseError(habitQueryError, 'Failed to fetch bad habit');
-
-          if (habit) {
-            const isSuccess = result !== 'fail';
-            const careBoost = isSuccess ? 0.05 : 0;
-
-            // Log the resist attempt
-            const { error: resistLogInsertError } = await supabase.from('resist_log').insert({
-              user_id: user.id,
-              habit_id: habitId,
-              encounter_id: params.encounterId,
-              result,
-              xp_earned: xpAwarded,
-              care_boost: careBoost,
-            });
-            throwIfSupabaseError(resistLogInsertError, 'Failed to write resist log');
-
-            // Calculate streak logic
-            const now = new Date();
-            const lastResisted = habit.last_resisted_at ? new Date(habit.last_resisted_at) : null;
-            const isToday = lastResisted?.toDateString() === now.toDateString();
-            const wasYesterday = lastResisted?.toDateString() === new Date(Date.now() - 86400000).toDateString();
-
-            let newStreak = habit.current_streak;
-            if (isSuccess) {
-              newStreak = wasYesterday ? habit.current_streak + 1 : (isToday ? habit.current_streak : 1);
-            } else {
-              newStreak = 0;
-            }
-
-            // Update habit stats
-            const { error: habitUpdateError } = await supabase
-              .from('user_bad_habits')
-              .update({
-                times_resisted: habit.times_resisted + (isSuccess ? 1 : 0),
-                current_streak: newStreak,
-                longest_streak: Math.max(habit.longest_streak, newStreak),
-                last_resisted_at: now.toISOString(),
-              })
-              .eq('id', habitId);
-            throwIfSupabaseError(habitUpdateError, 'Failed to update bad habit stats');
-
-            // Boost companion care_recovery if successful
-            if (isSuccess && companion) {
-              const currentRecovery = (companion as any).care_recovery ?? 0;
-              const { error: recoveryUpdateError } = await supabase
-                .from('user_companion')
-                .update({
-                  care_recovery: Math.min(1, currentRecovery + careBoost),
-                })
-                .eq('id', companion.id);
-              throwIfSupabaseError(recoveryUpdateError, 'Failed to update companion care recovery');
-            }
-
-            if (isSuccess) {
-              if (companion?.id) {
-                awardResolveForUrgeResist({
-                  companionId: companion.id,
-                  taskId: params.encounterId,
-                }).catch((error) => {
-                  console.error("Failed to award resolve for urge resist:", error);
-                });
-              }
-
-              if (xpAwarded > 0) {
-                toast.success('You resisted! Your companion grows stronger.', {
-                  description: `+${xpAwarded} XP • Streak: ${newStreak}`,
-                });
-              } else if (xpCapApplied) {
-                toast.success('You resisted! Your streak still counts.', {
-                  description: `Daily Astral XP cap reached • Streak: ${newStreak}`,
-                });
-              } else {
-                toast.success('You resisted! Your companion grows stronger.', {
-                  description: `Streak: ${newStreak}`,
-                });
-              }
-            }
-          }
-        }
-      }
-
-      return { result, xpAwarded, xpCapApplied };
+      if (receipt.resisted === true) toast.success('You made space for a better choice.', { description: 'Your habit progress has been saved.' });
+      return receipt;
     },
-    onSuccess: ({ result }) => {
+    onSuccess: ({ resisted }) => {
       queryClient.invalidateQueries({ queryKey: ['astral-encounters'] });
       queryClient.invalidateQueries({ queryKey: ['astral-encounter-xp-today'] });
       queryClient.invalidateQueries({ queryKey: ['adversary-essences'] });
@@ -532,7 +284,7 @@ export const useAstralEncounters = () => {
       queryClient.invalidateQueries({ queryKey: ['resist-log'] });
 
       // Trigger companion reaction on resist victory
-      if (result !== 'fail' && activeEncounter?.encounter.trigger_type === 'urge_resist') {
+      if (resisted === true && activeEncounter?.encounter.trigger_type === 'urge_resist') {
         triggerResistVictory().catch(err => console.log('[LivingCompanion] Resist trigger failed:', err));
       }
     },
@@ -566,7 +318,8 @@ export const useAstralEncounters = () => {
     triggerSourceId?: string,
     epicProgress?: number,
     epicCategory?: string,
-    questInterval?: number
+    questInterval?: number,
+    options?: { replacePending?: boolean },
   ): Promise<EncounterTriggerResult> => {
     if (!user?.id) {
       return { ok: false, started: false, resumed: false, reason: 'not_authenticated' };
@@ -589,6 +342,11 @@ export const useAstralEncounters = () => {
     setIsTriggeringEncounter(true);
 
     try {
+      // A new session must never abandon a result already waiting to save.
+      for (const draft of readCompletionDrafts(user.id)) {
+        try { await completeEncounter.mutateAsync(draft); removeCompletionDraft(user.id, draft.encounterId); }
+        catch { return { ok: false, started: false, resumed: false, reason: 'save_pending' }; }
+      }
       // Find unfinished encounters (keep newest, close stale duplicates)
       const { data: pendingEncounters, error: pendingLookupError } = await supabase
         .from('astral_encounters')
@@ -619,7 +377,15 @@ export const useAstralEncounters = () => {
         }
       }
 
-      if (newestPending) {
+      const differentHabit = newestPending && triggerType === 'urge_resist'
+        && (newestPending.trigger_type !== triggerType || newestPending.trigger_source_id !== triggerSourceId);
+      if (differentHabit && !options?.replacePending) return { ok: false, started: false, resumed: false, reason: 'different_pending' };
+      if (differentHabit) {
+        const { error } = await supabase.from('astral_encounters').update({ completed_at: new Date().toISOString() })
+          .eq('id', newestPending.id).eq('user_id', user.id).is('completed_at', null);
+        if (error) throw error;
+      }
+      if (newestPending && !differentHabit) {
         const adversary = buildAdversaryFromEncounter(newestPending);
         setActiveEncounter({ encounter: newestPending, adversary, questInterval: questInterval ?? 3 });
         setShowEncounterModal(false);
@@ -653,6 +419,9 @@ export const useAstralEncounters = () => {
 
         const recoveredEncounter = (conflictPending as AstralEncounter[] | null)?.[0];
         if (recoveredEncounter) {
+          if (triggerType === 'urge_resist' && (recoveredEncounter.trigger_type !== triggerType || recoveredEncounter.trigger_source_id !== triggerSourceId)) {
+            return { ok: false, started: false, resumed: false, reason: 'different_pending' };
+          }
           const adversary = buildAdversaryFromEncounter(recoveredEncounter);
           setActiveEncounter({ encounter: recoveredEncounter, adversary, questInterval: questInterval ?? 3 });
           setShowEncounterModal(false);
@@ -676,6 +445,7 @@ export const useAstralEncounters = () => {
     buildAdversaryFromEncounter,
     isDuplicateActiveEncounterError,
     startEncounterMutation,
+    completeEncounter,
   ]);
 
   const closeEncounter = useCallback(() => {
@@ -683,17 +453,21 @@ export const useAstralEncounters = () => {
     setActiveEncounter(null);
   }, []);
 
-  // Pass on an encounter (delete without completing)
+  // End a pending encounter without awarding rewards or changing habit progress.
   const passEncounter = useCallback(async () => {
-    if (!activeEncounter) return false;
+    if (!activeEncounter || !user?.id) return false;
 
     try {
-      // Delete the incomplete encounter from DB
-      const { error: deleteError } = await supabase
+      // Use the owner update policy; DELETE can silently affect zero rows under RLS.
+      const { error: passError } = await supabase
         .from('astral_encounters')
-        .delete()
-        .eq('id', activeEncounter.encounter.id);
-      throwIfSupabaseError(deleteError, 'Failed to delete encounter');
+        .update({ completed_at: new Date().toISOString() })
+        .eq('id', activeEncounter.encounter.id)
+        .eq('user_id', user.id)
+        .is('completed_at', null)
+        .select('id')
+        .single();
+      throwIfSupabaseError(passError, 'Failed to pass encounter');
 
       // Close modal and clear state
       setActiveEncounter(null);
@@ -706,7 +480,7 @@ export const useAstralEncounters = () => {
       toast.error('Failed to pass encounter');
       return false;
     }
-  }, [activeEncounter, queryClient, throwIfSupabaseError]);
+  }, [activeEncounter, user?.id, queryClient, throwIfSupabaseError]);
 
   return {
     // State

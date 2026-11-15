@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { ChevronDown, Moon, Sparkles } from "lucide-react";
+import { SYSTEM_XP_REWARDS } from "@/config/xpRewards";
+import { useId, useRef, useState } from "react";
+import { ChevronDown, Heart, Moon, Sparkles, X } from "lucide-react";
 import {
   Drawer,
   DrawerContent,
@@ -8,10 +9,12 @@ import {
   DrawerDescription,
 } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { VoiceTextarea, useVoiceForm } from "@/components/voice/VoiceTextarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useEveningReflection } from "@/hooks/useEveningReflection";
 import { useToast } from "@/hooks/use-toast";
+
+import "./eveningReflection.css";
 
 const MOOD_OPTIONS = [
   { emoji: "😊", label: "Great", value: "great" },
@@ -29,7 +32,9 @@ interface EveningReflectionDrawerProps {
 const MAX_REFLECTION_LENGTH = 800;
 
 export const EveningReflectionDrawer = ({ open, onOpenChange }: EveningReflectionDrawerProps) => {
-  const { submitReflection, isSubmitting } = useEveningReflection();
+  const fieldId = useId();
+  const { isDictating, onVoiceActivity } = useVoiceForm();
+  const { submitReflection, isSubmitting, todaysReflection, previousAdjustment, requestReply, isReplyPending } = useEveningReflection(open);
   const { toast } = useToast();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [mood, setMood] = useState<string>("");
@@ -125,158 +130,189 @@ export const EveningReflectionDrawer = ({ open, onOpenChange }: EveningReflectio
       handleOnly={true}
       repositionInputs={false}
     >
-      <DrawerContent className="max-h-[85dvh]">
-        <div 
+      <DrawerContent className="evening-reflection-sheet max-h-[85dvh]">
+        <div className="evening-reflection-stars" aria-hidden="true" />
+        <DrawerHeader className="evening-reflection-header">
+          <div className="evening-reflection-emblem" aria-hidden="true"><Moon /><Sparkles /></div>
+          <div className="min-w-0">
+            <p className="evening-reflection-eyebrow">A moment beneath the stars</p>
+            <DrawerTitle className="evening-reflection-title">Evening Reflection</DrawerTitle>
+            <DrawerDescription className="evening-reflection-description">Let the day settle. Keep what matters.</DrawerDescription>
+          </div>
+          <button type="button" className="evening-reflection-close" aria-label="Close evening reflection" onClick={() => handleOpenChange(false)}><X size={20}/></button>
+        </DrawerHeader>
+        <div
           ref={scrollContainerRef}
-          className="mx-auto w-full max-w-lg px-4 pb-8 overflow-y-auto overscroll-contain"
-          style={{ 
-            WebkitOverflowScrolling: 'touch',
-            maxHeight: 'calc(85dvh - 80px)'
-          }}
+          className="evening-reflection-scroll mx-auto w-full max-w-lg overflow-y-auto overscroll-contain"
+          style={{ WebkitOverflowScrolling: 'touch' }}
           data-vaul-no-drag
         >
-          <DrawerHeader className="text-center">
-            <div className="flex items-center justify-center gap-2 mb-2">
-              <Moon className="h-6 w-6 text-purple-400" />
-              <DrawerTitle className="text-xl">Evening Reflection</DrawerTitle>
+          {todaysReflection ? (
+            <div className="space-y-5">
+              <section className="evening-reflection-panel space-y-3" aria-live="polite">
+                <h3 className="font-semibold">Your guide’s reply</h3>
+                {todaysReflection.mentor_response ? <p>{todaysReflection.mentor_response}</p> : isReplyPending ? (
+                  <p>Your reflection is saved. Your guide is writing back.</p>
+                ) : (
+                  <>
+                    <p>Your reflection is saved. You can still get a reply.</p>
+                    <Button variant="outline" onClick={() => requestReply(todaysReflection)}>Get my guide’s reply</Button>
+                  </>
+                )}
+              </section>
+              {todaysReflection.tomorrow_adjustment && <section className="evening-reflection-panel">
+                <h3 className="font-semibold">What you want to try tomorrow</h3>
+                <p>{todaysReflection.tomorrow_adjustment}</p>
+              </section>}
+              <Button className="evening-reflection-submit w-full" onClick={() => handleOpenChange(false)}>Done</Button>
             </div>
-            <DrawerDescription>
-              Take a moment to reflect on your day
-            </DrawerDescription>
-          </DrawerHeader>
+          ) : (
+            <div className="space-y-5">
+              {previousAdjustment && <section className="evening-reflection-panel space-y-1">
+                <h3 className="font-semibold">Last night you wanted to try</h3>
+                <p>{previousAdjustment}</p>
+                <p className="text-sm text-muted-foreground">How did that feel today?</p>
+              </section>}
 
-          <div className="space-y-6">
-            {/* Mood Selection */}
-            <div className="space-y-3">
-              <label className="text-sm font-medium text-foreground">
-                How are you feeling tonight?
-              </label>
-              <div className="flex justify-center gap-2">
-                {MOOD_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    onClick={() => setMood(option.value)}
-                    className={`flex flex-col items-center gap-1 p-3 rounded-xl transition-all ${
-                      mood === option.value
-                        ? "bg-primary/20 border-2 border-primary scale-105"
-                        : "bg-muted/50 border-2 border-transparent hover:bg-muted"
-                    }`}
-                  >
-                    <span className="text-2xl">{option.emoji}</span>
-                    <span className="text-xs text-muted-foreground">{option.label}</span>
-                  </button>
-                ))}
+              {/* Mood Selection */}
+              <div className="evening-reflection-panel space-y-3">
+                <label className="text-sm font-medium text-foreground">
+                  How are you feeling tonight?
+                </label>
+                <div className="evening-reflection-moods" role="group" aria-label="How are you feeling tonight?">
+                  {MOOD_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      onClick={() => setMood(option.value)}
+                      type="button"
+                      aria-pressed={mood === option.value}
+                      className="evening-reflection-mood"
+                    >
+                      <span className="text-2xl">{option.emoji}</span>
+                      <span className="evening-reflection-mood-label">{option.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            {/* Wins */}
-            <div className="space-y-2" data-vaul-no-drag>
-              <label className="text-sm font-medium text-foreground">
-                What went well today? <span className="text-muted-foreground">(optional)</span>
-              </label>
-              <Textarea
-                placeholder="A small win, a moment of joy, something you appreciated about today..."
-                value={wins}
-                maxLength={MAX_REFLECTION_LENGTH}
-                onChange={(e) => setWins(e.target.value.slice(0, MAX_REFLECTION_LENGTH))}
-                onFocus={handleTextareaFocus}
-                className="resize-none min-h-24 bg-muted/30 border-border/50"
-              />
-              <p className="text-xs text-muted-foreground text-right">{wins.length}/{MAX_REFLECTION_LENGTH}</p>
-            </div>
+              {/* Wins */}
+              <div className="evening-reflection-panel space-y-2" data-vaul-no-drag>
+                <label htmlFor={`${fieldId}-wins`} className="text-sm font-medium text-foreground">
+                  What went well today? <span className="text-muted-foreground">(optional)</span>
+                </label>
+                <VoiceTextarea onVoiceActivity={onVoiceActivity} disabled={!open || isSubmitting}
+                  placeholder="A small win, a moment of joy, something you appreciated about today..."
+                  id={`${fieldId}-wins`}
+                  aria-describedby={`${fieldId}-wins-count`}
+                  speechLabel="what went well" value={wins}
+                  maxLength={MAX_REFLECTION_LENGTH}
+                  onValueChange={setWins}
+                  onFocus={handleTextareaFocus}
+                  className="evening-reflection-input resize-none min-h-24"
+                />
+                <p id={`${fieldId}-wins-count`} className="text-xs text-muted-foreground text-right">{wins.length}/{MAX_REFLECTION_LENGTH}</p>
+              </div>
 
-            <Collapsible open={isDeeperOpen} onOpenChange={setIsDeeperOpen} data-vaul-no-drag>
-              <div className="rounded-2xl border border-border/50 bg-muted/20">
-                <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-colors hover:bg-muted/20"
-                  >
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium text-foreground">Go a little deeper</p>
-                      <p className="text-xs text-muted-foreground">
-                        Optional space for anything else on your mind tonight.
+              <Collapsible open={isDeeperOpen} onOpenChange={setIsDeeperOpen} data-vaul-no-drag>
+                <div className="evening-reflection-deeper">
+                  <CollapsibleTrigger asChild>
+                    <button
+                      type="button"
+                      className="evening-reflection-deeper-toggle"
+                    >
+                      <Sparkles className="h-5 w-5 shrink-0 text-amber-200" aria-hidden="true"/>
+                      <div className="flex-1 space-y-1">
+                        <p className="text-sm font-medium text-foreground">Go a little deeper</p>
+                        <p className="text-xs text-muted-foreground">
+                          Optional space for anything else on your mind tonight.
+                        </p>
+                      </div>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
+                          isDeeperOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  </CollapsibleTrigger>
+
+                  <CollapsibleContent className="evening-reflection-deeper-content space-y-4">
+                    <div className="evening-reflection-panel space-y-2" data-vaul-no-drag>
+                      <label htmlFor={`${fieldId}-additionalReflection`} className="text-sm font-medium text-foreground">
+                        Anything else you'd like to reflect on from today? <span className="text-muted-foreground">(optional)</span>
+                      </label>
+                      <VoiceTextarea onVoiceActivity={onVoiceActivity} disabled={!open || isSubmitting}
+                        placeholder="Anything else that feels worth naming tonight..."
+                        id={`${fieldId}-additionalReflection`}
+                  aria-describedby={`${fieldId}-additionalReflection-count`}
+                  speechLabel="your reflection" value={additionalReflection}
+                        maxLength={MAX_REFLECTION_LENGTH}
+                        onValueChange={setAdditionalReflection}
+                        onFocus={handleTextareaFocus}
+                        className="evening-reflection-input resize-none min-h-24"
+                      />
+                      <p id={`${fieldId}-additionalReflection-count`} className="text-xs text-muted-foreground text-right">
+                        {additionalReflection.length}/{MAX_REFLECTION_LENGTH}
                       </p>
                     </div>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${
-                        isDeeperOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                </CollapsibleTrigger>
 
-                <CollapsibleContent className="space-y-4 px-4 pb-4">
-                  <div className="space-y-2" data-vaul-no-drag>
-                    <label className="text-sm font-medium text-foreground">
-                      Anything else you'd like to reflect on from today? <span className="text-muted-foreground">(optional)</span>
-                    </label>
-                    <Textarea
-                      placeholder="Anything else that feels worth naming tonight..."
-                      value={additionalReflection}
-                      maxLength={MAX_REFLECTION_LENGTH}
-                      onChange={(e) => setAdditionalReflection(e.target.value.slice(0, MAX_REFLECTION_LENGTH))}
-                      onFocus={handleTextareaFocus}
-                      className="resize-none min-h-24 bg-muted/30 border-border/50"
-                    />
-                    <p className="text-xs text-muted-foreground text-right">
-                      {additionalReflection.length}/{MAX_REFLECTION_LENGTH}
-                    </p>
-                  </div>
+                    <div className="evening-reflection-panel space-y-2" data-vaul-no-drag>
+                      <label htmlFor={`${fieldId}-tomorrowAdjustment`} className="text-sm font-medium text-foreground">
+                        What's one small adjustment you'd like to make tomorrow? <span className="text-muted-foreground">(optional)</span>
+                      </label>
+                      <VoiceTextarea onVoiceActivity={onVoiceActivity} disabled={!open || isSubmitting}
+                        placeholder="One small shift, boundary, or choice you'd like to try tomorrow..."
+                        id={`${fieldId}-tomorrowAdjustment`}
+                  aria-describedby={`${fieldId}-tomorrowAdjustment-count`}
+                  speechLabel="tomorrow’s adjustment" value={tomorrowAdjustment}
+                        maxLength={MAX_REFLECTION_LENGTH}
+                        onValueChange={setTomorrowAdjustment}
+                        onFocus={handleTextareaFocus}
+                        className="evening-reflection-input resize-none min-h-24"
+                      />
+                      <p id={`${fieldId}-tomorrowAdjustment-count`} className="text-xs text-muted-foreground text-right">
+                        {tomorrowAdjustment.length}/{MAX_REFLECTION_LENGTH}
+                      </p>
+                    </div>
+                  </CollapsibleContent>
+                </div>
+              </Collapsible>
 
-                  <div className="space-y-2" data-vaul-no-drag>
-                    <label className="text-sm font-medium text-foreground">
-                      What's one small adjustment you'd like to make tomorrow? <span className="text-muted-foreground">(optional)</span>
-                    </label>
-                    <Textarea
-                      placeholder="One small shift, boundary, or choice you'd like to try tomorrow..."
-                      value={tomorrowAdjustment}
-                      maxLength={MAX_REFLECTION_LENGTH}
-                      onChange={(e) => setTomorrowAdjustment(e.target.value.slice(0, MAX_REFLECTION_LENGTH))}
-                      onFocus={handleTextareaFocus}
-                      className="resize-none min-h-24 bg-muted/30 border-border/50"
-                    />
-                    <p className="text-xs text-muted-foreground text-right">
-                      {tomorrowAdjustment.length}/{MAX_REFLECTION_LENGTH}
-                    </p>
-                  </div>
-                </CollapsibleContent>
+              {/* Gratitude */}
+              <div className="evening-reflection-panel space-y-2" data-vaul-no-drag>
+                <label htmlFor={`${fieldId}-gratitude`} className="text-sm font-medium text-foreground">
+                  <Heart className="mr-1.5 inline h-4 w-4 text-rose-200" aria-hidden="true"/>What are you grateful for? <span className="text-muted-foreground">(optional)</span>
+                </label>
+                <VoiceTextarea onVoiceActivity={onVoiceActivity} disabled={!open || isSubmitting}
+                  placeholder="Something or someone you appreciate today..."
+                  id={`${fieldId}-gratitude`}
+                  aria-describedby={`${fieldId}-gratitude-count`}
+                  speechLabel="your gratitude" value={gratitude}
+                  maxLength={MAX_REFLECTION_LENGTH}
+                  onValueChange={setGratitude}
+                  onFocus={handleTextareaFocus}
+                  className="evening-reflection-input resize-none min-h-24"
+                />
+                <p id={`${fieldId}-gratitude-count`} className="text-xs text-muted-foreground text-right">{gratitude.length}/{MAX_REFLECTION_LENGTH}</p>
               </div>
-            </Collapsible>
 
-            {/* Gratitude */}
-            <div className="space-y-2" data-vaul-no-drag>
-              <label className="text-sm font-medium text-foreground">
-                What are you grateful for? <span className="text-muted-foreground">(optional)</span>
-              </label>
-              <Textarea
-                placeholder="Something or someone you appreciate today..."
-                value={gratitude}
-                maxLength={MAX_REFLECTION_LENGTH}
-                onChange={(e) => setGratitude(e.target.value.slice(0, MAX_REFLECTION_LENGTH))}
-                onFocus={handleTextareaFocus}
-                className="resize-none min-h-24 bg-muted/30 border-border/50"
-              />
-              <p className="text-xs text-muted-foreground text-right">{gratitude.length}/{MAX_REFLECTION_LENGTH}</p>
+              {/* Submit Button */}
+              <Button
+                onClick={handleSubmit}
+                disabled={isDictating || !isValid || isSubmitting}
+                className="evening-reflection-submit w-full h-12"
+              >
+                {isSubmitting ? (
+                  "Saving..."
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4" />
+                    Complete Reflection
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-white/20">+{SYSTEM_XP_REWARDS.EVENING_REFLECTION} XP</span>
+                  </span>
+                )}
+              </Button>
             </div>
-
-            {/* Submit Button */}
-            <Button
-              onClick={handleSubmit}
-              disabled={!isValid || isSubmitting}
-              className="w-full h-12 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500"
-            >
-              {isSubmitting ? (
-                "Saving..."
-              ) : (
-                <span className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4" />
-                  Complete Reflection
-                  <span className="text-xs px-2 py-0.5 rounded-full bg-white/20">+3 XP</span>
-                </span>
-              )}
-            </Button>
-          </div>
+          )}
         </div>
       </DrawerContent>
     </Drawer>

@@ -324,14 +324,9 @@ describe("useJourneysCompanionVisual", () => {
 
     expect(result.current.currentSceneImageUrl).toBe("https://assets.example.com/stage-3-scene.png");
     expect(result.current.currentStage).toBe(3);
-    expect(result.current.launcherAwayImageUrl).toBe(
-      "https://assets.example.com/user-1/companion_user-1_launcher_validated_transparent_stage3.png",
-    );
-    expect(result.current.launcherAwayFocalX).toBe(0.45);
-    expect(result.current.launcherAwayFocalY).toBe(0.55);
-    expect(result.current.launcherAwayUsesPortraitShell).toBe(false);
-    expect(result.current.launcherAwayHasTransparentBackground).toBe(true);
-    expect(result.current.needsLauncherImage).toBe(false);
+    expect(result.current.launcherAwayImageUrl).toBeNull();
+    expect(result.current.launcherAwayHasTransparentBackground).toBe(false);
+    expect(result.current.needsLauncherImage).toBe(true);
   });
 
   it("switches the FAB source to the new stage after the reveal state clears", () => {

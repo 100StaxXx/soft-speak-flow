@@ -280,7 +280,7 @@ export function EnhancedTaskCard({
                   setShowDecomposeDialog(true);
                 }}>
                   <Sparkles className="w-4 h-4 mr-2" />
-                  Break down with AI
+                  Break into steps
                 </DropdownMenuItem>
                 {onEdit && (
                   <DropdownMenuItem onClick={() => {

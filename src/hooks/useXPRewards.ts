@@ -115,8 +115,12 @@ export const useXPRewards = () => {
       }
       
       const reward = applyStreakMultiplier(XP_REWARDS.HABIT_COMPLETE, "habit_complete");
-      showXPToast(reward, "Habit Completed!");
-      awardXPEvent("habit_complete", reward);
+      const date = options?.date ?? getLocalDateStamp();
+      const result = await awardXPEventAsync("habit_complete", reward, {
+        habit_id: options?.habitId,
+        local_date: date,
+      }, options?.habitId ? `habit:${options.habitId}:${date}` : undefined);
+      if (result?.xpAwarded > 0) showXPToast(result.xpAwarded, "Habit Completed!");
       
       // Update attributes in background without waiting - verify companion exists at call time
       const companionId = companion.id;
@@ -147,11 +151,13 @@ export const useXPRewards = () => {
     }
   };
 
-  const awardAllHabitsComplete = () => {
+  const awardAllHabitsComplete = async () => {
     if (!companion) return;
     const reward = XP_REWARDS.ALL_HABITS_COMPLETE;
-    showXPToast(reward, "All Habits Complete!");
-    awardXPEvent("all_habits_complete", reward);
+    const date = getLocalDateStamp();
+    const result = await awardXPEventAsync("all_habits_complete", reward,
+      { local_date: date }, `all-habits:${date}`);
+    if (result?.xpAwarded > 0) showXPToast(result.xpAwarded, "All Habits Complete!");
   };
 
   const awardChallengeCompletion = () => {
@@ -195,7 +201,7 @@ export const useXPRewards = () => {
     }
 
     if (result.xpAwarded > 0) {
-      showXPToast(reward, "Pep Talk Listened!");
+      showXPToast(result.xpAwarded, "Pep Talk Listened!");
     }
 
     return {
@@ -465,7 +471,7 @@ export const useXPRewards = () => {
   // NEW: Milestone XP Rewards
   // ============================================
 
-  const awardMilestoneComplete = (isPostcardMilestone: boolean = false) => {
+  const awardMilestoneComplete = (milestoneId: string, isPostcardMilestone: boolean = false) => {
     if (!companion || awardXP.isPending) return;
 
     const baseReward = isPostcardMilestone
@@ -474,22 +480,25 @@ export const useXPRewards = () => {
     const reward = baseReward;
     const label = isPostcardMilestone ? "Celebration Milestone!" : "Milestone Complete!";
 
-    showXPToast(reward, label);
-    awardXPEvent(isPostcardMilestone ? "postcard_milestone" : "milestone_complete", reward);
+    void awardCustomXP(reward, isPostcardMilestone ? "postcard_milestone" : "milestone_complete",
+      label, { milestone_id: milestoneId }, `milestone:${milestoneId}`)
+      .catch(error => logger.error('Error awarding milestone:', error));
   };
 
-  const awardPhaseComplete = (phaseName: string) => {
+  const awardPhaseComplete = (epicId: string, phaseName: string) => {
     if (!companion || awardXP.isPending) return;
     const reward = MILESTONE_XP_REWARDS.PHASE_COMPLETE;
-    showXPToast(reward, `Phase Complete: ${phaseName}!`);
-    awardXPEvent("phase_complete", reward, { phaseName });
+    void awardCustomXP(reward, "phase_complete", `Phase Complete: ${phaseName}!`,
+      { epic_id: epicId, phaseName }, `phase_complete:${epicId}:${phaseName}`)
+      .catch(error => logger.error('Error awarding phase:', error));
   };
 
-  const awardEpicComplete = (epicTitle: string) => {
+  const awardEpicComplete = (epicId: string, epicTitle: string) => {
     if (!companion || awardXP.isPending) return;
     const reward = MILESTONE_XP_REWARDS.EPIC_COMPLETE;
-    showXPToast(reward, "Epic Complete! 🏆");
-    awardXPEvent("epic_complete", reward, { epicTitle });
+    void awardCustomXP(reward, "epic_complete", "Campaign Complete! 🏆",
+      { epic_id: epicId, epicTitle }, `epic_complete:${epicId}`)
+      .catch(error => logger.error('Error awarding campaign:', error));
     
     // Create epic complete memory (non-blocking)
     const companionId = companion.id;
@@ -520,22 +529,16 @@ export const useXPRewards = () => {
     metadata?: XPEventMetadata,
     idempotencyKey?: string,
   ) => {
-    // Guard: Don't attempt XP award if companion not loaded or mutation in progress
-    if (!companion) {
-      logger.warn('Cannot award XP: companion not loaded yet');
-      return;
-    }
-    if (awardXP.isPending) {
-      logger.warn('Cannot award XP: previous award still in progress');
-      return;
-    }
+    // The mutation resolves the authenticated companion if its cache is cold.
+    // Concurrent completions must reach the idempotent writer, not be dropped.
     const effectiveAmount = applyStreakMultiplier(xpAmount, eventType);
-    if (displayReason && effectiveAmount > 0) {
-      showXPToast(effectiveAmount, displayReason);
-    }
 
     try {
-      return await awardXPEventAsync(eventType, effectiveAmount, metadata, idempotencyKey);
+      const result = await awardXPEventAsync(eventType, effectiveAmount, metadata, idempotencyKey);
+      if (displayReason && result?.xpAwarded > 0) {
+        showXPToast(result.xpAwarded, displayReason);
+      }
+      return result;
     } catch (error) {
       logger.error('Error awarding custom XP:', error);
       throw error;
@@ -543,6 +546,7 @@ export const useXPRewards = () => {
   };
 
   return {
+    companionId: companion?.user_id === user?.id ? companion?.id : undefined,
     // Primary XP awards matching your spec
     awardHabitCompletion,
     awardAllHabitsComplete,

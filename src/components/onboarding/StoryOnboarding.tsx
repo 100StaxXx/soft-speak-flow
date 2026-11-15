@@ -1,3 +1,11 @@
+import { resolveStoryRelationship, type StoryRelationship } from '@/shared/episodeStoryStyle';
+import { OnboardingMusic } from '@/components/music/Soundtrack';
+import { coerceCompanionElementId } from '@/config/companionCatalog';
+import { getUniversalEggGenerationUrl } from '@/config/companionEggArtwork';
+import { FIRST_DAY_FLOW_VERSION } from '@/features/storybook/firstDayLessons';
+import { PlannerPreferences } from '@/features/quest-planner/PlannerPreferences';
+import { OnboardingCharacterSetup } from "@/features/storybook/OnboardingCharacterSetup";
+import { characterClassFromOnboarding } from "@/shared/characterClass";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -8,29 +16,30 @@ import { useAuth } from "@/hooks/useAuth";
 import { toast } from "@/components/ui/sonner";
 
 import { StarfieldBackground } from "@/components/StarfieldBackground";
-import { StoryPrologue } from "./StoryPrologue";
+import { factions } from "@/config/factions";
+import { storyAction } from "@/features/storybook/useStorybook";
+import { initializeNativePush, isNativePushSupported } from "@/utils/nativePushNotifications";
+import { OnboardingCinematic } from "./OnboardingCinematic";
+import { StoryPrologue, type OnboardingPermissions } from "./StoryPrologue";
 import { DestinyReveal } from "./DestinyReveal";
 import { FactionSelector, type FactionType } from "./FactionSelector";
 import { StoryQuestionnaire, type OnboardingAnswer } from "./StoryQuestionnaire";
 import { MentorCalculating } from "./MentorCalculating";
 import { OnboardingStoryToneSelection } from "./OnboardingStoryToneSelection";
 import type { OnboardingStoryToneSelectionValue } from "./OnboardingStoryToneSelection";
-import { EggSelectionPrelude } from "./EggSelectionPrelude";
 import { OnboardingCosmicBackdrop, type OnboardingBackdropStage } from "./OnboardingCosmicBackdrop";
 import { CompanionPersonalization } from "@/components/CompanionPersonalization";
-import { CompanionCreationLoader } from "@/components/CompanionCreationLoader";
 import { AICompanionCreator } from "@/components/AICompanionCreator";
-import { JourneyBegins } from "./JourneyBegins";
 import { consumeAuthReturnPath } from "@/utils/authReturnPath";
-import { MentorGrid } from "@/components/MentorGrid";
+import { GuideSelection } from "@/components/GuideSelection";
 import { MentorResult } from "@/components/MentorResult";
-import { generateMentorExplanation, type MentorExplanation } from "@/utils/mentorExplanation";
+import { generateMentorExplanation, getMentorExplanationAnswers, type MentorExplanation } from "@/utils/mentorExplanation";
 import { useCompanion } from "@/hooks/useCompanion";
-import { pollWithDeadline } from "@/utils/asyncTimeout";
+import { Button } from "@/components/ui/button";
+import { pollWithDeadline, withTimeout } from "@/utils/asyncTimeout";
 import { logger } from "@/utils/logger";
 import {
   getPresetCompanionAssetUrl,
-  getUniversalEggAssetUrl,
 } from "@/lib/companionAssetResolver";
 import {
   getCompanionEggLabel,
@@ -189,6 +198,7 @@ const serializeOnboardingAnswers = (answers: OnboardingAnswer[]) =>
   answers.map((answer) => ({
     questionId: answer.questionId,
     optionId: answer.optionId,
+    ...(answer.optionIds ? { optionIds: answer.optionIds } : {}),
     answer: answer.answer,
     tags: Array.isArray(answer.tags) ? answer.tags : [],
   }));
@@ -209,6 +219,7 @@ const parseOnboardingAnswers = (value: unknown): OnboardingAnswer[] => {
     return [{
       questionId: candidate.questionId,
       optionId: candidate.optionId,
+      ...(Array.isArray(candidate.optionIds) ? { optionIds: candidate.optionIds.filter((id): id is string => typeof id === "string") } : {}),
       answer: candidate.answer,
       tags: Array.isArray(candidate.tags)
         ? candidate.tags.filter((tag): tag is string => typeof tag === "string")
@@ -320,11 +331,11 @@ export const StoryOnboarding = ({
 }: StoryOnboardingProps) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [invitationSeen,setInvitationSeen] = useState(false);
   const queryClient = useQueryClient();
   const { createCompanion } = useCompanion();
   const isMigrationMode = mode === "migration";
   const isResetMode = mode === "reset";
-  const startsAtCompanion = isMigrationMode || isResetMode;
   const activeResumeState = useMemo<StoryOnboardingResumeState | null>(() => {
     if (!resumeState || isMigrationMode || isResetMode) return resumeState;
 
@@ -338,7 +349,6 @@ export const StoryOnboarding = ({
       userName: "",
     };
   }, [isMigrationMode, isResetMode, resumeState]);
-  const resumesAtJourneyBegins = activeResumeState?.stage === "journey-begins";
   const resumeData = activeResumeState?.onboardingData ?? null;
   const resumeFaction = isFactionType(activeResumeState?.faction)
     ? activeResumeState.faction
@@ -356,7 +366,7 @@ export const StoryOnboarding = ({
   const initialResumeStage: OnboardingStage | null =
     resumeStage === "questionnaire" && !resumeFaction
       ? "faction"
-      : resumeStage;
+      : resumeStage === "egg-prelude" ? "companion" : resumeStage;
 
   const [stage, setStage] = useState<OnboardingStage>(
     initialResumeStage
@@ -367,6 +377,15 @@ export const StoryOnboarding = ({
           ? "story-tone"
           : "prologue",
   );
+  const [storyCharacterDone, setStoryCharacterDone] = useState(resumeData?.storyCharacterDone === true);
+  const [scheduleSetupDone, setScheduleSetupDone] = useState(resumeData?.scheduleSetupDone === true);
+  const [interestsDone, setInterestsDone] = useState(resumeData?.interestsDone === true);
+  const [episodeSetupDone,setEpisodeSetupDone] = useState(resumeData?.episodeSetupDone === true);
+  const [arcSetupDone,setArcSetupDone] = useState(resumeData?.arcSetupDone === true);
+  const [learningPermission, setLearningPermission] = useState<boolean | undefined>((resumeData?.onboarding_permissions as OnboardingPermissions | undefined)?.learning);
+  const [photoPermission, setPhotoPermission] = useState((resumeData?.onboarding_permissions as OnboardingPermissions | undefined)?.photo === true);
+  const [checkpointError,setCheckpointError] = useState("");
+  const checkpointBusy = useRef(false);
   const [userName, setUserName] = useState(activeResumeState?.userName ?? "");
 
   // Auto scroll to top when stage changes
@@ -381,12 +400,15 @@ export const StoryOnboarding = ({
   const [recommendedMentor, setRecommendedMentor] = useState<Mentor | null>(null);
   const [mentorExplanation, setMentorExplanation] = useState<MentorExplanation | null>(null);
   const [companionAnimal, setCompanionAnimal] = useState(activeResumeState?.companionLabel ?? "");
+  const [relationshipPreference, setRelationshipPreference] = useState<StoryRelationship>(resolveStoryRelationship(resumeData?.relationship_preference));
   const [selectedStoryTone, setSelectedStoryTone] = useState<CompanionStoryTone>(resumeStoryTone);
   const [isCreatingCompanion, setIsCreatingCompanion] = useState(false);
   const [companionSetupStatus, setCompanionSetupStatus] = useState<CompanionSetupStatus>(
-    resumesAtJourneyBegins ? "ready" : "idle",
+    "idle",
   );
+  const [editingCompanionId, setEditingCompanionId] = useState<string | null>(typeof resumeData?.companionEditId === "string" ? resumeData.companionEditId : null);
   const [pendingCompanionSetup, setPendingCompanionSetup] = useState<CompanionSelectionPreferences | null>(null);
+  const [companionSelectionLoadError, setCompanionSelectionLoadError] = useState(false);
   const [isAwaitingJourneyCompletion, setIsAwaitingJourneyCompletion] = useState(false);
   const [isSubmittingQuestionnaire, setIsSubmittingQuestionnaire] = useState(false);
   const [isPersistingOnboardingStep, setIsPersistingOnboardingStep] = useState(false);
@@ -394,6 +416,10 @@ export const StoryOnboarding = ({
   const [compatibilityScore, setCompatibilityScore] = useState<number | null>(null);
   const mentorRevealTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const journeyCinematicStartedRef = useRef(false);
+  const verifiedCompanionIdRef = useRef<string | null>(null);
+  const handoffInFlightRef = useRef(false);
+  const handoffCompletedRef = useRef(false);
+  const automaticHandoffAttemptedRef = useRef(false);
   const persistStepInFlightRef = useRef(false);
   const mentorResultRecoveryNotifiedRef = useRef(false);
   const backdropStage = resolveOnboardingBackdropStage(stage);
@@ -426,9 +452,14 @@ export const StoryOnboarding = ({
     const nextStage =
       activeResumeState.stage === "questionnaire" && !resumeFaction
         ? "faction"
-        : activeResumeState.stage;
+        : activeResumeState.stage === "egg-prelude" ? "companion" : activeResumeState.stage;
 
     setStage(nextStage);
+    setStoryCharacterDone(value => value || resumeData?.storyCharacterDone === true);
+    setScheduleSetupDone(value => value || resumeData?.scheduleSetupDone === true);
+    setInterestsDone(value => value || resumeData?.interestsDone === true);
+    setEpisodeSetupDone(value => value || resumeData?.episodeSetupDone === true);
+    setArcSetupDone(value => value || resumeData?.arcSetupDone === true);
     setUserName(activeResumeState.userName ?? "");
     setFaction(resumeFaction);
     setAnswers(resumeAnswers);
@@ -436,7 +467,9 @@ export const StoryOnboarding = ({
 
     if (activeResumeState.stage === "journey-begins") {
       setCompanionAnimal(activeResumeState.companionLabel ?? "");
-      setCompanionSetupStatus("ready");
+      // A profile refresh after a setup checkpoint must not invalidate the
+      // companion already verified in this session. That strands later steps.
+      setCompanionSetupStatus(verifiedCompanionIdRef.current ? "ready" : "idle");
     }
   }, [
     activeResumeState,
@@ -459,11 +492,12 @@ export const StoryOnboarding = ({
       throw new Error("Not authenticated");
     }
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("onboarding_data")
-      .eq("id", user.id)
-      .maybeSingle();
+    // Only bound the read: a stalled response must release Continue, and a
+    // timed-out read must never reach the subsequent progress write.
+    const { data: profile, error: profileError } = await withTimeout(
+      async () => await supabase.from("profiles").select("onboarding_data").eq("id", user.id).maybeSingle(),
+      { timeoutMs: 10_000, operation: "Read onboarding progress", timeoutCode: "CHECKPOINT_READ_TIMEOUT" },
+    );
 
     if (profileError) {
       throw profileError;
@@ -495,6 +529,14 @@ export const StoryOnboarding = ({
     }
   }, [loadExistingOnboardingData, user]);
 
+  const finishSetupStep = async (key: string, advance: () => void) => {
+    if (checkpointBusy.current) return;
+    checkpointBusy.current = true; setCheckpointError("");
+    try { await persistOnboardingProgress("journey-begins", { [key]: true }); advance(); }
+    catch { setCheckpointError("Your choice is saved, but setup progress could not sync. Please continue again to retry."); }
+    finally { checkpointBusy.current = false; }
+  };
+
   const persistOnboardingProgressSafely = useCallback((
     nextStep: OnboardingResumeStep,
     dataPatch: Record<string, unknown> = {},
@@ -520,6 +562,11 @@ export const StoryOnboarding = ({
     try {
       await persistOnboardingProgress(nextStep, dataPatch);
       setStage(nextStage);
+    setStoryCharacterDone(value => value || resumeData?.storyCharacterDone === true);
+    setScheduleSetupDone(value => value || resumeData?.scheduleSetupDone === true);
+    setInterestsDone(value => value || resumeData?.interestsDone === true);
+    setEpisodeSetupDone(value => value || resumeData?.episodeSetupDone === true);
+    setArcSetupDone(value => value || resumeData?.arcSetupDone === true);
       return true;
     } catch (error) {
       onboardingLog.warn("Failed to persist onboarding step before advancing", {
@@ -649,15 +696,18 @@ export const StoryOnboarding = ({
     setRecommendedMentor(mentor);
     setMentorExplanation(
       parseMentorExplanation(resumeData.explanation) ??
-        generateMentorExplanation(mentor, Object.fromEntries(
-          answers.map((answer) => [answer.questionId, answer.tags[0] || ""]),
-        )),
+        generateMentorExplanation(mentor, getMentorExplanationAnswers(answers)),
     );
   }, [answers, mentorCatalogStatus, mentors, recommendedMentor, resumeData, stage]);
 
-  const handlePrologueComplete = (name: string) => {
+  const handlePrologueComplete = (name: string, permissions?: OnboardingPermissions) => {
     setUserName(name);
-    void persistStageBeforeAdvance("destiny", { userName: name });
+    setPhotoPermission(permissions?.photo === true);
+    setLearningPermission(permissions?.learning);
+    void persistStageBeforeAdvance("faction", { userName: name, onboarding_permissions: permissions ?? {stories:false,photo:false,notifications:false,learning:true}, onboarding_flow: "simple_v1" });
+    if (permissions?.notifications && user && isNativePushSupported()) {
+      void initializeNativePush(user.id).catch(() => toast.info("You can enable notifications later in Settings."));
+    }
   };
 
   const handleDestinyComplete = () => {
@@ -665,34 +715,41 @@ export const StoryOnboarding = ({
   };
 
   const handleFactionComplete = async (selectedFaction: FactionType) => {
+    if (persistStepInFlightRef.current) return;
+    persistStepInFlightRef.current = true;
+    setIsPersistingOnboardingStep(true);
     setFaction(selectedFaction);
 
-    if (user) {
-      const existingData = await loadExistingOnboardingData();
-      const { error } = await supabase.from("profiles").update({
-        faction: selectedFaction,
-        onboarding_step: "questionnaire",
-        onboarding_data: {
-          ...existingData,
+    try {
+      if (user) {
+        const existingData = await loadExistingOnboardingData();
+        const { error } = await supabase.from("profiles").update({
           faction: selectedFaction,
-        } as any,
-      }).eq("id", user.id);
+          onboarding_step: "questionnaire",
+          onboarding_data: {
+            ...existingData,
+            faction: selectedFaction,
+          } as any,
+        }).eq("id", user.id);
 
-      if (error) {
-        onboardingLog.warn("Failed to save onboarding faction", {
-          userId: user.id,
-          error: error.message,
-        });
-        toast.error("We couldn't save that choice right now. Please try again.");
-        return;
+        if (error) throw error;
       }
-    }
 
-    trackOnboardingTutorialEvent("onboarding_faction_saved", {
-      userId: user?.id ?? null,
-      faction: selectedFaction,
-    });
-    setStage("questionnaire");
+      trackOnboardingTutorialEvent("onboarding_faction_saved", {
+        userId: user?.id ?? null,
+        faction: selectedFaction,
+      });
+      setStage("questionnaire");
+    } catch (error) {
+      onboardingLog.warn("Failed to save onboarding faction", {
+        userId: user?.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      toast.error("We couldn't save that choice right now. Please try again.");
+    } finally {
+      persistStepInFlightRef.current = false;
+      setIsPersistingOnboardingStep(false);
+    }
   };
 
   const persistQuestionnaireResponses = useCallback(async (questionAnswers: OnboardingAnswer[]) => {
@@ -772,10 +829,7 @@ export const StoryOnboarding = ({
         setCompatibilityScore(null);
 
         // Convert answers to Record format for explanation generator
-        const selectedAnswers: Record<string, string> = {};
-        questionAnswers.forEach(answer => {
-          selectedAnswers[answer.questionId] = answer.tags[0] || "";
-        });
+        const selectedAnswers = getMentorExplanationAnswers(questionAnswers);
 
         // Generate explanation
         const explanation = generateMentorExplanation(bestMatch, selectedAnswers);
@@ -928,15 +982,48 @@ export const StoryOnboarding = ({
     setRecommendedMentor(selectedMentor);
     
     // Generate explanation for the selected mentor
-    const selectedAnswers: Record<string, string> = {};
-    answers.forEach(answer => {
-      selectedAnswers[answer.questionId] = answer.tags[0] || "";
-    });
+    const selectedAnswers = getMentorExplanationAnswers(answers);
     const explanation = generateMentorExplanation(selectedMentor, selectedAnswers);
     setMentorExplanation(explanation);
     
     await handleMentorConfirm(selectedMentor, explanation);
   };
+
+  const handleMirrorBack = useCallback(async () => {
+    if (!user || persistStepInFlightRef.current || isCreatingCompanion) return;
+    persistStepInFlightRef.current = true;
+    setIsPersistingOnboardingStep(true);
+    setCompanionSelectionLoadError(false);
+    try {
+      const { data, error } = await runWithTimeout(
+        Promise.resolve(supabase.from("user_companion")
+          .select("id, spirit_animal, favorite_color, core_element, companion_name")
+          .eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle()),
+        8_000,
+        "companion_selection_load_timeout",
+      );
+      if (error || !data) throw error || new Error("Companion unavailable");
+      // Reloading this saved step only needs a read; mirror navigation still saves its destination.
+      if (stage !== "companion" || editingCompanionId !== data.id) {
+        await persistOnboardingProgress("companion", { companionEditId: data.id, story_tone: selectedStoryTone });
+      }
+      setPendingCompanionSetup({ presetId: null, spiritAnimal: data.spirit_animal, favoriteColor: data.favorite_color,
+        coreElement: coerceCompanionElementId(data.core_element), companionName: data.companion_name, storyTone: selectedStoryTone });
+      setEditingCompanionId(data.id);
+      setStage("companion");
+    } catch {
+      setCompanionSelectionLoadError(true);
+      toast.error("We couldn't load your companion choices. Please try again.");
+    } finally {
+      persistStepInFlightRef.current = false;
+      setIsPersistingOnboardingStep(false);
+    }
+  }, [user, isCreatingCompanion, persistOnboardingProgress, selectedStoryTone, stage, editingCompanionId]);
+
+  useEffect(() => {
+    if (stage !== "companion" || !editingCompanionId || pendingCompanionSetup || companionSelectionLoadError) return;
+    void handleMirrorBack();
+  }, [stage, editingCompanionId, pendingCompanionSetup, companionSelectionLoadError, handleMirrorBack]);
 
   const handleCompanionBack = useCallback(() => {
     void persistStageBeforeAdvance("story-tone", { story_tone: selectedStoryTone });
@@ -944,7 +1031,8 @@ export const StoryOnboarding = ({
 
   const handleStoryToneComplete = useCallback((selection: OnboardingStoryToneSelectionValue) => {
     setSelectedStoryTone(selection.storyTone);
-    void persistStageBeforeAdvance("egg-prelude", { story_tone: selection.storyTone });
+    setRelationshipPreference(resolveStoryRelationship(selection.relationshipPreference));
+    void persistStageBeforeAdvance("companion", { story_tone: selection.storyTone, relationship_preference: resolveStoryRelationship(selection.relationshipPreference) });
   }, [persistStageBeforeAdvance]);
 
   const handleStoryToneBack = useCallback(() => {
@@ -962,14 +1050,6 @@ export const StoryOnboarding = ({
     }
   }, [isResetMode, mentorExplanation, mentors.length, recommendedMentor]);
 
-  const handleEggPreludeComplete = useCallback(() => {
-    void persistStageBeforeAdvance("companion", { story_tone: selectedStoryTone });
-  }, [persistStageBeforeAdvance, selectedStoryTone]);
-
-  const handleEggPreludeBack = useCallback(() => {
-    void persistStageBeforeAdvance("story-tone", { story_tone: selectedStoryTone });
-  }, [persistStageBeforeAdvance, selectedStoryTone]);
-
   const getCompanionSelectionDisplayName = useCallback((preferences: CompanionSelectionPreferences) => {
     if (preferences.companionName?.trim()) {
       return preferences.companionName.trim();
@@ -979,7 +1059,9 @@ export const StoryOnboarding = ({
   }, []);
 
   const persistJourneyBeginsStep = useCallback(async () => {
-    await persistOnboardingProgress("journey-begins", { story_tone: selectedStoryTone });
+    // Do not persist journey-begins until the companion actually exists.
+    // If the app closes during creation, resume at selection, not a false-ready hatch.
+    await persistOnboardingProgress("companion", { story_tone: selectedStoryTone });
   }, [persistOnboardingProgress, selectedStoryTone]);
 
   const runCompanionSetup = useCallback(async (
@@ -996,6 +1078,7 @@ export const StoryOnboarding = ({
     const selectionDisplayName = getCompanionSelectionDisplayName(preferences);
 
     setPendingCompanionSetup(preferences);
+    automaticHandoffAttemptedRef.current = false;
     setCompanionSetupStatus("pending");
     trackOnboardingTutorialEvent("onboarding_companion_setup_started", {
       userId: user.id,
@@ -1059,15 +1142,18 @@ export const StoryOnboarding = ({
           p_companion_id: companionId,
           p_story_tone: preferences.storyTone,
           p_memory_context: memoryContext,
-          p_complete_onboarding: isResetMode,
+          p_complete_onboarding: isResetMode || resumeData?.walkthrough_completed === true,
         },
       );
 
       if (completionError) {
         throw completionError;
       }
+      verifiedCompanionIdRef.current = companionId;
 
-      safeLocalStorage.removeItem(getGuidedTutorialLocalProgressKey(user.id));
+      if (resumeData?.walkthrough_completed !== true) {
+        safeLocalStorage.removeItem(getGuidedTutorialLocalProgressKey(user.id));
+      }
 
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["profile", user.id] }),
@@ -1151,7 +1237,7 @@ export const StoryOnboarding = ({
 
         const normalizedElement = preferences.coreElement;
         const claimedStage = Math.max(latestCompanion.current_stage ?? 0, 0);
-        const initialImageUrl = getUniversalEggAssetUrl(normalizedElement);
+        const initialImageUrl = getUniversalEggGenerationUrl(normalizedElement);
         const currentImageUrl = claimedStage <= 0
           ? initialImageUrl
           : getPresetCompanionAssetUrl({
@@ -1211,7 +1297,6 @@ export const StoryOnboarding = ({
           queryClient.refetchQueries({ queryKey: ["profile", user.id] }),
           queryClient.refetchQueries({ queryKey: ["companion", user.id] }),
         ]);
-        safeLocalStorage.removeItem(getGuidedTutorialLocalProgressKey(user.id));
         setCompanionSetupStatus("ready");
         trackOnboardingTutorialEvent("onboarding_companion_setup_ready", {
           userId: user.id,
@@ -1223,6 +1308,21 @@ export const StoryOnboarding = ({
         toast.success(`${preset.displayName} is now your companion form.`);
         safeNavigate(navigate, "/journeys");
         return true;
+      }
+
+      if (editingCompanionId && !isResetMode) {
+        const { error } = await (supabase.rpc as unknown as (
+          name: string, args: Record<string, unknown>,
+        ) => Promise<{ error: { message?: string } | null }>)("update_onboarding_companion_selection", {
+          p_companion_id: editingCompanionId,
+          p_spirit_animal: preferences.spiritAnimal,
+          p_favorite_color: preferences.favoriteColor,
+          p_core_element: preferences.coreElement,
+          p_story_tone: preferences.storyTone,
+          p_egg_image_url: getUniversalEggGenerationUrl(preferences.coreElement),
+        });
+        if (error) throw error;
+        return await tryFinalizeCompanionOnboarding(editingCompanionId, selectionDisplayName, false);
       }
 
       logger.info("Companion creation started from onboarding", {
@@ -1372,6 +1472,7 @@ export const StoryOnboarding = ({
     }
   }, [
     createCompanion,
+    editingCompanionId,
     existingCompanion,
     getCompanionSelectionDisplayName,
     isCreatingCompanion,
@@ -1382,6 +1483,7 @@ export const StoryOnboarding = ({
     navigate,
     persistJourneyBeginsStep,
     queryClient,
+    resumeData,
     user,
   ]);
 
@@ -1394,12 +1496,38 @@ export const StoryOnboarding = ({
   }, [isCreatingCompanion, isMigrationMode, isResetMode, runCompanionSetup, user]);
 
   const completeJourney = useCallback(async () => {
-    if (!user) return false;
+    if (!user || handoffInFlightRef.current || handoffCompletedRef.current) return false;
+    // A Continue tap during recovery must not skip the remaining setup screens.
+    if (!isMigrationMode && !isResetMode &&
+      (!storyCharacterDone || !interestsDone)) return false;
+    handoffInFlightRef.current = true;
 
     try {
+      // Resume flags alone never prove that companion creation finished.
+      if (!verifiedCompanionIdRef.current) {
+        const { data, error } = await supabase.from("user_companion")
+          .select("id").eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (error) throw error;
+        if (!data?.id) {
+          setCompanionSetupStatus("idle");
+          setStage("companion");
+          return false;
+        }
+        verifiedCompanionIdRef.current = data.id;
+      }
       const existingData = await loadExistingOnboardingData();
+      const permissions = existingData.onboarding_permissions as OnboardingPermissions | undefined;
+      await storyAction('onboarding_defaults', {
+        stories: permissions?.stories === true,
+        notifications: permissions?.notifications === true,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        story_style: selectedStoryTone,
+        relationship_preference: relationshipPreference,
+        tone: selectedStoryTone === 'whimsical_playful' ? 'playful' : ['soft_gentle','emotional_heartfelt','romantic_fantasy'].includes(selectedStoryTone) ? 'gentle' : 'adventurous',
+      });
       const nowIso = new Date().toISOString();
-      const initialGuidedTutorialProgress = createInitialGuidedTutorialProgress(nowIso);
+      const initialGuidedTutorialProgress = existingData.guided_tutorial
+        ?? { ...createInitialGuidedTutorialProgress(nowIso), experience: "first_day" as const, firstDayFlowVersion: FIRST_DAY_FLOW_VERSION, lesson: 0 };
       const { error } = await supabase
         .from("profiles")
         .update({
@@ -1408,12 +1536,14 @@ export const StoryOnboarding = ({
           onboarding_data: {
             ...existingData,
             walkthrough_completed: true,
+            onboarding_flow: "simple_v1",
             story_tone:
               typeof existingData.story_tone === "string"
                 ? existingData.story_tone
                 : selectedStoryTone,
             progression_reset_required: false,
             guided_tutorial: initialGuidedTutorialProgress,
+            tutorial_experience: "first_day",
           } as any,
         })
         .eq("id", user.id);
@@ -1431,13 +1561,14 @@ export const StoryOnboarding = ({
         queryClient.refetchQueries({ queryKey: ["companion", user.id] }),
       ]);
 
+      handoffCompletedRef.current = true;
       onJourneyCinematicComplete?.();
       trackOnboardingTutorialEvent("onboarding_completed", {
         userId: user.id,
         mode,
       });
       toast.success("Welcome to Cosmiq! Your journey begins.");
-      safeNavigate(navigate, consumeAuthReturnPath() ?? "/journeys");
+      safeNavigate(navigate, consumeAuthReturnPath() ?? "/mentor");
       return true;
     } catch (error) {
       logger.error("Journey completion finalization failed", {
@@ -1446,21 +1577,49 @@ export const StoryOnboarding = ({
       });
       toast.error(JOURNEY_FINALIZATION_FAILURE_TOAST);
       return false;
+    } finally {
+      handoffInFlightRef.current = false;
     }
   }, [
     loadExistingOnboardingData,
+    isMigrationMode, isResetMode, storyCharacterDone, scheduleSetupDone, interestsDone, episodeSetupDone, arcSetupDone,
     mode,
     navigate,
     onJourneyCinematicComplete,
     queryClient,
     selectedStoryTone,
+    relationshipPreference,
     user,
   ]);
+
+  useEffect(() => {
+    if (stage !== "journey-begins" || isMigrationMode || isResetMode) return;
+    if (companionSetupStatus !== "ready" && companionSetupStatus !== "idle") return;
+    if (!storyCharacterDone || !interestsDone) {
+      if (companionSetupStatus === "idle" && !verifiedCompanionIdRef.current && user) {
+        let cancelled = false;
+        void (async () => {
+          const { data, error } = await supabase.from("user_companion").select("id")
+            .eq("user_id", user.id).order("created_at", { ascending: false }).limit(1).maybeSingle();
+          if (cancelled) return;
+          if (error) { toast.error("We couldn't recover your setup. Please try again."); return; }
+          if (!data?.id) { setStage("companion"); return; }
+          verifiedCompanionIdRef.current = data.id;
+          setCompanionSetupStatus("ready");
+        })();
+        return () => { cancelled = true; };
+      }
+      return;
+    }
+    if (automaticHandoffAttemptedRef.current) return;
+    automaticHandoffAttemptedRef.current = true;
+    void completeJourney();
+  }, [stage, companionSetupStatus, completeJourney, isMigrationMode, isResetMode, storyCharacterDone, scheduleSetupDone, interestsDone, episodeSetupDone, arcSetupDone, user]);
 
   const recoverOrCompleteJourney = useCallback(async () => {
     if (!user) return false;
 
-    if (companionSetupStatus === "ready") {
+    if (companionSetupStatus === "ready" || companionSetupStatus === "idle") {
       return await completeJourney();
     }
 
@@ -1475,11 +1634,13 @@ export const StoryOnboarding = ({
         return false;
       }
 
+      if (!isMigrationMode && !isResetMode && (!storyCharacterDone || !interestsDone)) return true;
       return await completeJourney();
     }
 
     return false;
   }, [
+    isMigrationMode, isResetMode, storyCharacterDone, scheduleSetupDone, interestsDone, episodeSetupDone, arcSetupDone,
     companionSetupStatus,
     completeJourney,
     pendingCompanionSetup,
@@ -1490,7 +1651,7 @@ export const StoryOnboarding = ({
   const handleJourneyComplete = useCallback(() => {
     if (!user || isAwaitingJourneyCompletion) return;
 
-    if (companionSetupStatus === "pending" || companionSetupStatus === "failed") {
+    if (companionSetupStatus === "pending") {
       setIsAwaitingJourneyCompletion(true);
       return;
     }
@@ -1507,17 +1668,12 @@ export const StoryOnboarding = ({
     if (!isAwaitingJourneyCompletion) return;
     if (companionSetupStatus !== "ready" && companionSetupStatus !== "failed") return;
 
-    let cancelled = false;
-    void recoverOrCompleteJourney().then(() => {
-      if (!cancelled) {
-        setIsAwaitingJourneyCompletion(false);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [companionSetupStatus, isAwaitingJourneyCompletion, recoverOrCompleteJourney]);
+    // Consume the waiting intent before starting another asynchronous operation.
+    // Retrying from an effect keyed by the mutation callback can otherwise loop
+    // whenever pending/failed state changes recreate that callback.
+    setIsAwaitingJourneyCompletion(false);
+    if (companionSetupStatus === "ready" && ((storyCharacterDone && interestsDone) || isMigrationMode || isResetMode)) void completeJourney();
+  }, [companionSetupStatus, isAwaitingJourneyCompletion, completeJourney, storyCharacterDone, scheduleSetupDone, interestsDone, episodeSetupDone, arcSetupDone, isMigrationMode, isResetMode]);
 
   const handleMentorResultRecovery = useCallback(() => {
     mentorResultRecoveryNotifiedRef.current = false;
@@ -1532,9 +1688,10 @@ export const StoryOnboarding = ({
   }, [mentorCatalogStatus, mentors.length, user?.id]);
 
   return (
-    <div className="min-h-screen relative overflow-hidden bg-background">
-      <StarfieldBackground />
-      {backdropStage && <OnboardingCosmicBackdrop stage={backdropStage} faction={faction} motionLevel="balanced" />}
+    <div className="min-h-screen relative overflow-hidden bg-background pb-[calc(env(safe-area-inset-bottom,0px)+4rem)]">
+      <OnboardingMusic enabled={invitationSeen || stage !== "prologue" || isResetMode || isMigrationMode} />
+      {faction ? <div aria-hidden="true" data-testid="guild-onboarding-background" className="pointer-events-none fixed inset-0" style={{backgroundImage:`linear-gradient(180deg, rgba(5,8,20,.45), rgba(5,8,20,.82)), url(${factions.find(item => item.id === faction)?.image})`,backgroundSize:'cover',backgroundPosition:'center'}} /> : <StarfieldBackground />}
+      {!faction && backdropStage && <OnboardingCosmicBackdrop stage={backdropStage} faction={faction} motionLevel="balanced" />}
 
       <AnimatePresence mode="wait">
         {stage === "prologue" && (
@@ -1545,7 +1702,10 @@ export const StoryOnboarding = ({
             exit={{ opacity: 0 }}
             className="relative z-10"
           >
-            <StoryPrologue onComplete={handlePrologueComplete} />
+            {invitationSeen || isResetMode || isMigrationMode ? <StoryPrologue onComplete={handlePrologueComplete} /> : null}
+            <AnimatePresence>
+              {!invitationSeen && !isResetMode && !isMigrationMode && <OnboardingCinematic key="invitation" scene="invitation" onceKey={`cosmiq:welcome-cinema:v1:${user?.id}:invitation`} onComplete={()=>setInvitationSeen(true)}/>}
+            </AnimatePresence>
           </motion.div>
         )}
 
@@ -1612,6 +1772,7 @@ export const StoryOnboarding = ({
             className="relative z-10"
           >
             <MentorResult
+              appearance="onboarding"
               mentor={recommendedMentor}
               explanation={mentorExplanation}
               compatibilityScore={compatibilityScore}
@@ -1667,18 +1828,9 @@ export const StoryOnboarding = ({
             exit={{ opacity: 0 }}
             className="relative z-10 min-h-screen flex flex-col p-6 pt-safe-lg"
           >
-            <div className="text-center mb-8">
-              <h1 className="text-2xl font-bold text-foreground mb-2">Choose Your Guide</h1>
-              <p className="text-muted-foreground text-sm">Select the guide who resonates with you</p>
-            </div>
-            <MentorGrid
-              mentors={mentors.map(m => ({
-                ...m,
-                archetype: m.mentor_type,
-                style_description: m.tone_description,
-                signature_line: m.description,
-                themes: m.themes || [],
-              }))}
+            <GuideSelection
+              appearance="onboarding"
+              mentors={mentors.map(m => ({ ...m, archetype: m.mentor_type, themes: m.themes || [] }))}
               onSelectMentor={handleMentorSelectFromGrid}
               recommendedMentorId={recommendedMentor?.id}
             />
@@ -1695,30 +1847,14 @@ export const StoryOnboarding = ({
           >
             <OnboardingStoryToneSelection
               initialTone={selectedStoryTone}
+              initialRelationship={relationshipPreference}
               onComplete={handleStoryToneComplete}
               onBack={isResetMode ? undefined : handleStoryToneBack}
             />
           </motion.div>
         )}
 
-        {stage === "egg-prelude" && (
-          <motion.div
-            key="egg-prelude"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="relative z-10 w-full"
-          >
-            <EggSelectionPrelude
-              storyTone={selectedStoryTone}
-              speciesName="companion"
-              onComplete={handleEggPreludeComplete}
-              onBack={handleEggPreludeBack}
-            />
-          </motion.div>
-        )}
-
-        {stage === "companion" && (faction || startsAtCompanion || activeResumeState?.stage === "companion") && (
+        {stage === "companion" && (
           <motion.div
             key={isMigrationMode ? "companion-migration" : isResetMode ? "companion-reset" : "companion"}
             initial={{ opacity: 0 }}
@@ -1726,7 +1862,14 @@ export const StoryOnboarding = ({
             exit={{ opacity: 0 }}
             className="relative z-10 w-full"
           >
-            {isMigrationMode ? (
+            {editingCompanionId && !pendingCompanionSetup && !isResetMode && !isMigrationMode ? (
+              <div className="mx-auto max-w-md space-y-4 rounded-3xl border border-amber-200/15 bg-slate-950/80 p-6 text-center">
+                <p role={companionSelectionLoadError ? "alert" : "status"}>
+                  {companionSelectionLoadError ? "Your saved choices couldn't load. Try again to keep your companion." : "Loading your saved companion choices…"}
+                </p>
+                {companionSelectionLoadError && <Button onClick={() => void handleMirrorBack()}>Retry saved choices</Button>}
+              </div>
+            ) : isMigrationMode ? (
               <CompanionPersonalization
                 onComplete={handleCompanionComplete}
                 isLoading={isCreatingCompanion}
@@ -1741,9 +1884,13 @@ export const StoryOnboarding = ({
                 title={isResetMode ? "Shape Your New Companion Egg" : "Shape Your Companion Egg"}
                 description={
                   isResetMode
-                    ? "Pick the color, element, and species for the new AI-generated egg that will carry your fresh start."
-                    : "Choose the color, element, and species that will define your AI-generated companion egg."
+                    ? "Pick the color, element, and species for the new companion egg that will carry your fresh start."
+                    : "Choose the color, element, and species that will define your companion egg."
                 }
+                initialSpiritAnimal={pendingCompanionSetup?.spiritAnimal}
+                initialFavoriteColor={pendingCompanionSetup?.favoriteColor}
+                initialElement={pendingCompanionSetup ? coerceCompanionElementId(pendingCompanionSetup.coreElement) : undefined}
+                initialCompanionName={pendingCompanionSetup?.companionName}
                 submitLabel="Continue"
                 onBack={handleCompanionBack}
               />
@@ -1751,31 +1898,29 @@ export const StoryOnboarding = ({
           </motion.div>
         )}
 
-        {stage === "journey-begins" && isAwaitingJourneyCompletion && (
+        {stage === "journey-begins" && (
           <motion.div
-            key="journey-companion-loading"
+            key="tutorial-handoff"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="relative z-10 w-full"
+            className="relative z-10 min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center"
           >
-            <CompanionCreationLoader />
-          </motion.div>
-        )}
-
-        {stage === "journey-begins" && !isAwaitingJourneyCompletion && (
-          <motion.div
-            key="journey-begins"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="relative z-10 w-full"
-          >
-            <JourneyBegins
-              userName={userName}
-              companionAnimal={companionAnimal}
-              onComplete={handleJourneyComplete}
-            />
+            <h1 className="text-2xl font-semibold">Let's begin, {userName || "adventurer"}</h1>
+            {checkpointError && <p role="alert" className="text-sm text-amber-100">{checkpointError}</p>}
+            {!isMigrationMode && !isResetMode && !storyCharacterDone && companionSetupStatus === "ready" ? (
+              <div className="w-full max-w-xl py-8"><OnboardingCharacterSetup initialClass={characterClassFromOnboarding(resumeData)} saveClass={id => persistOnboardingProgress("journey-begins", { character_class: id })} initialConsent={photoPermission} onBack={() => void handleMirrorBack()} onDone={() => void finishSetupStep("storyCharacterDone", () => setStoryCharacterDone(true))} /></div>
+            ) : !isMigrationMode && !isResetMode && !interestsDone && companionSetupStatus === "ready" ? (
+              <div className="w-full max-w-xl py-8"><PlannerPreferences setup initialLearning={learningPermission} onDone={() => void finishSetupStep("interestsDone", () => setInterestsDone(true))} /></div>
+            ) : <>
+            <p className="text-muted-foreground" role="status">
+              {companionSetupStatus === "failed" ? "Your setup needs another try. Your choices are saved."
+                : `Saving ${companionAnimal || "your companion"}. Its images and videos will prepare while you explore the tutorial.`}
+            </p>
+            <Button onClick={handleJourneyComplete} disabled={isCreatingCompanion || isAwaitingJourneyCompletion}>
+              {companionSetupStatus === "failed" ? "Retry setup" : "Continue to tutorial"}
+            </Button>
+            </>}
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,4 +1,5 @@
 import React from "react";
+vi.mock("@/services/materializeQuests", () => ({ materializeQuests: vi.fn().mockResolvedValue(undefined) }));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -74,7 +75,7 @@ describe("fetchDailyTasks", () => {
     });
 
     mocks.eqUserIdMock.mockReturnValue({
-      eq: mocks.eqTaskDateMock,
+      or: mocks.eqTaskDateMock,
     });
 
     mocks.eqTaskDateMock.mockReturnValue({

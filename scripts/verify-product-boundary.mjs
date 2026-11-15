@@ -74,3 +74,10 @@ if (failures.length > 0) {
 }
 
 console.log("Cosmiq product boundary verified.");
+
+// Cosmiq must not reconnect to another product's mutable wallpaper catalog.
+for (const file of ["src/contexts/WallpaperManifestContext.tsx", "src/components/AdminWallpaperCatalog.tsx", "supabase/functions/_shared/cosmiqWallpaperPipeline.ts"]) {
+  if (/\.from\("(?:wallpaper_assets|daily_wallpaper_assignments|live_wallpaper_manifest_v|wallpaper-catalog)"\)/.test(read(file))) {
+    throw new Error(`${file} references the shared wallpaper catalog`);
+  }
+}

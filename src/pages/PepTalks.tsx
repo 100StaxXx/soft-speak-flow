@@ -1,3 +1,4 @@
+import { COSMIQ_PEP_TALK_CACHE_VERSION } from "@/lib/pepTalkContent";
 import { useState, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
@@ -25,11 +26,13 @@ export default function PepTalks() {
 
   // Fetch pep talks with filters
   const { data: pepTalks, isLoading } = useQuery({
-    queryKey: ["pep-talks", selectedCategory, selectedTrigger],
+    queryKey: ["pep-talks", COSMIQ_PEP_TALK_CACHE_VERSION, selectedCategory, selectedTrigger],
     queryFn: async () => {
       let query = supabase
         .from("pep_talks")
         .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .order("created_at", { ascending: false });
 
       // Apply category filter

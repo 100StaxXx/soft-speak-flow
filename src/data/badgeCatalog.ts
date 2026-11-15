@@ -19,6 +19,16 @@ export interface BadgeDefinition {
 }
 
 const BADGE_CATALOG_BASE: Omit<BadgeDefinition, "image_url">[] = [
+  {
+    id: 'journey_complete',
+    achievementType: 'journey_complete',
+    title: 'Journey Finisher',
+    description: 'Completed your first journey',
+    icon: '🏁',
+    tier: 'gold',
+    category: 'starpaths',
+    unlockHint: 'Complete a journey',
+  },
   // === STREAK BADGES ===
   {
     id: 'three_day_streak',

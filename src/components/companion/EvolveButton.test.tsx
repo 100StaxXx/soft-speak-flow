@@ -32,7 +32,7 @@ describe("EvolveButton", () => {
 
     fireEvent.click(button);
     expect(onEvolve).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("This can take a few minutes")).not.toBeInTheDocument();
+    expect(screen.queryByText("Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.")).not.toBeInTheDocument();
     expect(
       screen.queryByText("You can leave this screen and come back when it is ready."),
     ).not.toBeInTheDocument();
@@ -45,7 +45,7 @@ describe("EvolveButton", () => {
     const button = screen.getByRole("button");
     expect(button).toBeDisabled();
     expect(screen.getByText("EVOLVING...")).toBeInTheDocument();
-    expect(screen.getByText("This can take a few minutes")).toBeInTheDocument();
+    expect(screen.getByText("Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.")).toBeInTheDocument();
     expect(
       screen.getByRole("status"),
     ).toBeInTheDocument();
@@ -55,7 +55,7 @@ describe("EvolveButton", () => {
     });
 
     expect(
-      screen.getByText("Still preparing your video. You can leave and come back."),
+      screen.getByText("Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready."),
     ).toBeInTheDocument();
   });
 
@@ -69,7 +69,7 @@ describe("EvolveButton", () => {
 
     fireEvent.click(button);
     expect(onEvolve).not.toHaveBeenCalled();
-    expect(screen.getByText("This can take a few minutes")).toBeInTheDocument();
+    expect(screen.getByText("Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.")).toBeInTheDocument();
     expect(
       screen.getByRole("status"),
     ).toBeInTheDocument();

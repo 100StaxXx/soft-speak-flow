@@ -1,9 +1,15 @@
+import { defeatedResult } from './gameLifecycle';
+import { FinishRunButton } from './FinishRunButton';
+import { gradeRound, roundTarget } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { shuffle } from './gameUtils';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Heart } from 'lucide-react';
 import { MiniGameResult } from '@/types/astralEncounters';
 import { GameHUD, CountdownOverlay, PauseOverlay } from './GameHUD';
-import { triggerHaptic, useStaticStars, getGridPositions } from './gameUtils';
+import { triggerHaptic, useStaticStars } from './gameUtils';
 import { useMountedRef, useSingleCompletion, useTimerRegistry } from './gameLifecycle';
 import { useMaxAspectRect } from './useMaxAspectRect';
 
@@ -31,13 +37,6 @@ const DIFFICULTY_CONFIG: Record<ArcadeDifficulty, { orbModifier: number; showTim
   master: { orbModifier: 2, showTimeBonus: -100, startLives: 2 },
 };
 
-const SESSION_LEVEL_TARGET: Record<ArcadeDifficulty, number> = {
-  beginner: 2,
-  easy: 2,
-  medium: 3,
-  hard: 3,
-  master: 4,
-};
 
 interface Orb {
   id: number;
@@ -47,7 +46,7 @@ interface Orb {
   tapped: boolean;
 }
 
-// Progressive difficulty by level - no limit on orbs
+// Progressive difficulty; the rendered board caps targets to preserve touch spacing.
 const getLevelConfig = (level: number) => {
   if (level <= 2) return { orbs: 4, showTimePerOrb: 600 };
   if (level <= 4) return { orbs: 5, showTimePerOrb: 500 };
@@ -110,7 +109,7 @@ const OrbComponent = memo(({
       shadow: '0 0 25px rgba(34,197,94,0.5), inset 0 2px 4px rgba(255,255,255,0.2)',
     };
     if (isHighlighted) return {
-      bg: 'linear-gradient(135deg, hsl(var(--primary)), hsl(var(--accent)))',
+      bg: 'radial-gradient(circle at 30% 25%, #f5e3ff, #ae81f5 45%, #605dcc)',
       border: 'rgba(255,255,255,0.4)',
       shadow: '0 0 35px hsl(var(--primary)), 0 0 60px hsl(var(--primary)/0.4), inset 0 2px 4px rgba(255,255,255,0.3)',
     };
@@ -125,8 +124,8 @@ const OrbComponent = memo(({
       shadow: '0 0 20px hsl(var(--primary)/0.4), inset 0 2px 4px rgba(255,255,255,0.15)',
     };
     return {
-      bg: 'linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))',
-      border: 'rgba(255,255,255,0.1)',
+      bg: 'radial-gradient(circle at 30% 25%, #5a4c85, #212a48 65%, #10182f)',
+      border: '#c5b7ff60',
       shadow: '0 4px 12px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.05)',
     };
   }, [orb.tapped, isHighlighted, isPast, isNext]);
@@ -135,11 +134,13 @@ const OrbComponent = memo(({
 
   return (
     <motion.button
-      className="absolute rounded-full flex items-center justify-center font-bold gpu-accelerated touch-target"
+      aria-label={`Orb ${orb.id + 1}${orb.tapped ? ", completed" : ""}`}
+      className="cosmiq-sequence-orb absolute rounded-full flex items-center justify-center font-bold gpu-accelerated touch-target"
       style={{
-        left: `${orb.x}%`,
-        top: `${orb.y}%`,
-        transform: 'translate(-50%, -50%)',
+        left: `clamp(${orbDiameter * .625 + 3}px, ${orb.x}%, calc(100% - ${orbDiameter * .625 + 3}px))`,
+        top: `clamp(${orbDiameter * .625 + 3}px, ${orb.y}%, calc(100% - ${orbDiameter * .625 + 3}px))`,
+        x: '-50%',
+        y: '-50%',
         width: orbDiameter,
         height: orbDiameter,
         background: getOrbStyle.bg,
@@ -257,12 +258,13 @@ const LivesDisplay = memo(({ lives, maxLives = 3 }: { lives: number; maxLives?: 
 ));
 LivesDisplay.displayName = 'LivesDisplay';
 
-export const TapSequenceGame = ({ 
+const TapSequenceGameContent = ({
   companionStats, 
   onComplete,
   onDamage,
   tierAttackDamage = 15,
   difficulty = 'medium',
+  maxTimer,
   isPractice = false,
   compact = false,
 }: TapSequenceGameProps) => {
@@ -270,7 +272,7 @@ export const TapSequenceGame = ({
   const { completeOnce } = useSingleCompletion(onComplete);
   const { registerTimeout, clearTimer } = useTimerRegistry();
   const diffConfig = DIFFICULTY_CONFIG[difficulty];
-  const [gameState, setGameState] = useState<'countdown' | 'showing' | 'playing' | 'paused' | 'complete' | 'reshowing'>('countdown');
+  const [gameState, setGameState] = useGameState<'countdown' | 'showing' | 'playing' | 'paused' | 'complete' | 'reshowing'>('countdown');
   const [orbs, setOrbs] = useState<Orb[]>([]);
   const [currentOrder, setCurrentOrder] = useState(1);
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -284,9 +286,7 @@ export const TapSequenceGame = ({
   const [totalTaps, setTotalTaps] = useState(0);
   const [levelMessage, setLevelMessage] = useState<string | null>(null);
   const [mistakesThisLevel, setMistakesThisLevel] = useState(0);
-  const [secondWinds, setSecondWinds] = useState(0);
   const gameStateRef = useRef(gameState);
-  const sessionLevelTarget = isPractice ? 2 : SESSION_LEVEL_TARGET[difficulty];
 
   useEffect(() => {
     gameStateRef.current = gameState;
@@ -294,23 +294,31 @@ export const TapSequenceGame = ({
 
   // Get config based on current level and difficulty
   const levelConfig = getLevelConfig(level);
-  const orbCount = Math.max(3, levelConfig.orbs + diffConfig.orbModifier);
+  const orbCount = Math.min(16, Math.max(3, levelConfig.orbs + diffConfig.orbModifier));
   const showTimePerOrb = levelConfig.showTimePerOrb + diffConfig.showTimeBonus + (companionStats.mind / 100 * 150);
 
   const stars = useStaticStars(10);
   const { hostRef: boardHostRef, rect: boardRect } = useMaxAspectRect(1, 1);
 
+  // Preserve generous targets even in a short landscape viewport; the board can scroll.
+  const boardSide = Math.max(boardRect.width, Math.ceil(Math.sqrt(orbCount)) * 64);
   const orbDiameter = useMemo(() => {
     const estimatedColumns = Math.ceil(Math.sqrt(orbCount));
     const estimatedRows = Math.ceil(orbCount / estimatedColumns);
-    const cellSize = Math.min(boardRect.width / estimatedColumns, boardRect.height / estimatedRows);
+    const cellSize = Math.min(boardSide / estimatedColumns, boardSide / estimatedRows);
     return Math.max(44, Math.min(92, cellSize * 0.72));
-  }, [boardRect.height, boardRect.width, orbCount]);
+  }, [boardSide, orbCount]);
 
   // Generate orbs for current level
   const generateOrbs = useCallback(() => {
-    const positions = getGridPositions(orbCount, 12, 75);
-    const shuffledPositions = [...positions].sort(() => Math.random() - 0.5);
+    const columns = Math.ceil(Math.sqrt(orbCount));
+    const rows = Math.ceil(orbCount / columns);
+    // Shuffle the sequence, never the spacing: jitter can overlap touch targets.
+    const positions = Array.from({ length: orbCount }, (_, index) => ({
+      x: ((index % columns) + 0.5) * 100 / columns,
+      y: (Math.floor(index / columns) + 0.5) * 100 / rows,
+    }));
+    const shuffledPositions = shuffle(positions);
     
     const newOrbs: Orb[] = shuffledPositions.map((pos, i) => ({
       id: i,
@@ -321,7 +329,7 @@ export const TapSequenceGame = ({
     }));
     
     // Shuffle order assignment for unpredictability
-    const orders = Array.from({ length: orbCount }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+    const orders = shuffle(Array.from({ length: orbCount }, (_, i) => i + 1));
     newOrbs.forEach((orb, i) => {
       orb.order = orders[i];
     });
@@ -362,17 +370,17 @@ export const TapSequenceGame = ({
   }, [gameState, highlightIndex, orbs, showTimePerOrb, registerTimeout, clearTimer, mountedRef]);
 
   // Complete game with XP cap
-  const finishGame = useCallback(() => {
-    if (gameStateRef.current === 'complete') return;
+  const finishGame = useCallback((defeated = false) => {
+    if (gameStateRef.current === 'complete' || (!defeated && ['countdown','paused'].includes(gameStateRef.current))) return;
+    gameStateRef.current='complete';
     setGameState('complete');
     
-    const accuracy = totalTaps > 0 ? Math.round((totalCorrectTaps / totalTaps) * 100) : 0;
-    const levelBonus = Math.min(Math.max(0, level - 1) * 6, 18);
-    const secondWindPenalty = secondWinds * 12;
-    const finalAccuracy = Math.max(0, Math.min(100, accuracy + levelBonus - secondWindPenalty));
-    const result = finalAccuracy >= 90 ? 'perfect' : finalAccuracy >= 50 ? 'good' : 'fail';
+    const { accuracy: finalAccuracy, result } = gradeRound(
+      totalCorrectTaps, roundTarget('tap', difficulty, isPractice ? maxTimer : undefined), 0,
+      totalTaps > 0 ? totalCorrectTaps / totalTaps : 0,
+    );
     
-    completeOnce({
+    const outcome: MiniGameResult = {
       success: result !== 'fail',
       accuracy: finalAccuracy,
       result,
@@ -381,12 +389,20 @@ export const TapSequenceGame = ({
         level,
         score,
       },
-    });
-  }, [level, totalCorrectTaps, totalTaps, score, secondWinds, completeOnce]);
+    };
+    completeOnce(defeated ? defeatedResult(outcome) : outcome);
+  }, [level, totalCorrectTaps, totalTaps, score, completeOnce, difficulty, maxTimer, isPractice]);
+
+  useGameDefeat(() => finishGame(true));
+  useRoundTimer(gameState, finishGame, maxTimer, isPractice);
 
   // Handle orb tap
+  const acceptedTaps = useRef(new Set<number>());
+  const inputLocked = useRef(false);
+  useEffect(() => { acceptedTaps.current.clear(); }, [level, gameState]);
   const handleOrbTap = useCallback((orb: Orb) => {
-    if (gameState !== 'playing' || orb.tapped) return;
+    if (gameStateRef.current !== 'playing' || inputLocked.current || orb.tapped || acceptedTaps.current.has(orb.id)) return;
+    if (orb.order === currentOrder) acceptedTaps.current.add(orb.id);
 
     setTotalTaps(prev => prev + 1);
 
@@ -425,12 +441,6 @@ export const TapSequenceGame = ({
           if (!mountedRef.current || gameStateRef.current !== 'playing') return;
           setLevelMessage(null);
           
-          // In practice mode, end after completing 2 levels
-          if (level >= sessionLevelTarget) {
-            finishGame();
-            return;
-          }
-          
           setLevel(prev => prev + 1);
           setCurrentOrder(1);
           setAttemptsThisLevel(0);
@@ -448,21 +458,19 @@ export const TapSequenceGame = ({
       // Player takes damage from adversary attack
       onDamage?.({ target: 'player', amount: tierAttackDamage, source: 'wrong_tap' });
 
-      const hitSecondWind = lives <= 1;
-      setLives(hitSecondWind ? diffConfig.startLives : lives - 1);
+      const nextLives = Math.max(0, lives - 1);
+      setLives(nextLives);
+      if (nextLives === 0) { finishGame(true); return; }
       setAttemptsThisLevel(prev => prev + 1);
       setCurrentOrder(1);
       setOrbs(prev => prev.map(o => ({ ...o, tapped: false })));
-
-      if (hitSecondWind) {
-        setSecondWinds(prev => prev + 1);
-        setLevelMessage('💫 Second wind! Keep going...');
-      } else {
-        setLevelMessage('❌ Wrong! Watch again...');
-      }
+      setLevelMessage('❌ Wrong! Watch again...');
+      // Ignore additional touches while the incorrect sequence is being reset.
+      inputLocked.current = true;
 
       registerTimeout(() => {
         if (!mountedRef.current || gameStateRef.current !== 'playing') return;
+        inputLocked.current = false;
         setLevelMessage(null);
         setGameState('reshowing');
         setHighlightIndex(0);
@@ -476,7 +484,7 @@ export const TapSequenceGame = ({
         setLastTapResult(null);
       }, 400);
     }
-  }, [gameState, currentOrder, orbCount, level, attemptsThisLevel, mistakesThisLevel, generateOrbs, finishGame, onDamage, tierAttackDamage, lives, diffConfig.startLives, sessionLevelTarget, registerTimeout, mountedRef]);
+  }, [gameState, currentOrder, orbCount, level, attemptsThisLevel, mistakesThisLevel, generateOrbs, finishGame, onDamage, tierAttackDamage, lives, diffConfig.startLives, registerTimeout, mountedRef]);
 
   const getHighlightedOrbOrder = useCallback(() => {
     const sortedOrbs = [...orbs].sort((a, b) => a.order - b.order);
@@ -496,7 +504,7 @@ export const TapSequenceGame = ({
     <div className={`w-full h-full flex flex-col items-center relative flex-1 min-h-0 ${shake ? 'animate-shake' : ''}`}>
       {/* Countdown Overlay */}
       {gameState === 'countdown' && (
-        <CountdownOverlay count={3} onComplete={handleCountdownComplete} />
+        <CountdownOverlay title="Tap Sequence" hint="Watch the lights. Remember the order." count={3} onComplete={handleCountdownComplete} />
       )}
 
       {/* Pause Overlay */}
@@ -509,12 +517,10 @@ export const TapSequenceGame = ({
       {/* Game HUD */}
       <GameHUD
         title="Memory Sequence"
-        subtitle={getProgressText()}
+        subtitle={`Pattern ${level} · ${getProgressText()}`}
         score={score}
         maxScore={level * 200}
         showCombo={false}
-        phase={level - 1}
-        totalPhases={10}
         isPaused={gameState === 'paused'}
         onPauseToggle={() => setGameState(gameState === 'paused' ? 'playing' : 'paused')}
         compact={compact}
@@ -559,13 +565,14 @@ export const TapSequenceGame = ({
       )}
 
       {/* Game area */}
-      <div ref={boardHostRef} className="w-full flex-1 min-h-0 flex items-center justify-center px-2 pb-2">
+      <div ref={boardHostRef} className="w-full flex-1 min-h-0 overflow-auto px-2 pb-2">
         <div 
-          className="relative rounded-2xl overflow-hidden"
+          className="cosmiq-sequence-board relative rounded-2xl overflow-hidden"
           style={{
-            width: boardRect.width,
-            height: boardRect.height,
-            background: 'linear-gradient(145deg, rgba(0,0,0,0.85) 0%, rgba(15,15,35,0.95) 50%, rgba(25,15,45,0.9) 100%)',
+            width: boardSide,
+            height: boardSide,
+            margin: 'auto',
+            background: 'radial-gradient(ellipse at 50% 0%, #2c2850, #10182b 65%)',
             border: '1px solid rgba(255,255,255,0.08)',
             boxShadow: '0 25px 50px -12px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.05)',
           }}
@@ -655,10 +662,12 @@ export const TapSequenceGame = ({
       {/* Game info - hidden in compact mode */}
       {!compact && (
         <div className="mt-1 flex items-center gap-3 text-[10px] text-muted-foreground">
-          <span>Second winds active • Endless</span>
+          <span>Remember longer patterns as you progress</span>
           <span className="text-primary">No time limit</span>
         </div>
       )}
+
+      {!isPractice&&<FinishRunButton onFinish={finishGame} disabled={gameState==='countdown'||gameState==='complete'||gameState==='paused'}/>}
 
       {/* CSS animations */}
       <style>{`
@@ -687,3 +696,5 @@ export const TapSequenceGame = ({
     </div>
   );
 };
+
+export const TapSequenceGame = withGameSession(TapSequenceGameContent, "tap_sequence");

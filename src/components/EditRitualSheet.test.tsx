@@ -136,6 +136,7 @@ describe("EditRitualSheet", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.saveRitual.mockResolvedValue({
+      normalizedSchedule: { frequency: "5x_week", customPeriod: "week", custom_days: [0,1,2,3,4], custom_month_days: null },
       queued: false,
       createdCount: 4,
       updatedCount: 1,
@@ -291,3 +292,5 @@ describe("EditRitualSheet", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });
+
+vi.mock("@/hooks/useRitualScheduleReview", () => ({ useRitualScheduleReview: () => ({ review: async ({ time }: { time: string | null }) => ({ time }), conflictDialog: null }) }));

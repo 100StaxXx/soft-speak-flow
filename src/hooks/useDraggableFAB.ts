@@ -73,7 +73,7 @@ const parsePixelValue = (value: string | null | undefined): number | null => {
   return null;
 };
 
-const readSafeAreaInsetPx = (side: "top" | "right" | "bottom" | "left"): number => {
+export const readSafeAreaInsetPx = (side: "top" | "right" | "bottom" | "left"): number => {
   if (typeof window === "undefined" || typeof document === "undefined") return 0;
 
   const rootStyle = window.getComputedStyle(document.documentElement);

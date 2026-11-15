@@ -1,11 +1,11 @@
+import { orderEarnedChapters } from "@/shared/storyExperience";
+import { StoryEpilogue } from "./StoryEpilogue";
 import { useState, useMemo } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useCompanionPostcards, CompanionPostcard } from "@/hooks/useCompanionPostcards";
 import { PostcardCard } from "./PostcardCard";
 import { PostcardFullscreen } from "./PostcardFullscreen";
-import { PostcardsTutorialModal } from "@/components/PostcardsTutorialModal";
-import { useFirstTimeModal } from "@/hooks/useFirstTimeModal";
-import { MapPin, Sparkles, BookOpen, ChevronRight, HelpCircle, RefreshCw } from "lucide-react";
+import { MapPin, Sparkles, BookOpen, ChevronRight, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -40,11 +40,6 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
   const { postcards, isLoading, error, refetch } = useCompanionPostcards();
   const [selectedPostcard, setSelectedPostcard] = useState<CompanionPostcard | null>(null);
   const [filter, setFilter] = useState<"all" | "active" | "completed">("all");
-  const {
-    showModal: showTutorial,
-    dismissModal: dismissTutorial,
-    openModal: openTutorial,
-  } = useFirstTimeModal("postcards");
   const isDesktop = layoutMode === "desktop";
 
   // Fetch epic info for grouping
@@ -90,7 +85,7 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
 
     // Sort postcards within each group by chapter number
     Object.values(groups).forEach(group => {
-      group.postcards.sort((a, b) => (a.chapter_number || 0) - (b.chapter_number || 0));
+      group.postcards = orderEarnedChapters(group.postcards);
     });
 
     return groups;
@@ -142,28 +137,16 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
 
   return (
     <div className={cn("space-y-6", isDesktop && "pt-1")}>
-      {/* Tutorial Modal */}
-      <PostcardsTutorialModal 
-        open={showTutorial}
-        onClose={dismissTutorial}
-      />
-
       {/* Header Stats */}
       <div className={cn("flex items-center justify-between gap-3", isDesktop && "flex-wrap")}>
         <div className="flex items-center gap-2">
           <MapPin className="w-5 h-5 text-primary" />
-          <h3 className="font-semibold text-foreground">Cosmic Postcards</h3>
-          <button
-            onClick={openTutorial}
-            className="p-1 rounded-full hover:bg-muted/50 transition-colors"
-            aria-label="Learn about postcards"
-          >
-            <HelpCircle className="w-4 h-4 text-muted-foreground hover:text-primary transition-colors" />
-          </button>
+          <h3 className="font-semibold text-foreground">Earlier postcards</h3>
+
         </div>
         <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
           <Sparkles className="w-4 h-4 text-yellow-400" />
-          <span>{totalPostcards} chapters</span>
+          <span>{totalPostcards} postcards</span>
           {totalEpics > 0 && (
             <span className="text-muted-foreground/60">• {totalEpics} paths</span>
           )}
@@ -201,29 +184,29 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
             <BookOpen className="w-8 h-8 text-primary/60" />
           </div>
           <h4 className="text-lg font-medium text-foreground mb-2">
-            Your Story Awaits
+            Your earlier postcards
           </h4>
           <p className="text-muted-foreground text-sm max-w-xs mx-auto mb-6">
-            As you complete Quests and progress through Campaigns, your companion's journey unfolds through cosmic postcards, each one a chapter in your adventure.
+            Previously earned postcards stay here. New milestones become part of your nightly Storybook and its keepsakes.
           </p>
 
           <div className="bg-card/50 rounded-xl p-4 border border-border/50 text-left max-w-xs mx-auto">
             <h5 className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-primary" />
-              How to Unlock
+              Milestone keepsakes
             </h5>
             <ul className="text-xs text-muted-foreground space-y-1.5">
               <li className="flex items-start gap-2">
                 <ChevronRight className="w-3 h-3 mt-0.5 text-primary" />
-                <span>Open Quests and start a Campaign (or choose a Star Path).</span>
+                <span>New milestone keepsakes now live in your Storybook.</span>
               </li>
               <li className="flex items-start gap-2">
                 <ChevronRight className="w-3 h-3 mt-0.5 text-primary" />
-                <span>Complete quests and rituals to progress your campaign.</span>
+                <span>Completed milestones contribute to your Episodes.</span>
               </li>
               <li className="flex items-start gap-2">
                 <ChevronRight className="w-3 h-3 mt-0.5 text-primary" />
-                <span>Reach campaign milestones to unlock story chapters.</span>
+                <span>Earlier postcards remain available here.</span>
               </li>
             </ul>
           </div>
@@ -252,7 +235,7 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
                         {group.epic.book_title || group.epic.title}
                       </h4>
                       <p className="text-xs text-muted-foreground">
-                        {group.postcards.length}/{group.epic.total_chapters || "?"} chapters
+                        {group.postcards.length} earned chapters
                       </p>
                     </div>
                   </div>
@@ -264,6 +247,7 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
                 </div>
               )}
 
+              {group.epic?.status === "completed" && group.postcards[0] && <StoryEpilogue epicId={epicId} userId={group.postcards[0].user_id} postcards={group.postcards}/>}
               {/* Postcards Grid */}
               <div className={cn("grid gap-3", isDesktop ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2")}>
                 {group.postcards.map((postcard, index) => (
@@ -295,6 +279,7 @@ export const CompanionPostcards = ({ layoutMode = "mobile" }: CompanionPostcards
         {selectedPostcard && (
           <PostcardFullscreen
             postcard={selectedPostcard}
+            collection={postcards}
             onClose={() => setSelectedPostcard(null)}
           />
         )}

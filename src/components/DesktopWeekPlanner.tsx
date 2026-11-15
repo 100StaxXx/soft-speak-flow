@@ -1,3 +1,4 @@
+import { QuestCredit } from "@/components/calendar/QuestCredit";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { useTimelineDrag } from "@/hooks/useTimelineDrag";
@@ -19,6 +20,7 @@ import {
 
 import { JourneysCompanionLauncher } from "@/components/journeys/JourneysCompanionLauncher";
 import { ProgressRing } from "@/features/tasks/components/ProgressRing";
+import { groupTaskItems } from "@/shared/taskItems";
 import type { DailyTask } from "@/services/dailyTasksRemote";
 import { MAIN_QUEST_XP_MULTIPLIER } from "@/config/xpRewards";
 import { cn } from "@/lib/utils";
@@ -66,6 +68,8 @@ interface ActiveEpic {
 }
 
 interface DesktopWeekPlannerProps {
+
+
   calendarOnly?: boolean;
   selectedDate: Date;
   tasks: DailyTask[];
@@ -92,6 +96,7 @@ interface DesktopWeekPlannerProps {
   onTaskReschedule?: (id: string, time: string) => void;
   onUndoToggle?: (taskId: string, xpReward: number) => void;
   onEditQuest?: (task: DailyTask) => void;
+  onStartFocus?: (task: DailyTask) => void;
   onDeleteQuest?: (task: DailyTask) => void;
   onMoveQuestToNextDay?: (task: DailyTask) => void;
   onSendToCalendar?: (taskId: string) => void;
@@ -120,6 +125,7 @@ interface WeekPlannerTaskCardProps {
   onToggle: (taskId: string, completed: boolean, xpReward: number) => void;
   onUndoToggle?: (taskId: string, xpReward: number) => void;
   onEditQuest?: (task: DailyTask) => void;
+  onStartFocus?: (task: DailyTask) => void;
   onDeleteQuest?: (task: DailyTask) => void;
   onMoveQuestToNextDay?: (task: DailyTask) => void;
   onSendToCalendar?: (taskId: string) => void;
@@ -274,6 +280,7 @@ function WeekPlannerTaskCard({
   onToggle,
   onUndoToggle,
   onEditQuest,
+  onStartFocus,
   onDeleteQuest,
   onMoveQuestToNextDay,
   onSendToCalendar,
@@ -344,8 +351,9 @@ function WeekPlannerTaskCard({
           onOpenChange={onOpenChange}
           hasCalendarLink={hasCalendarLink?.(task.id)}
           onEdit={onEditQuest}
+          onStartFocus={onStartFocus}
           onDelete={onDeleteQuest}
-          onMoveQuestToNextDay={!task.habit_source_id ? onMoveQuestToNextDay : undefined}
+          onMoveQuestToNextDay={!task.completed ? onMoveQuestToNextDay : undefined}
           onSendToCalendar={onSendToCalendar}
           companionFrostedThemeStyle={companionFrostedThemeStyle}
           anchor={(
@@ -353,6 +361,7 @@ function WeekPlannerTaskCard({
               type="button"
               onClick={handleClick}
               onDoubleClick={handleDoubleClick}
+              data-agenda-quest-id={task.id}
               data-testid={`desktop-week-task-button-${task.id}`}
               className={cn(
                 "min-w-0 flex-1 rounded-[14px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
@@ -372,6 +381,7 @@ function WeekPlannerTaskCard({
                     {task.task_text}
                   </p>
                 </div>
+                <QuestCredit task={task} />
                 {isCampaignRitual && !compact ? (
                   <p className="mt-0.5 truncate text-[10px] font-semibold uppercase tracking-wide text-primary/80">
                     Campaign Ritual - {campaignTitle}
@@ -413,6 +423,7 @@ export function DesktopWeekPlanner({
   onTaskReschedule,
   onUndoToggle,
   onEditQuest,
+  onStartFocus,
   onDeleteQuest,
   onMoveQuestToNextDay,
   onSendToCalendar,
@@ -637,26 +648,29 @@ export function DesktopWeekPlanner({
     () => tasks.filter((task) => !!task.habit_source_id),
     [tasks],
   );
-  const standaloneRitualCount = ritualTasks.filter((task) => !task.epic_id).length;
+  const ritualItems = useMemo(() => groupTaskItems(ritualTasks), [ritualTasks]);
+  const standaloneRitualCount = ritualItems.filter(([task]) => !task.epic_id).length;
 
-  const weekCompletedCount = tasks.filter((task) => !!task.completed).length;
-  const weekTotalCount = tasks.length;
-  const weekScheduledCount = tasks.filter((task) => !!task.scheduled_time).length;
+  const weekItems = useMemo(() => groupTaskItems(tasks), [tasks]);
+  const weekCompletedCount = weekItems.filter(group => group.every(task => task.completed)).length;
+  const weekTotalCount = weekItems.length;
+  const weekScheduledCount = weekItems.filter(group => group.some(task => task.scheduled_time)).length;
   const weekActiveDays = new Set(tasks.map((task) => task.task_date).filter(Boolean)).size;
   const weekXP = tasks.reduce((sum, task) => {
     if (!task.completed) return sum;
     return sum + getEffectiveTaskXP(task);
   }, 0);
-  const progressPercent = weekTotalCount > 0 ? (weekCompletedCount / weekTotalCount) * 100 : 0;
+  const progressPercent = weekTotalCount > 0 ? 100 * weekItems.reduce((sum, group) => sum + group.filter(t => t.completed).length / group.length, 0) / weekTotalCount : 0;
 
   const epicProgress = useMemo(() => {
     const ritualCountsByEpic = new Map<string, { total: number; completed: number }>();
 
-    ritualTasks.forEach((task) => {
+    ritualItems.forEach(group => {
+      const task = group[0];
       if (!task.epic_id) return;
       const current = ritualCountsByEpic.get(task.epic_id) ?? { total: 0, completed: 0 };
       current.total += 1;
-      if (task.completed) {
+      if (group.every(t => t.completed)) {
         current.completed += 1;
       }
       ritualCountsByEpic.set(task.epic_id, current);
@@ -670,7 +684,7 @@ export function DesktopWeekPlanner({
         daysRemaining: getEpicDaysRemaining(epic),
       };
     });
-  }, [activeEpics, ritualTasks]);
+  }, [activeEpics, ritualItems]);
 
   const desktopRailCardClass =
     "journeys-desktop-rail-card rounded-[28px] border border-white/10 bg-[linear-gradient(180deg,rgba(23,20,38,0.94),rgba(16,13,27,0.9))] p-5 shadow-[0_20px_40px_rgba(0,0,0,0.2)]";
@@ -688,6 +702,7 @@ export function DesktopWeekPlanner({
       onToggle={onToggle}
       onUndoToggle={onUndoToggle}
       onEditQuest={onEditQuest}
+      onStartFocus={onStartFocus}
       onDeleteQuest={onDeleteQuest}
       onMoveQuestToNextDay={onMoveQuestToNextDay}
       onSendToCalendar={onSendToCalendar}
@@ -699,6 +714,7 @@ export function DesktopWeekPlanner({
     hasCalendarLink,
     onDeleteQuest,
     onEditQuest,
+  onStartFocus,
     onMoveQuestToNextDay,
     onSendToCalendar,
     onToggle,
@@ -1022,6 +1038,7 @@ export function DesktopWeekPlanner({
                               if (drag.shouldSuppressClick()) { event.preventDefault(); event.stopPropagation(); }
                             }}
                             onContextMenu={event => event.preventDefault()}
+                            data-agenda-slot="true" data-quest-dragging={drag.draggingTaskId === task.id}
                             className="absolute z-10 px-1"
                             style={{
                               y: drag.draggingTaskId === task.id ? drag.dragOffsetY : 0,
@@ -1060,6 +1077,7 @@ export function DesktopWeekPlanner({
               </p>
               <p className="text-sm text-muted-foreground">
                 quests completed across {weekActiveDays || 0} active day{weekActiveDays === 1 ? "" : "s"}
+                {tasks.length > weekTotalCount && <span className="block">{tasks.filter(task=>task.completed).length}/{tasks.length} scheduled occurrences complete</span>}
               </p>
             </div>
 

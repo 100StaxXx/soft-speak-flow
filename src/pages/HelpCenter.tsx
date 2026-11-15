@@ -59,7 +59,7 @@ const HelpCenter = () => {
         },
         {
           title: "Understanding XP & Evolution",
-          content: "XP (Experience Points) is earned by completing quests, habits, and interacting with your guide. Every XP gain pushes your companion up the shared stage ladder, and major tier changes happen at key stage boundaries. Streak multipliers boost repeatable effort events (quests, habits, focus sessions): 7+ days = 1.25x, 30+ = 1.5x, 60+ = 1.75x. Completing your Main Quest each day gives a 1.5x quest bonus."
+          content: "XP (Experience Points) is earned by completing quests, habits, and interacting with your guide. Every XP gain pushes your companion up the shared stage ladder, and major tier changes happen at key stage boundaries. Streak multipliers boost repeatable effort events (quests and habits): 7+ days = 1.10x, 30+ = 1.15x, 60+ = 1.25x. Completing your Main Quest gives a 1.5x quest bonus within the daily limits. Quest XP decreases after four completions and stops after ten, with a 150 XP daily quest limit. Quests, rituals, Focus, and Resist share a 260 XP daily limit. You can keep planning and logging after reaching it."
         },
         {
           title: "What are Factions?",
@@ -111,7 +111,7 @@ const HelpCenter = () => {
         },
         {
           title: "Streak Multipliers",
-          content: "Build a daily streak by completing at least one quest each day. Your streak multiplier applies to repeatable effort events (quest, habit, and focus completions): 7 days = 1.25x, 30 days = 1.5x, 60+ days = 1.75x. Breaking your streak resets the multiplier, so consistency pays off."
+          content: "Build a daily streak by completing at least one quest each day. Your streak multiplier applies to repeatable effort events (quest and habit completions): 7 days = 1.10x, 30 days = 1.15x, 60+ days = 1.25x. Breaking your streak resets the multiplier, so consistency pays off."
         },
         {
           title: "Custom Tasks",

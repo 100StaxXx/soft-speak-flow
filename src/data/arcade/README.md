@@ -1,0 +1,1 @@
+Offline English lexicon from https://github.com/sindresorhus/word-list (words.txt, retrieved 2026-10-28). MIT license in LICENSE-word-list.txt. 274137 alphabetic entries, normalized uppercase; no network request per word. Upstream filters some offensive words. Puzzle targets stay curated; other valid words score as bonuses.

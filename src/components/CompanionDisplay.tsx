@@ -1,13 +1,17 @@
+import { COMPANION_HATCH_WAIT_MESSAGE, COMPANION_EVOLUTION_WAIT_MESSAGE } from "@/lib/companionPreparationCopy";
+import { CompanionEggPedestal, eggPedestalPlacement } from '@/components/companion/CompanionEggPedestal';
+import {CompanionGrowthPaths} from '@/features/storybook/CompanionGrowthPaths';
 import { Card, outerShellCardClassName } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { PawPrint, Sparkles } from "lucide-react";
 import { useCompanion } from "@/hooks/useCompanion";
+import { useCompanionCinemaStatus } from "@/hooks/useCompanionCinemaStatus";
+import { useCompanionEvolutionAvailability } from "@/hooks/useCompanionEvolutionAvailability";
 import { useReferrals } from "@/hooks/useReferrals";
 import { useCompanionHealth } from "@/hooks/useCompanionHealth";
 import { useCompanionExpressionState } from "@/hooks/useCompanionExpressionState";
 import { useCompanionVisualState } from "@/hooks/useCompanionVisualState";
-import { useCompanionCurrentEvolutionReplay } from "@/hooks/useCompanionCurrentEvolutionReplay";
 import { useEpicRewards } from "@/hooks/useEpicRewards";
 import { usePostOnboardingMentorGuidance } from "@/hooks/usePostOnboardingMentorGuidance";
 import { useEvolution } from "@/contexts/EvolutionContext";
@@ -15,15 +19,14 @@ import { CompanionSkeleton } from "@/components/CompanionSkeleton";
 import { AttributeTooltip } from "@/components/AttributeTooltip";
 import { CompanionBadge } from "@/components/CompanionBadge";
 import { CompanionBondBadge } from "@/components/companion/CompanionBondBadge";
+import { useCompanionEvolutionPreference } from "@/hooks/useCompanionEvolutionPreference";
 import { EvolveButton } from "@/components/companion/EvolveButton";
 import { EvolutionPathBadge } from "@/components/companion/EvolutionPathBadge";
-import { CompanionDialogue } from "@/components/companion/CompanionDialogue";
 import { CompanionInteractionBubble } from "@/components/companion/CompanionInteractionBubble";
-import { CompanionWellbeing, type WellbeingPlayback } from "@/components/companion/CompanionWellbeing";
-import { WellbeingVideoPlayer } from "@/components/companion/WellbeingVideoPlayer";
+import { CompanionWellbeing } from "@/components/companion/CompanionWellbeing";
 import { CompanionIdleVideos } from "@/components/companion/CompanionIdleVideos";
 import { CompanionMotionSurface } from "@/components/companion/motion/CompanionMotionSurface";
-import { CompanionHabitat } from "@/components/companion/CompanionHabitat";
+import { CelebrationHabitatAtmosphere, CelebrationHabitatBackdrop } from "@/components/companion/CelebrationHabitatMotion";
 import { CompanionAttributes } from "@/components/CompanionAttributes";
 import { CompanionImage } from "@/components/CompanionImage";
 import {
@@ -31,6 +34,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
@@ -39,6 +43,11 @@ import { cn, formatDisplayLabel } from "@/lib/utils";
 import { deriveCompanionPalette } from "@/lib/companionPalette";
 import { deriveCompanionDisplayState } from "@/lib/companionDisplayState";
 import { getStoredCompanionCustomName, resolveCompanionName } from "@/lib/companionName";
+import { getCompanionHabitatVideoPath, getHabitatVideoPortrait } from "@/shared/companionHabitatVideo";
+import { CompanionHabitatVideo } from "@/components/companion/CompanionHabitatVideo";
+import { CompanionForegroundVideo } from "@/components/companion/CompanionForegroundVideo";
+import { getCompanionForegroundClip } from "@/shared/companionForegroundVideo";
+import { useCompanionAnimationPackageState } from "@/hooks/useCompanionAnimationPackage";
 import {
   resolveCompanionExpressiveAssetUrl,
   resolveCompanionVisualAssetUrl,
@@ -61,10 +70,12 @@ import {
 } from "@/lib/companionEvolutionEvents";
 import { useMotionProfile } from "@/hooks/useMotionProfile";
 import { useCompanionMotionSafe } from "@/contexts/CompanionMotionContext";
+import { useMainTabVisibility } from "@/contexts/MainTabVisibilityContext";
 import { useCompanionInteractions } from "@/hooks/useCompanionInteractions";
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useMemo,
   memo,
   useRef,
@@ -93,21 +104,16 @@ import {
   resolveProgressionLevelFromXp,
 } from "@/config/progression";
 
+const LazyCompanionStatAnalysisSurface = lazy(() =>
+  import("@/components/CompanionStatAnalysisSurface").then(module => ({ default: module.CompanionStatAnalysisSurface })),
+);
+
 const LazyWelcomeBackModal = lazy(() =>
   import("@/components/WelcomeBackModal").then((module) => ({
     default: module.WelcomeBackModal,
   })),
 );
-const LazyCompanionChatModal = lazy(() =>
-  import("@/components/companion/CompanionChatModal").then((module) => ({
-    default: module.CompanionChatModal,
-  })),
-);
-const LazyCompanionStatAnalysisSurface = lazy(() =>
-  import("@/components/CompanionStatAnalysisSurface").then((module) => ({
-    default: module.CompanionStatAnalysisSurface,
-  })),
-);
+
 const LazyCompanionPersonalization = lazy(() =>
   import("@/components/CompanionPersonalization").then((module) => ({
     default: module.CompanionPersonalization,
@@ -124,11 +130,6 @@ const MOVE_CANCEL_THRESHOLD_PX = 12;
 const COMPANION_PLACEHOLDER = "/placeholder-companion.svg";
 const DEFAULT_GENERATED_SCENE_ASPECT_RATIO = 3 / 2;
 
-interface InlineEvolutionReplayState {
-  videoUrl: string;
-  posterUrl: string;
-  stage: number;
-}
 
 // Convert hex color to color name (moved outside component for performance)
 const getColorName = (hexColor: string): string => {
@@ -184,6 +185,8 @@ export const CompanionDisplay = memo(({
   layoutMode = "mobile",
   isVisible = true,
 }: CompanionDisplayProps) => {
+  const [statsAnalysisOpen, setStatsAnalysisOpen] = useState(false);
+  const [growthChoiceOpen,setGrowthChoiceOpen]=useState(false),[growthChoiceSaving,setGrowthChoiceSaving]=useState(false);
   const {
     companion,
     nextEvolutionXP,
@@ -208,25 +211,32 @@ export const CompanionDisplay = memo(({
   const expressionState = useCompanionExpressionState();
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [foregroundPresented, setForegroundPresented] = useState(false);
   const [portraitSourceAspectRatio, setPortraitSourceAspectRatio] = useState<number | null>(null);
   const [imageKey, setImageKey] = useState(0); // Force image reload
   const [fallbackToDefaultPortrait, setFallbackToDefaultPortrait] = useState(false);
+  const [failedHabitatPortrait, setFailedHabitatPortrait] = useState<string | null>(null);
   const [showWelcomeBack, setShowWelcomeBack] = useState(false);
   const [welcomeBackDismissed, setWelcomeBackDismissed] = useState(false);
-  const [showStatsAnalysis, setShowStatsAnalysis] = useState(false);
   const [creatureName, setCreatureName] = useState<string | null>(null);
   const [hatchDialogOpen, setHatchDialogOpen] = useState(false);
-  const [companionChatOpen, setCompanionChatOpen] = useState(false);
-  const [inlineEvolutionReplay, setInlineEvolutionReplay] = useState<InlineEvolutionReplayState | null>(null);
-  const [wellbeingPlayback, setWellbeingPlayback] = useState<WellbeingPlayback | null>(null);
-  const [restingVideoScene, setRestingVideoScene] = useState<{ companionId: string; sourceImageUrl: string; url: string } | null>(null);
-  const closeWellbeingPlayback = useCallback(() => setWellbeingPlayback(null), []);
-  const [isReplayLoading, setIsReplayLoading] = useState(false);
-  const replayRequestInFlight = useRef(false);
   const isDesktop = layoutMode === "desktop";
   const { profile, signals } = useMotionProfile();
+  const { isTabActive } = useMainTabVisibility();
   const { activeEvent } = useCompanionMotionSafe();
   const prefersReducedMotion = profile === "reduced" || signals.prefersReducedMotion;
+  const [portraitInView, setPortraitInView] = useState(true);
+  const portraitObserver = useRef<IntersectionObserver | null>(null);
+  const observePortrait = useCallback((node: HTMLDivElement | null) => {
+    portraitObserver.current?.disconnect();
+    portraitObserver.current = null;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    portraitObserver.current = new IntersectionObserver(([entry]) => {
+      setPortraitInView(entry.isIntersecting);
+    }, { threshold: 0.01 });
+    portraitObserver.current.observe(node);
+  }, []);
+  useEffect(() => () => portraitObserver.current?.disconnect(), []);
   
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const touchStartPoint = useRef<{ x: number; y: number } | null>(null);
@@ -234,7 +244,7 @@ export const CompanionDisplay = memo(({
   const pressStartedAt = useRef<number | null>(null);
   const longPressTriggered = useRef(false);
   const previousImageUrl = useRef<string | null>(null);
-  const inlineReplayPosterUrlRef = useRef(COMPANION_PLACEHOLDER);
+  const portraitImageRef = useRef<HTMLImageElement>(null);
   const wasVisible = useRef(isVisible);
   const matchingPendingEvolutionReveal = useMemo(
     () => (
@@ -272,14 +282,19 @@ export const CompanionDisplay = memo(({
       progressToNext,
     ],
   );
+  const sceneMotionActive = isVisible && isTabActive && portraitInView && imageLoaded && !imageError
+    && !signals.isBackgrounded && !signals.isLowPowerMode && !prefersReducedMotion
+    && Boolean(displayCompanion && displayCompanion.current_stage > 0);
+  // The habitat is independent of portrait loading or a failed egg image.
+  const eggMotionActive = isVisible && isTabActive && portraitInView
+    && !signals.isBackgrounded && !signals.isLowPowerMode && !prefersReducedMotion
+    && displayCompanion?.current_stage === 0;
   const companionInteractions = useCompanionInteractions({
     companionId: displayCompanion?.id,
     currentStage: displayCompanion?.current_stage ?? 0,
     prefersReducedMotion,
+    active: sceneMotionActive,
   });
-  useEffect(() => {
-    setWellbeingPlayback(null);
-  }, [displayCompanion?.id, displayCompanion?.current_image_url, displayCompanion?.current_stage, isVisible, signals.isBackgrounded, inlineEvolutionReplay, isPendingRevealDisplay]);
   const displayRequiresHatchSelection = Boolean(
     displayCompanion
     && displayCompanion.current_stage === 0
@@ -287,53 +302,27 @@ export const CompanionDisplay = memo(({
     && !isAiGeneratedCompanion(displayCompanion)
     && !hasCompanionStoredVisual(displayCompanion),
   );
-  const {
-    data: currentEvolutionReplay,
-    refetch: refetchCurrentEvolutionReplay,
-  } = useCompanionCurrentEvolutionReplay({
-    companion: displayCompanion,
-    enabled: Boolean(displayCompanion),
+
+
+  const { deferred: evolutionDeferred, setDeferred: setEvolutionDeferred } = useCompanionEvolutionPreference(companion?.user_id, companion?.id);
+  const hideEvolutionOffer = evolutionDeferred && !isPendingRevealDisplay && (displayCompanion?.current_stage ?? 0) > 0;
+
+  const evolutionAvailability = useCompanionEvolutionAvailability({
+    userId: companion?.user_id,
+    companionId: companion?.id,
+    claimedStage: companion?.current_stage,
+    enabled: Boolean(
+      companion && displayCanEvolve && !isPendingRevealDisplay
+      && !displayRequiresHatchSelection && !hideEvolutionOffer,
+    ),
   });
+  const isEvolutionUnavailable = evolutionAvailability.status !== "available";
+  const cinemaStatus = useCompanionCinemaStatus(companion?.user_id,companion?.id,
+    matchingPendingEvolutionReveal?.newStage ?? getNextVisualStageBoundaryLevel(companion?.current_stage ?? 0),
+    isVisible && !signals.isBackgrounded && (displayCanEvolve || isPendingRevealDisplay || isEvolutionBusy));
+  const cinemaStopped = cinemaStatus.data === 'failed' || cinemaStatus.data === 'cancelled';
 
-  const openCompanionChat = useCallback(() => {
-    setCompanionChatOpen(true);
-  }, []);
 
-  const finishInlineEvolutionReplay = useCallback(() => {
-    setInlineEvolutionReplay(null);
-  }, []);
-
-  const handleReplayEvolution = useCallback(async () => {
-    if (!displayCompanion || inlineEvolutionReplay || replayRequestInFlight.current) return;
-    replayRequestInFlight.current = true;
-    setIsReplayLoading(true);
-    try {
-      const result = currentEvolutionReplay
-        ? { data: currentEvolutionReplay, error: null }
-        : await refetchCurrentEvolutionReplay();
-      if (result.error) throw result.error;
-      const replay = result.data;
-      if (replay?.videoUrl) {
-        setInlineEvolutionReplay({
-          videoUrl: replay.videoUrl,
-          posterUrl: replay.imageUrl ?? inlineReplayPosterUrlRef.current,
-          stage: replay.stage,
-        });
-        return;
-      }
-      toast.info("No evolution replay is available yet.");
-    } catch {
-      toast.info("Couldn't load your animation. Check your connection and try again.");
-    } finally {
-      replayRequestInFlight.current = false;
-      setIsReplayLoading(false);
-    }
-  }, [
-    currentEvolutionReplay,
-    displayCompanion,
-    inlineEvolutionReplay,
-    refetchCurrentEvolutionReplay,
-  ]);
 
   const getPressPoint = useCallback((
     event: ReactMouseEvent<HTMLButtonElement> | ReactTouchEvent<HTMLButtonElement>,
@@ -349,7 +338,7 @@ export const CompanionDisplay = memo(({
   const handlePressStart = useCallback((
     event: ReactMouseEvent<HTMLButtonElement> | ReactTouchEvent<HTMLButtonElement>,
   ) => {
-    if (!displayCompanion || inlineEvolutionReplay) return;
+    if (!displayCompanion) return;
 
     const point = getPressPoint(event);
     touchStartPoint.current = point;
@@ -362,7 +351,7 @@ export const CompanionDisplay = memo(({
       longPressTriggered.current = true;
       companionInteractions.interact("hold");
     }, LONG_PRESS_DURATION_MS);
-  }, [companionInteractions, displayCompanion, getPressPoint, inlineEvolutionReplay]);
+  }, [companionInteractions, displayCompanion, getPressPoint]);
 
   const handlePressEnd = useCallback((
     event: ReactMouseEvent<HTMLButtonElement> | ReactTouchEvent<HTMLButtonElement>,
@@ -555,29 +544,52 @@ export const CompanionDisplay = memo(({
     ? normalDisplayImageUrl
     : expressiveImageUrl;
 
-  const effectiveImageUrl = displayImageUrl || COMPANION_PLACEHOLDER;
+  const usesEggPedestal = displayCompanion?.current_stage === 0;
+  const { clip: remoteForegroundClip, isResolving: resolvingAnimationPackage } = useCompanionAnimationPackageState(displayCompanion,
+    isVisible && !signals.isBackgrounded);
+  const bundledForegroundClip = getCompanionForegroundClip(displayCompanion?.current_image_url, displayCompanion?.current_stage);
+  // Choose one scene before showing it. Otherwise cached opaque movies can win
+  // the first paint and then jump to a different habitat when the alpha pack arrives.
+  const waitingForAnimationChoice = !usesEggPedestal && !bundledForegroundClip && resolvingAnimationPackage;
+  const mediaMotionActive = sceneMotionActive && !waitingForAnimationChoice;
+  const localHabitatPortrait = displayCompanion ? getHabitatVideoPortrait(displayCompanion, displayImageUrl) : null;
+  const habitatPortrait = remoteForegroundClip?.poster ?? bundledForegroundClip?.poster ?? localHabitatPortrait;
+  const usesHabitatVideo = Boolean(!usesEggPedestal
+    && habitatPortrait && habitatPortrait !== failedHabitatPortrait);
+  const habitatVideoSrc = !usesEggPedestal
+    && (usesHabitatVideo || isCompanionPresetImageSource(displayImageUrl))
+    ? getCompanionHabitatVideoPath(displayCompanion?.core_element, displayCompanion?.current_stage)
+    : null;
+  const effectiveImageUrl = (usesHabitatVideo ? habitatPortrait : displayImageUrl) || COMPANION_PLACEHOLDER;
   const usesPresetPortraitShell = isCompanionPresetImageSource(effectiveImageUrl);
   const usesEggPortraitShell = isCompanionEggImageSource(effectiveImageUrl);
   const usesSceneEggPortraitShell =
     getCompanionEggImageAssetKey(effectiveImageUrl)?.startsWith("companion-eggs/v2/") ?? false;
   const usesGeneratedSceneShell = shouldContainCompanionSceneImage(effectiveImageUrl);
-  const portraitImageFit = usesGeneratedSceneShell
+  const portraitImageFit = usesEggPedestal || usesHabitatVideo || usesGeneratedSceneShell
     ? "contain"
     : (usesPresetPortraitShell || (usesEggPortraitShell && !usesSceneEggPortraitShell))
       ? "portrait"
       : "cover";
-  const portraitFrameAspectRatio = usesGeneratedSceneShell
-    ? portraitSourceAspectRatio ?? DEFAULT_GENERATED_SCENE_ASPECT_RATIO
-    : 1;
-  const portraitFrameStyle: CSSProperties | undefined = usesGeneratedSceneShell
-    ? { aspectRatio: `${portraitFrameAspectRatio}` }
+  // Media dimensions must not resize the visible stage on load. Contain-fit
+  // preserves all of the artwork inside one landscape frame, including when a
+  // remote foreground package becomes available. Bundled Frostwing is unchanged.
+  const usesStableGeneratedFrame = (!localHabitatPortrait || localHabitatPortrait === displayImageUrl) && (
+    usesGeneratedSceneShell || shouldContainCompanionSceneImage(displayImageUrl)
+  );
+  const portraitFrameStyle: CSSProperties | undefined = usesEggPedestal
+    ? { aspectRatio: "4 / 3" }
+    : usesStableGeneratedFrame
+    ? { aspectRatio: `${DEFAULT_GENERATED_SCENE_ASPECT_RATIO}` }
     : undefined;
-  const portraitFrameSizeClass = isDesktop
-    ? (usesGeneratedSceneShell ? "w-72 max-w-full" : "h-72 w-72")
-    : (usesGeneratedSceneShell ? "w-64 max-w-full" : "h-64 w-64");
+  const portraitFrameSizeClass = usesEggPedestal || usesStableGeneratedFrame
+    ? "w-full max-w-full"
+    : usesHabitatVideo
+      ? (isDesktop ? "h-72 w-full" : "h-64 w-full")
+      : isDesktop ? "h-72 w-72" : "h-64 w-64";
   const portraitSceneContentClassName = cn(
     "flex items-center justify-center",
-    usesEggPortraitShell && !usesSceneEggPortraitShell && "p-2.5 sm:p-3",
+    !usesEggPedestal && usesEggPortraitShell && !usesSceneEggPortraitShell && "p-2.5 sm:p-3",
   );
   const effectiveImageFocal = useMemo(() => {
     if (!displayCompanion) return { x: null, y: null };
@@ -592,29 +604,34 @@ export const CompanionDisplay = memo(({
     health.imageFocalY,
   ]);
 
-  // Track image URL changes to reset loading state
-  useEffect(() => {
-    if (previousImageUrl.current === effectiveImageUrl) return;
-    previousImageUrl.current = effectiveImageUrl;
-    setImageLoaded(false);
-    setImageError(false);
-    setPortraitSourceAspectRatio(null);
-  }, [effectiveImageUrl]);
+  // Cached images can finish before a load event reaches React. Check the actual
+  // element before paint and on re-entry so ready artwork never stays hidden.
+  useLayoutEffect(() => {
+    if (previousImageUrl.current !== effectiveImageUrl) {
+      previousImageUrl.current = effectiveImageUrl;
+      setImageLoaded(false);
+      setImageError(false);
+      setPortraitSourceAspectRatio(null);
+    }
+    const image = portraitImageRef.current;
+    if (image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+      setImageLoaded(true);
+      setImageError(false);
+      setPortraitSourceAspectRatio(image.naturalWidth / image.naturalHeight);
+    }
+  }, [effectiveImageUrl, imageKey, isLoading, isVisible, isTabActive]);
 
-  useEffect(() => {
-    inlineReplayPosterUrlRef.current = effectiveImageUrl;
-  }, [effectiveImageUrl]);
 
   useEffect(() => {
     const becameVisible = isVisible && !wasVisible.current;
     wasVisible.current = isVisible;
 
-    if (!becameVisible) return;
+    if (!becameVisible || !imageError) return;
 
     setImageLoaded(false);
     setImageError(false);
     setImageKey((prev) => prev + 1);
-  }, [isVisible]);
+  }, [isVisible, imageError]);
 
   const handlePortraitImageLoad = useCallback((event: ReactSyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight } = event.currentTarget;
@@ -706,12 +723,11 @@ export const CompanionDisplay = memo(({
   if (!companion || !displayCompanion) return null;
 
   const visualStageLabel = getVisualStageLabelForLevel(displayCompanion.current_stage);
-  const visualStageDisplay = getVisualStageDisplay(displayCompanion.current_stage);
   const earnedLevel = isPreHatchDisplay
     ? displayCompanion.current_stage
-    : resolveProgressionLevelFromXp(displayCompanion.current_xp);
+    : resolveProgressionLevelFromXp(displayCompanion.current_xp, displayCompanion);
   const evolutionReadinessLevel = isPreHatchDisplay
-    ? resolveProgressionLevelFromXp(displayCompanion.current_xp)
+    ? resolveProgressionLevelFromXp(displayCompanion.current_xp, displayCompanion)
     : earnedLevel;
   const currentLevelLabel = getProgressionLevelLabel(earnedLevel);
   const colorName = getColorName(displayCompanion.favorite_color);
@@ -719,12 +735,15 @@ export const CompanionDisplay = memo(({
   const nextLevelLabel = getProgressionLevelLabel(nextProgressLevel);
   const safeNextEvolutionXP =
     displayNextEvolutionXP
-    ?? getNextProgressionLevelXp(earnedLevel)
+    ?? getNextProgressionLevelXp(earnedLevel, displayCompanion)
     ?? displayCompanion.current_xp;
-  const levelProgressToNext = getProgressPercentToNextLevel(earnedLevel, displayCompanion.current_xp);
+  const levelProgressToNext = getProgressPercentToNextLevel(earnedLevel, displayCompanion.current_xp, displayCompanion);
   const displayedProgressValue = displayCanEvolve ? 100 : levelProgressToNext;
   const isMaxStage = earnedLevel >= MAX_COMPANION_STAGE;
   const isStageZeroEgg = displayCompanion.current_stage === 0;
+  // Real articulated frames only. Never substitute whole-image stretching for an action.
+  const foregroundClip = usesHabitatVideo
+    ? remoteForegroundClip ?? bundledForegroundClip : null;
   const readyVisualBoundaryLevel = getNextUnclaimedVisualStageBoundaryLevel(
     displayCompanion.current_stage,
     evolutionReadinessLevel,
@@ -748,7 +767,7 @@ export const CompanionDisplay = memo(({
   const isPendingRevealReady = matchingPendingEvolutionReveal?.status === "ready";
   const isPendingRevealPreparing = isPendingRevealDisplay && !isPendingRevealReady;
 
-  const handleEvolvePress = () => {
+  const handleEvolvePress = (confirmed=false) => {
     if (matchingPendingEvolutionReveal?.status === "ready") {
       window.dispatchEvent(
         new CustomEvent<CompanionEvolutionRevealRequestedDetail>(
@@ -773,6 +792,9 @@ export const CompanionDisplay = memo(({
       return;
     }
 
+    if (!displayCanEvolve || isEvolutionUnavailable || isEvolutionBusy) return;
+    if(!isStageZeroEgg&&!confirmed){setGrowthChoiceOpen(true);return;}
+    setGrowthChoiceOpen(false);
     triggerManualEvolution(
       isStageZeroEgg
         ? {
@@ -803,7 +825,7 @@ export const CompanionDisplay = memo(({
       <Card
         data-testid="companion-outer-shell"
         className={cn(
-          "relative overflow-hidden border transition-all duration-500 animate-scale-in",
+          "relative overflow-hidden border transition-colors duration-500",
           outerShellCardClassName,
         )}
         style={{ borderColor: companionPalette.chipBorder }}
@@ -852,15 +874,17 @@ export const CompanionDisplay = memo(({
                     backgroundImage: `linear-gradient(90deg, ${companionPalette.accentText}, ${companionPalette.badgeText}, ${companionPalette.accentText})`,
                   }}
                 >
-                  {visualStageDisplay}
+                  {visualStageLabel}
                 </h2>
                 <AttributeTooltip title="Progression" description="Your companion's current visual stage." />
               </div>
               <p className="text-sm text-muted-foreground font-medium">
                 {isMaxStage
                   ? "Maximum level reached"
+                  : hideEvolutionOffer
+                    ? `${displayCompanion.current_xp} XP · Growing in your current form`
                   : displayCanEvolve && readyEvolutionCopy
-                    ? readyEvolutionCopy
+                    ? isEvolutionUnavailable ? "New form earned · waiting for evolution availability" : readyEvolutionCopy
                     : nextVisualStageBoundaryLevel === null || !nextVisualStageLabel
                       ? `Final form • ${visualStageLabel}`
                       : `Next form at Level ${nextVisualStageBoundaryLevel} • ${nextVisualStageLabel}`}
@@ -894,8 +918,11 @@ export const CompanionDisplay = memo(({
           <div
             className="flex flex-col items-center justify-center py-2 relative group"
           >
-            <div className="relative select-none rounded-2xl">
-              {!imageError && !inlineEvolutionReplay && !wellbeingPlayback ? (
+            <div className={cn(
+              "relative select-none rounded-2xl",
+              (usesEggPedestal || usesHabitatVideo || usesGeneratedSceneShell) && "w-[calc(100%+2rem)] max-w-md",
+            )}>
+              {!imageError ? (
                 <button
                   type="button"
                   className="absolute inset-0 z-20 cursor-pointer touch-pan-y rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary/70"
@@ -926,14 +953,23 @@ export const CompanionDisplay = memo(({
                 )}
                 style={portraitFrameStyle}
                 data-testid="companion-image-shell"
-                data-companion-idle-motion="video"
-                data-companion-frame-mode={usesGeneratedSceneShell ? "generated-scene" : "square"}
+                ref={observePortrait}
+                data-companion-idle-motion={usesHabitatVideo ? "layered" : "video"}
+                data-companion-frame-mode={usesEggPedestal ? "egg-pedestal" : usesHabitatVideo ? "habitat-landscape" : usesGeneratedSceneShell ? "generated-scene" : "square"}
                 data-companion-expression-mood={expressionState.mood}
                 data-companion-expression-variant={expressionState.variant}
                 data-companion-expression-reason={expressionState.reason}
                 data-companion-behavior={companionInteractions.activeBehaviorId ?? "idle"}
               >
-                <CompanionHabitat element={displayCompanion.core_element} stage={displayCompanion.current_stage} />
+                <div className="absolute inset-0" style={{ visibility: waitingForAnimationChoice || (usesStableGeneratedFrame && !imageLoaded) ? "hidden" : "visible" }}>
+                {usesEggPedestal ? <CompanionEggPedestal active={eggMotionActive}/> : habitatVideoSrc ? (
+                  <CompanionHabitatVideo element={displayCompanion.core_element} stage={displayCompanion.current_stage}
+                    src={habitatVideoSrc} active={mediaMotionActive} />
+                ) : !usesGeneratedSceneShell ? (
+                  <CelebrationHabitatBackdrop element={displayCompanion.core_element} stage={displayCompanion.current_stage}
+                    active={mediaMotionActive} />
+                ) : null}
+                </div>
                 <CompanionMotionSurface
                   showEffects={false}
                   variant="companion"
@@ -942,11 +978,11 @@ export const CompanionDisplay = memo(({
                   event={companionMotionEvent}
                   primaryColor={companionPalette.accentText}
                   secondaryColor={companionPalette.badgeText}
-                  className="h-full w-full rounded-2xl"
+                  className="absolute inset-0 h-full w-full rounded-2xl"
                   contentClassName="flex items-center justify-center"
                 >
                   <>
-                    {!imageLoaded && !imageError && (
+                    {(!imageLoaded || waitingForAnimationChoice) && !imageError && (
                       <div
                         className="relative h-full w-full rounded-2xl bg-gradient-to-br from-primary/20 to-accent/20 animate-pulse flex items-center justify-center"
                         role="status"
@@ -984,7 +1020,7 @@ export const CompanionDisplay = memo(({
                       data-testid="companion-primary-image-frame"
                       className={cn(
                         "relative h-full w-full overflow-hidden rounded-2xl",
-                        imageLoaded ? "opacity-100" : "opacity-0 absolute inset-0",
+                        imageLoaded && !waitingForAnimationChoice ? "opacity-100" : "opacity-0 absolute inset-0",
                       )}
                     >
                       <div
@@ -993,8 +1029,10 @@ export const CompanionDisplay = memo(({
                           "h-full w-full origin-bottom",
                           portraitSceneContentClassName,
                         )}
+                        style={{ ...(usesEggPedestal ? eggPedestalPlacement(displayCompanion.core_element, effectiveImageUrl) : {}), opacity: foregroundClip && foregroundPresented ? 0 : 1 }}
                       >
                         <CompanionImage
+                          ref={portraitImageRef}
                           key={imageKey}
                           src={effectiveImageUrl}
                           alt={`${visualStageLabel} companion at level ${earnedLevel}`}
@@ -1008,6 +1046,11 @@ export const CompanionDisplay = memo(({
                           onLoad={handlePortraitImageLoad}
                           onError={() => {
                             setPortraitSourceAspectRatio(null);
+                            if (usesHabitatVideo && habitatPortrait) {
+                              setFailedHabitatPortrait(habitatPortrait);
+                              setImageKey((prev) => prev + 1);
+                              return;
+                            }
                             if (!fallbackToDefaultPortrait && expressiveImageUrl) {
                               setFallbackToDefaultPortrait(true);
                               setImageKey((prev) => prev + 1);
@@ -1016,65 +1059,32 @@ export const CompanionDisplay = memo(({
                             setImageError(true);
                             setImageLoaded(false);
                           }}
-                          loading="lazy"
+                          loading={isVisible && isTabActive ? "eager" : "lazy"}
+                          fetchPriority={isVisible && isTabActive ? "high" : "auto"}
                           decoding="async"
                           draggable={false}
                         />
                       </div>
+                      {foregroundClip && <CompanionForegroundVideo key={foregroundClip.id}
+                        clip={foregroundClip} active={mediaMotionActive}
+                        interactionCount={companionInteractions.interactionCount}
+                        onPresented={setForegroundPresented} />}
                     </div>
                   </>
                 </CompanionMotionSurface>
-                {restingVideoScene?.companionId === displayCompanion.id
-                  && restingVideoScene.sourceImageUrl === displayCompanion.current_image_url && !isPendingRevealDisplay ? (
-                  <img src={restingVideoScene.url} alt="" aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain" />
-                ) : null}
-                {!isStageZeroEgg && !isPendingRevealDisplay && <CompanionIdleVideos
+                {/* A layered habitat has one scene owner. Legacy full-scene clips
+                    contain older scenery and must never cover it, including while
+                    a new hatch's transparent action pack is still being finished.
+                    Keep the current portrait and living habitat until that pack arrives. */}
+                {!waitingForAnimationChoice && !isStageZeroEgg && !foregroundClip && !habitatVideoSrc && <CompanionIdleVideos
                   companionId={displayCompanion.id} stage={displayCompanion.current_stage}
                   sourceImageUrl={displayCompanion.current_image_url ?? ""}
-                  active={isVisible && imageLoaded && !imageError && !signals.isBackgrounded && !prefersReducedMotion
-                    && !inlineEvolutionReplay && !wellbeingPlayback} />}
-                {wellbeingPlayback && isVisible && !signals.isBackgrounded && !inlineEvolutionReplay && !isPendingRevealDisplay
-                  && wellbeingPlayback.sourceImageUrl === displayCompanion.current_image_url ? (
-                  <WellbeingVideoPlayer key={wellbeingPlayback.url} clip={wellbeingPlayback} onClose={closeWellbeingPlayback} />
-                ) : null}
-                {inlineEvolutionReplay ? (
-                  <div
-                    className="absolute inset-0 z-30 overflow-hidden rounded-2xl bg-black shadow-2xl ring-4 ring-primary/30"
-                    data-testid="companion-inline-evolution-replay"
-                  >
-                    <video
-                      src={inlineEvolutionReplay.videoUrl}
-                      poster={inlineEvolutionReplay.posterUrl}
-                      className="h-full w-full rounded-2xl bg-black object-contain"
-                      autoPlay
-                      muted
-                      playsInline
-                      controls
-                      data-testid="companion-inline-evolution-video"
-                      aria-label={`${getVisualStageDisplay(inlineEvolutionReplay.stage)} evolution replay`}
-                      onEnded={finishInlineEvolutionReplay}
-                      onError={() => {
-                        finishInlineEvolutionReplay();
-                        toast.info("Couldn't play your animation. Tap Replay to try again.");
-                      }}
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="absolute right-3 top-3 h-8 rounded-full border-white/20 bg-black/45 px-3 text-xs text-white backdrop-blur-md hover:bg-black/60"
-                      onMouseDown={(event) => event.stopPropagation()}
-                      onTouchStart={(event) => event.stopPropagation()}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        finishInlineEvolutionReplay();
-                      }}
-                    >
-                      Skip
-                    </Button>
-                  </div>
-                ) : null}
+                  active={mediaMotionActive} />}
+                {/* Above opaque scene portraits and idle videos, without covering the face or intercepting touch. */}
+                {!usesEggPedestal && <div className="pointer-events-none absolute inset-0 z-10" data-testid="companion-habitat-atmosphere-layer">
+                  <CelebrationHabitatAtmosphere element={displayCompanion.core_element} stage={displayCompanion.current_stage}
+                    active={mediaMotionActive} />
+                </div>}
               </div>
             </div>
             <CompanionInteractionBubble
@@ -1085,31 +1095,12 @@ export const CompanionDisplay = memo(({
               onAnswer={() => {}}
               onDismiss={companionInteractions.dismissBubble}
             />
-            <div className="mt-1 flex items-center justify-center gap-3 text-xs text-muted-foreground">
-              <span>Tap to connect</span>
-              {displayCompanion.current_stage > 0 && (
-                <button
-                  type="button"
-                  className="min-h-11 rounded px-1 underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
-                  disabled={isReplayLoading || Boolean(inlineEvolutionReplay) || Boolean(wellbeingPlayback)}
-                  onClick={() => void handleReplayEvolution()}
-                  aria-label="Replay latest evolution"
-                >
-                  {isReplayLoading ? "Loading…" : displayCompanion.current_stage < 5 ? "Replay hatch" : "Replay evolution"}
-                </button>
-              )}
-            </div>
             {!isPreHatchDisplay && !isPendingRevealDisplay && displayCompanion.current_stage > 0 ? (
               <CompanionWellbeing
                 companionId={displayCompanion.id}
                 currentStage={displayCompanion.current_stage}
                 sourceImageUrl={displayCompanion.current_image_url ?? ""}
-                isVisible={isVisible && !signals.isBackgrounded && !inlineEvolutionReplay}
-                prefersReducedMotion={prefersReducedMotion}
-                onPlay={(clip) => {
-                  if (clip.sceneImageUrl) setRestingVideoScene({ companionId: displayCompanion.id, sourceImageUrl: clip.sourceImageUrl, url: clip.sceneImageUrl });
-                  setWellbeingPlayback(clip);
-                }}
+                isVisible={isVisible && !signals.isBackgrounded}
               />
             ) : null}
           </div>
@@ -1142,8 +1133,10 @@ export const CompanionDisplay = memo(({
               <p className="text-sm font-medium text-muted-foreground mb-2" id="xp-progress-label">
                 {isMaxStage
                   ? `${currentLevelLabel} maxed`
+                  : hideEvolutionOffer
+                    ? `${displayCompanion.current_xp} XP · Growing in your current form`
                   : displayCanEvolve && readyEvolutionCopy
-                    ? readyEvolutionCopy
+                    ? isEvolutionUnavailable ? "New form earned · waiting for evolution availability" : readyEvolutionCopy
                     : `${displayCompanion.current_xp} / ${safeNextEvolutionXP} XP to ${nextLevelLabel}`}
               </p>
               <Progress 
@@ -1159,17 +1152,40 @@ export const CompanionDisplay = memo(({
             {/* Keep the action with readiness, before Color / Spirit / Element. */}
             <div data-tutorial-avoid="true">
               <AnimatePresence>
-                {displayCanEvolve && (
+                {!hideEvolutionOffer && (cinemaStopped ? (
+                  <div role="status" className="mt-4 space-y-3 rounded-2xl border border-amber-200/25 bg-slate-950 p-4 text-center text-slate-100">
+                    <p className="font-semibold">Your companion’s animation couldn’t finish</p>
+                    <p className="text-sm text-slate-300">Your companion and progress are safe. You can keep exploring while the animation service recovers.</p>
+                    <Button variant="outline" disabled={cinemaStatus.isFetching} onClick={()=>void cinemaStatus.refetch()}>{cinemaStatus.isFetching?'Checking…':'Check again'}</Button>
+                  </div>
+                ) : displayCanEvolve && isEvolutionUnavailable ? (
+                  <div className="mt-4 space-y-3 rounded-2xl border border-primary/20 bg-slate-900 p-4 text-slate-100 text-center" role="status" data-testid="evolution-availability-notice">
+                    <p className="text-sm text-slate-300">{evolutionAvailability.message}</p>
+                    {evolutionAvailability.status !== "checking" && (
+                      <Button type="button" variant="outline" className="min-h-11 rounded-xl" disabled={evolutionAvailability.isChecking} onClick={() => void evolutionAvailability.refetch()}>
+                        {evolutionAvailability.isChecking ? "Checking…" : "Check availability"}
+                      </Button>
+                    )}
+                  </div>
+                ) : displayCanEvolve && (
                   <EvolveButton
-                    onEvolve={handleEvolvePress}
+                    onEvolve={() => handleEvolvePress()}
                     isEvolving={isEvolutionBusy || isPendingRevealPreparing}
                     revealReady={isPendingRevealReady}
                     actionLabel={isPendingRevealReady ? "REVEAL" : isStageZeroEgg ? "HATCH" : "EVOLVE"}
                     loadingLabel={isPendingRevealDisplay ? "PREPARING..." : isStageZeroEgg ? "HATCHING..." : "EVOLVING..."}
-                    durationLabel={isPendingRevealDisplay ? "Rendering the reveal video. This can take a few minutes." : undefined}
+                    durationLabel={isStageZeroEgg ? COMPANION_HATCH_WAIT_MESSAGE : COMPANION_EVOLUTION_WAIT_MESSAGE}
                   />
-                )}
+                ))}
               </AnimatePresence>
+              {!hideEvolutionOffer && displayCanEvolve && !isStageZeroEgg && !isPendingRevealDisplay && !isEvolutionBusy && (
+                <div className="mt-2 text-center">
+                  <Button type="button" variant="ghost" className="min-h-11" onClick={() => {
+                    setEvolutionDeferred(true);
+                    toast.info("Keeping your current form", { description: "You can show evolution again in Settings → Preferences → Companion evolution. Your XP keeps growing." });
+                  }}>Not now</Button>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-3 pt-2">
@@ -1196,10 +1212,10 @@ export const CompanionDisplay = memo(({
               size="sm"
               data-testid="companion-stats-analysis-trigger"
               className="mt-3 w-full border-primary/20 bg-primary/5 text-foreground hover:bg-primary/10"
-              onClick={() => setShowStatsAnalysis(true)}
+              onClick={() => setStatsAnalysisOpen(true)}
             >
               <Sparkles className="h-4 w-4 text-primary" />
-              Analyze My Stats
+              Analyze my stats
             </Button>
           </div>
 
@@ -1213,16 +1229,15 @@ export const CompanionDisplay = memo(({
             )}
           </div>
 
-          <CompanionDialogue
-            className="mt-2"
-            companionName={displayedCreatureName}
-            companionOverride={displayCompanion}
-            progressToNextOverride={displayProgressToNext}
-            canEvolveOverride={displayCanEvolve}
-          />
 
         </div>
       </Card>
+
+      {statsAnalysisOpen && (
+        <Suspense fallback={<div role="status" className="p-4 text-center">Opening your stats…</div>}>
+          <LazyCompanionStatAnalysisSurface open={statsAnalysisOpen} onOpenChange={setStatsAnalysisOpen} layoutMode={layoutMode} />
+        </Suspense>
+      )}
 
       {/* Welcome Back Modal */}
       {showWelcomeBack ? (
@@ -1237,26 +1252,17 @@ export const CompanionDisplay = memo(({
         </Suspense>
       ) : null}
 
-      {showStatsAnalysis ? (
-        <Suspense fallback={null}>
-          <LazyCompanionStatAnalysisSurface
-            open
-            onOpenChange={setShowStatsAnalysis}
-            layoutMode={layoutMode}
-          />
-        </Suspense>
-      ) : null}
 
-      {companionChatOpen ? (
-        <Suspense fallback={null}>
-          <LazyCompanionChatModal
-            open
-            onOpenChange={setCompanionChatOpen}
-            layoutMode={layoutMode}
-          />
-        </Suspense>
-      ) : null}
 
+
+      <Dialog open={growthChoiceOpen} onOpenChange={open=>{if(!growthChoiceSaving)setGrowthChoiceOpen(open);}}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto"><DialogHeader><DialogTitle>Your earned evolution</DialogTitle><DialogDescription>Continue to your next physical form. Story direction is optional and changes future Episode art, not the form you have earned.</DialogDescription></DialogHeader>
+          {growthChoiceOpen&&<CompanionGrowthPaths onSavingChange={setGrowthChoiceSaving}/>}
+          <p className="text-sm text-muted-foreground">If no story directions are ready yet, you can still evolve now and explore your story later.</p>
+          <Button disabled={growthChoiceSaving||isEvolutionBusy||isEvolutionUnavailable||!displayCanEvolve} onClick={()=>handleEvolvePress(true)}>Continue evolution</Button>
+          <Button variant="ghost" disabled={growthChoiceSaving} onClick={()=>setGrowthChoiceOpen(false)}>Keep my current form for now</Button>
+        </DialogContent>
+      </Dialog>
       <Dialog open={hatchDialogOpen} onOpenChange={setHatchDialogOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>

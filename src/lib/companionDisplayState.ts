@@ -1,3 +1,4 @@
+import { wasEvolutionPresentedLocally } from "@/lib/evolutionPresentation";
 import {
   getProgressionThreshold,
   resolveProgressionLevelFromXp,
@@ -55,16 +56,6 @@ const buildPreHatchCompanionSnapshot = (companion: Companion): Companion => {
   };
 };
 
-const buildPendingRevealCompanionSnapshot = (
-  companion: Companion,
-  pendingEvolutionReveal: PendingEvolutionReveal,
-): Companion => ({
-  ...companion,
-  current_stage: pendingEvolutionReveal.previousStage,
-  current_image_url: pendingEvolutionReveal.previousImageUrl,
-  cached_creature_name: null,
-});
-
 export const deriveCompanionDisplayState = ({
   companion,
   nextEvolutionXP,
@@ -73,32 +64,35 @@ export const deriveCompanionDisplayState = ({
   forcePreHatchDisplay = false,
   pendingEvolutionReveal = null,
 }: CompanionDisplayStateInput): CompanionDisplayState => {
+  pendingEvolutionReveal = pendingEvolutionReveal ?? companion?.pending_reveal ?? null;
+  if (companion && pendingEvolutionReveal?.evolutionId &&
+    wasEvolutionPresentedLocally(companion.user_id, pendingEvolutionReveal.evolutionId)) pendingEvolutionReveal = null;
   if (
     companion &&
     pendingEvolutionReveal &&
     pendingEvolutionReveal.companionId === companion.id &&
     pendingEvolutionReveal.newStage === companion.current_stage
   ) {
-    const displayCompanion = buildPendingRevealCompanionSnapshot(companion, pendingEvolutionReveal);
-    const displayNextEvolutionXP =
-      getProgressionThreshold(pendingEvolutionReveal.newStage) ?? nextEvolutionXP ?? 0;
-    const currentStageThreshold = getProgressionThreshold(pendingEvolutionReveal.previousStage) ?? 0;
-    const stageProgressRange = Math.max(displayNextEvolutionXP - currentStageThreshold, 1);
-    const displayProgressToNext = clampPercent(
-      ((Math.max(displayCompanion.current_xp, 0) - currentStageThreshold) / stageProgressRange) * 100,
-    );
-
+    const previous = pendingEvolutionReveal.previousStage === STAGE_ZERO
+      ? buildPreHatchCompanionSnapshot(companion)
+      : { ...companion, current_stage: pendingEvolutionReveal.previousStage,
+          current_image_url: pendingEvolutionReveal.previousImageUrl,
+          current_image_focal_x: null, current_image_focal_y: null, cached_creature_name: null };
     return {
-      displayCompanion,
-      displayNextEvolutionXP,
-      displayProgressToNext,
+      displayCompanion: { ...previous, launcher_image_url: null, launcher_image_source_url: null,
+        launcher_image_focal_x: null, launcher_image_focal_y: null,
+        dormant_image_url: null, neglected_image_url: null },
+      displayNextEvolutionXP: nextEvolutionXP ?? 0,
+      displayProgressToNext: progressToNext,
       displayCanEvolve: true,
-      isPreHatchDisplay: pendingEvolutionReveal.previousStage === STAGE_ZERO,
+      isPreHatchDisplay: previous.current_stage === STAGE_ZERO,
       isPendingRevealDisplay: true,
     };
   }
 
-  if (!companion || !forcePreHatchDisplay) {
+  // An old tutorial checkpoint must never turn an already-hatched companion
+  // back into an egg. The egg belongs only to an actual stage-zero record.
+  if (!companion || !forcePreHatchDisplay || companion.current_stage > STAGE_ZERO) {
     return {
       displayCompanion: companion ?? null,
       displayNextEvolutionXP: nextEvolutionXP ?? 0,
@@ -119,7 +113,7 @@ export const deriveCompanionDisplayState = ({
     displayCompanion,
     displayNextEvolutionXP: LEVEL_ONE_THRESHOLD,
     displayProgressToNext,
-    displayCanEvolve: resolveProgressionLevelFromXp(displayCompanion.current_xp) > STAGE_ZERO,
+    displayCanEvolve: resolveProgressionLevelFromXp(displayCompanion.current_xp, displayCompanion) > STAGE_ZERO,
     isPreHatchDisplay: true,
     isPendingRevealDisplay: false,
   };

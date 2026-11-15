@@ -271,6 +271,12 @@ function customerInfoToTransaction(
   };
 }
 
+function hasUnexpiredSubscription(customerInfo: CustomerInfo | null): boolean {
+  const transaction = customerInfoToTransaction(customerInfo);
+  const expiration = transaction?.expirationDate && Date.parse(transaction.expirationDate);
+  return Boolean(expiration && expiration > Date.now());
+}
+
 function activeSubscriptionToTransaction(
   customerInfo: CustomerInfo | null,
   transaction?: PurchasesStoreTransaction | null,
@@ -338,16 +344,23 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
   const [productsLoading, setProductsLoading] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [customerInfo, setCustomerInfo] = useState<CustomerInfo | null>(null);
+  const [customerInfoUserId, setCustomerInfoUserId] = useState<string | null>(null);
   const [currentEntitlement, setCurrentEntitlement] = useState<StoreKitTransaction | null>(null);
   const [offerings, setOfferings] = useState<PurchasesOfferings | null>(null);
   const [entitlementLoading, setEntitlementLoading] = useState(false);
   const [entitlementError, setEntitlementError] = useState(false);
   const [isConfigured, setIsConfigured] = useState(false);
   const configuredAppUserIdRef = useRef<string | null>(null);
+  const currentAppUserIdRef = useRef(user?.id);
+  currentAppUserIdRef.current = user?.id;
   const configurationPromiseRef = useRef<Promise<void> | null>(null);
+  const configurationUserIdRef = useRef<string | null>(null);
   const entitlementBootstrapUserIdRef = useRef<string | null>(null);
   const entitlementSyncAttemptUserIdRef = useRef<string | null>(null);
-  const purchaseRecoveryPromiseRef = useRef<Promise<StoreKitTransaction | null> | null>(null);
+  const purchaseRecoveryPromiseRef = useRef<{
+    userId: string | undefined;
+    promise: Promise<StoreKitTransaction | null>;
+  } | null>(null);
   const activeEntitlementRefreshesRef = useRef(0);
   const packagesRef = useRef<PurchasesPackage[]>([]);
   const storeProductsRef = useRef<Map<string, PurchasesStoreProduct>>(new Map());
@@ -356,9 +369,12 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     nextCustomerInfo: CustomerInfo | null,
     transaction?: PurchasesStoreTransaction | null,
   ) => {
+    // Results and SDK listeners can arrive after sign-out/account switching.
+    if (currentAppUserIdRef.current !== user?.id) return;
+    setCustomerInfoUserId(user?.id ?? null);
     setCustomerInfo(nextCustomerInfo);
     setCurrentEntitlement(customerInfoToTransaction(nextCustomerInfo, transaction));
-  }, []);
+  }, [user?.id]);
 
   const ensureConfigured = useCallback(async () => {
     if (!isAvailable || status !== "authenticated" || !user?.id) {
@@ -370,8 +386,17 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     }
 
     if (configurationPromiseRef.current) {
-      await configurationPromiseRef.current;
-      return configuredAppUserIdRef.current === user.id;
+      const configuringUserId = configurationUserIdRef.current;
+      try {
+        await configurationPromiseRef.current;
+      } catch (error) {
+        if (configuringUserId === user.id || currentAppUserIdRef.current !== user.id) throw error;
+        // Failure configuring a departed account must not strand the new one.
+      }
+      if (currentAppUserIdRef.current !== user.id) return false;
+      if (configuredAppUserIdRef.current === user.id) return true;
+      // An old account's configuration finished while this account was waiting.
+      // Continue below to log in the current user rather than abandoning bootstrap.
     }
 
     const appUserId = user.id;
@@ -409,36 +434,58 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     })();
 
     configurationPromiseRef.current = configurationPromise;
+    configurationUserIdRef.current = appUserId;
     try {
       await configurationPromise;
+      if (currentAppUserIdRef.current !== appUserId) return false;
       setIsConfigured(true);
       setEntitlementError(false);
       return true;
     } catch (error) {
-      setIsConfigured(false);
-      setEntitlementError(true);
+      if (currentAppUserIdRef.current === appUserId) {
+        setIsConfigured(false);
+        setEntitlementError(true);
+      }
       console.error("[RevenueCat] Configuration failed:", revenueCatErrorMessage(error));
       throw error;
     } finally {
       if (configurationPromiseRef.current === configurationPromise) {
         configurationPromiseRef.current = null;
+        configurationUserIdRef.current = null;
       }
     }
   }, [isAvailable, isConfigured, status, user?.id]);
 
-  const fetchCustomerInfo = useCallback(async () => {
+  const fetchCustomerInfo = useCallback(async (forceRefresh = false) => {
+    if (currentAppUserIdRef.current !== user?.id) {
+      throw new Error("The signed-in account changed during subscription refresh.");
+    }
     const { Purchases } = await loadRevenueCat();
     const { customerInfo: nextCustomerInfo } = await withTimeout(
-      () => Purchases.getCustomerInfo(),
+      async () => {
+        if (forceRefresh) await Purchases.invalidateCustomerInfoCache();
+        let result = await Purchases.getCustomerInfo();
+        // getCustomerInfo may return the persisted five-minute SDK cache even
+        // after an accelerated sandbox renewal. Never decide to show checkout
+        // from a cached empty/expired snapshot; fetch once from RevenueCat first.
+        if (!forceRefresh && !hasUnexpiredSubscription(result.customerInfo)) {
+          await Purchases.invalidateCustomerInfoCache();
+          result = await Purchases.getCustomerInfo();
+        }
+        return result;
+      },
       {
         timeoutMs: CUSTOMER_INFO_TIMEOUT_MS,
         operation: "RevenueCat customer info refresh",
         timeoutCode: "REVENUECAT_TIMEOUT",
       },
     );
+    if (currentAppUserIdRef.current !== user?.id) {
+      throw new Error("The signed-in account changed during subscription refresh.");
+    }
     applyCustomerInfo(nextCustomerInfo);
     return nextCustomerInfo;
-  }, [applyCustomerInfo]);
+  }, [applyCustomerInfo, user?.id]);
 
   const refreshProducts = useCallback(async () => {
     if (!isAvailable) return [];
@@ -539,6 +586,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
       const configured = await ensureConfigured();
       if (!configured) return;
       const nextCustomerInfo = await fetchCustomerInfo();
+      if (currentAppUserIdRef.current !== user?.id) return;
 
       // A TestFlight/App Store transaction can predate the current RevenueCat
       // app-user mapping. Reconcile StoreKit once per signed-in session when a
@@ -546,7 +594,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
       // restorePurchases) and lets existing subscribers avoid a false paywall.
       if (
         user?.id
-        && !customerInfoToTransaction(nextCustomerInfo)
+        && !hasUnexpiredSubscription(nextCustomerInfo)
         && entitlementSyncAttemptUserIdRef.current !== user.id
       ) {
         entitlementSyncAttemptUserIdRef.current = user.id;
@@ -560,16 +608,16 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
               timeoutCode: "REVENUECAT_TIMEOUT",
             },
           );
-          await fetchCustomerInfo();
+          await fetchCustomerInfo(true);
         } catch (syncError) {
           console.warn("[RevenueCat] Silent existing-purchase sync failed", syncError);
-          setEntitlementError(true);
+          if (currentAppUserIdRef.current === user?.id) setEntitlementError(true);
           return;
         }
       }
-      setEntitlementError(false);
+      if (currentAppUserIdRef.current === user?.id) setEntitlementError(false);
     } catch (error) {
-      setEntitlementError(true);
+      if (currentAppUserIdRef.current === user?.id) setEntitlementError(true);
       console.error("[RevenueCat] Failed to get customer info:", error);
     } finally {
       activeEntitlementRefreshesRef.current -= 1;
@@ -621,7 +669,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
   }, [isAvailable, refreshEntitlement, status, user?.id]);
 
   useEffect(() => {
-    if (!isAvailable || !isConfigured) return;
+    if (!isAvailable || !isConfigured || configuredAppUserIdRef.current !== user?.id) return;
 
     let listenerId: string | null = null;
     let cancelled = false;
@@ -629,6 +677,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     void (async () => {
       const { Purchases } = await loadRevenueCat();
       return Purchases.addCustomerInfoUpdateListener((nextCustomerInfo) => {
+        if (cancelled || currentAppUserIdRef.current !== user?.id || configuredAppUserIdRef.current !== user?.id) return;
         applyCustomerInfo(nextCustomerInfo);
         setEntitlementError(false);
       }).then((id) => {
@@ -651,7 +700,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
         );
       }
     };
-  }, [applyCustomerInfo, isAvailable, isConfigured]);
+  }, [applyCustomerInfo, isAvailable, isConfigured, user?.id]);
 
   useEffect(() => {
     if (!isAvailable || !isConfigured) return;
@@ -670,6 +719,26 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
       void handle?.remove();
     };
   }, [isAvailable, isConfigured, refreshEntitlement, refreshProducts]);
+
+  useEffect(() => {
+    if (!isAvailable || !isConfigured || !currentEntitlement?.expirationDate) return;
+    const remaining = Date.parse(currentEntitlement.expirationDate) - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return;
+
+    // Refresh at renewal while the app remains open, not just on the next launch.
+    // Chunk long waits to stay within the browser's signed 32-bit timer limit.
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const delay = Date.parse(currentEntitlement.expirationDate!) - Date.now();
+      if (delay <= 0) {
+        void refreshEntitlement();
+        return;
+      }
+      timer = setTimeout(schedule, Math.min(delay, 2_147_483_647));
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [currentEntitlement?.expirationDate, isAvailable, isConfigured, refreshEntitlement]);
 
   const purchase = useCallback(async (productId: string): Promise<StoreKitTransaction | null> => {
     if (!isAvailable) return null;
@@ -697,9 +766,10 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     }
 
     applyCustomerInfo(result.customerInfo, result.transaction);
+    if (currentAppUserIdRef.current !== user?.id) return null;
     setEntitlementError(false);
     return purchaseResultToTransaction(result.productIdentifier, result.customerInfo, result.transaction);
-  }, [applyCustomerInfo, ensureConfigured, isAvailable]);
+  }, [applyCustomerInfo, ensureConfigured, isAvailable, user?.id]);
 
   const redeemOfferCode = useCallback(async () => {
     if (!isAvailable) {
@@ -719,7 +789,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     for (const delay of OFFER_CODE_ENTITLEMENT_POLL_DELAYS_MS) {
       if (delay > 0) await wait(delay);
 
-      const nextCustomerInfo = await fetchCustomerInfo();
+      const nextCustomerInfo = await fetchCustomerInfo(true);
       entitlement = customerInfoToTransaction(nextCustomerInfo);
       applyCustomerInfo(nextCustomerInfo);
       if (entitlement) break;
@@ -746,17 +816,19 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
       },
     );
     applyCustomerInfo(restoredCustomerInfo);
+    if (currentAppUserIdRef.current !== user?.id) return null;
     setEntitlementError(false);
     return customerInfoToTransaction(restoredCustomerInfo);
-  }, [applyCustomerInfo, ensureConfigured, isAvailable]);
+  }, [applyCustomerInfo, ensureConfigured, isAvailable, user?.id]);
 
   const recoverPurchasesHandler = useCallback(async (): Promise<StoreKitTransaction | null> => {
     if (!isAvailable) return null;
-    if (purchaseRecoveryPromiseRef.current) {
-      return purchaseRecoveryPromiseRef.current;
+    if (purchaseRecoveryPromiseRef.current && purchaseRecoveryPromiseRef.current.userId === user?.id) {
+      return purchaseRecoveryPromiseRef.current.promise;
     }
 
     const recoveryPromise = (async (): Promise<StoreKitTransaction | null> => {
+      activeEntitlementRefreshesRef.current += 1;
       setEntitlementLoading(true);
       try {
         const configured = await ensureConfigured();
@@ -772,13 +844,14 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
               timeoutCode: "REVENUECAT_TIMEOUT",
             },
           );
-          const syncedCustomerInfo = await fetchCustomerInfo();
+          const syncedCustomerInfo = await fetchCustomerInfo(true);
           const syncedTransaction = customerInfoToTransaction(syncedCustomerInfo);
           if (syncedTransaction) {
             setEntitlementError(false);
             return syncedTransaction;
           }
         } catch (syncError) {
+          if (currentAppUserIdRef.current !== user?.id) return null;
           console.warn("[RevenueCat] Existing purchase sync failed; trying restore purchases", syncError);
         }
 
@@ -791,30 +864,40 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
           },
         );
         applyCustomerInfo(restoredCustomerInfo);
+        if (currentAppUserIdRef.current !== user?.id) return null;
         setEntitlementError(false);
         return customerInfoToTransaction(restoredCustomerInfo);
       } catch (error) {
         console.warn("[RevenueCat] Existing purchase recovery failed", error);
         return null;
       } finally {
-        setEntitlementLoading(false);
+        activeEntitlementRefreshesRef.current -= 1;
+        setEntitlementLoading(activeEntitlementRefreshesRef.current > 0);
       }
     })();
 
-    purchaseRecoveryPromiseRef.current = recoveryPromise;
+    purchaseRecoveryPromiseRef.current = { userId: user?.id, promise: recoveryPromise };
     try {
       return await recoveryPromise;
     } finally {
-      if (purchaseRecoveryPromiseRef.current === recoveryPromise) {
+      if (purchaseRecoveryPromiseRef.current?.promise === recoveryPromise) {
         purchaseRecoveryPromiseRef.current = null;
       }
     }
-  }, [applyCustomerInfo, ensureConfigured, fetchCustomerInfo, isAvailable]);
+  }, [applyCustomerInfo, ensureConfigured, fetchCustomerInfo, isAvailable, user?.id]);
 
   const presentRevenueCatPaywall = useCallback(async (onlyIfNeeded: boolean): Promise<boolean> => {
     if (!isAvailable) return false;
     const configured = await ensureConfigured();
     if (!configured) return false;
+
+    // Both entitlement identifiers (and supported legacy products) are accepted
+    // by the app. The hosted UI only checks one identifier, so check all of them
+    // against fresh customer information before opening another purchase sheet.
+    if (onlyIfNeeded) {
+      const latestCustomerInfo = await fetchCustomerInfo(true);
+      if (hasUnexpiredSubscription(latestCustomerInfo)) return false;
+    }
 
     const { RevenueCatUI } = await loadRevenueCatUI();
     const paywallResult = onlyIfNeeded
@@ -833,7 +916,7 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     }
 
     return false;
-  }, [ensureConfigured, isAvailable, refreshEntitlement]);
+  }, [ensureConfigured, fetchCustomerInfo, isAvailable, refreshEntitlement]);
 
   const manageSubscriptionsHandler = useCallback(async () => {
     if (!isAvailable) return;
@@ -844,21 +927,26 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     await refreshEntitlement();
   }, [ensureConfigured, isAvailable, refreshEntitlement]);
 
-  const activeEntitlement = activeCosmiqProEntitlement(customerInfo);
-  const activePlan = resolvePlanFromProductId(currentEntitlement?.productId);
-  const isPro = Boolean(activeEntitlement?.isActive || currentEntitlement);
-  const expirationDate = currentEntitlement?.expirationDate
-    ? new Date(currentEntitlement.expirationDate)
+  const ownedCustomerInfo = customerInfoUserId === user?.id ? customerInfo : null;
+  const ownedEntitlement = customerInfoUserId === user?.id ? currentEntitlement : null;
+  const activeEntitlement = activeCosmiqProEntitlement(ownedCustomerInfo);
+  const activePlan = resolvePlanFromProductId(ownedEntitlement?.productId);
+  const isPro = Boolean(activeEntitlement?.isActive || ownedEntitlement);
+  const expirationDate = ownedEntitlement?.expirationDate
+    ? new Date(ownedEntitlement.expirationDate)
     : null;
 
   const value = useMemo<StoreKitContextValue>(() => ({
     isAvailable,
-    isLoading: entitlementLoading,
+    isLoading: entitlementLoading || Boolean(
+      isAvailable && status === "authenticated" && user?.id &&
+      entitlementBootstrapUserIdRef.current !== user.id
+    ),
     products,
     productsLoading,
     productsError,
-    currentEntitlement,
-    customerInfo,
+    currentEntitlement: ownedEntitlement,
+    customerInfo: ownedCustomerInfo,
     offerings,
     entitlementError,
     isPro,
@@ -876,8 +964,8 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     refreshProducts,
   }), [
     activePlan,
-    currentEntitlement,
-    customerInfo,
+    ownedEntitlement,
+    ownedCustomerInfo,
     entitlementError,
     entitlementLoading,
     expirationDate,
@@ -895,6 +983,8 @@ export const StoreKitProvider = ({ children }: { children: ReactNode }) => {
     refreshEntitlement,
     refreshProducts,
     restorePurchasesHandler,
+    status,
+    user?.id,
   ]);
 
   return <StoreKitContext.Provider value={value}>{children}</StoreKitContext.Provider>;

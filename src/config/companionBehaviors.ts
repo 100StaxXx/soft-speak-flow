@@ -76,16 +76,72 @@ const STAGE_SIGNATURES: Record<ProgressionTier, CompanionBehaviorId> = {
   ascended: "ascended_phase",
 };
 
-const STAGE_TAP_LINES: Record<ProgressionTier, readonly string[]> = {
-  egg: ["Something inside answers with a tiny pulse.", "The shell feels warm beneath your touch."],
-  hatchling: ["There you are! What are we doing next?", "I was hoping you would stop by."],
-  initiate: ["Want to practice something together?", "I can feel us getting stronger."],
-  awakened: ["Our energy feels different today—in a good way.", "I think we are ready for something new."],
-  guardian: ["I am here. What should we protect today?", "You keep moving; I will hold the line."],
-  champion: ["Point me toward the next challenge.", "That momentum looks good on us."],
-  mythic: ["The stars are listening. What shall we tell them?", "Our story has real gravity now."],
-  ascended: ["Even at the edge of the cosmos, I recognize your touch.", "We have come far. I still choose the next step with you."],
-};
+// Shared by every hatched form; no species-specific anatomy or stage assumptions.
+export const COMPANION_ENCOURAGING_TAP_LINES = [
+  "One small step still moves our story forward.",
+  "You don't have to do it all today.",
+  "I'm cheering for you. Quietly, if you prefer.",
+  "Starting again counts as starting.",
+  "We can take the next step together.",
+  "A little progress is still worth celebrating.",
+  "You can be brave and nervous at the same time.",
+  "Rest belongs in the adventure, too.",
+  "Your pace is allowed to be your own.",
+  "One thing at a time. We've got room to grow.",
+  "You don't need a perfect day to make a good choice.",
+  "Look at you, showing up for yourself.",
+  "Hard days don't erase your progress.",
+  "Let's make the next step a little smaller.",
+  "You can change the plan and keep the dream.",
+  "There's room in this story for a fresh start.",
+  "Be as kind to yourself as you are to me.",
+  "I'm glad you're here, just as you are.",
+  "Small wins deserve a little celebration.",
+  "You can ask for help along the way.",
+  "Trying something new takes courage.",
+  "Take a breath. The next step can wait a moment.",
+  "You bring something to this world that only you can.",
+  "It's okay to learn as you go.",
+  "Whatever today holds, let's meet it gently.",
+] as const;
+
+export const COMPANION_PLAYFUL_TAP_LINES = [
+  "...",
+  "That was my very mysterious face.",
+  "I had a thought. It wandered off.",
+  "Is this a quest, or are we getting snacks?",
+  "I have no pockets. This is a design flaw.",
+  "I was guarding this exact spot. You're welcome.",
+  "My schedule is full. Mostly of standing here.",
+  "I would offer advice, but I just argued with a pebble.",
+  "A dramatic entrance counts as cardio, right?",
+  "The prophecy was vague about snack breaks.",
+  "I blinked first. You win this round.",
+  "Please hold. My wisdom is buffering.",
+  "I found a shortcut. It was the long way.",
+  "Nothing suspicious here. Just excellent posture.",
+  "I meant to do that. Whatever that was.",
+  "Today's forecast: a chance of nonsense.",
+  "I tried being mysterious. Mostly I looked confused.",
+  "If anyone asks, this is strategic resting.",
+  "I have a plan. Step one: find the plan.",
+  "You poked the sidekick. The sidekick approves.",
+  "I deserve a tiny hat for this.",
+  "Do clouds know how cool they look?",
+  "I brought moral support. You brought thumbs.",
+  "Plot twist: the treasure was lunch.",
+  "We should name that pebble. It looks important.",
+] as const;
+
+// Alternate encouragement and humor throughout the full 50-caption rotation.
+export const COMPANION_TAP_LINES: readonly string[] = COMPANION_ENCOURAGING_TAP_LINES.flatMap(
+  (line, index) => [line, COMPANION_PLAYFUL_TAP_LINES[index]],
+);
+
+const EGG_TAP_LINES = [
+  "Something inside answers with a tiny pulse.",
+  "The shell feels warm beneath your touch.",
+] as const;
 
 const PET_LINES: Record<ProgressionTier, readonly string[]> = {
   egg: ["A pleased hum resonates through the shell."],
@@ -199,11 +255,15 @@ export const getCompanionAmbientBehavior = ({
   hour: number;
   cycle: number;
 }): CompanionBehaviorId => {
-  if (hour >= 22 || hour < 6) return cycle % 3 === 0 ? "ambient_doze" : "ambient_breathe";
-  if (cycle > 0 && cycle % 4 === 0) return getCompanionStageSignatureBehavior(level);
+  // Make the first action distinguishable from the continuous idle drift.
+  if (hour >= 22 || hour < 6) {
+    if (cycle === 0) return "ambient_stretch";
+    return cycle % 3 === 0 ? "ambient_doze" : cycle % 2 === 0 ? "ambient_stretch" : "ambient_glance";
+  }
+  if (cycle % 4 === 0) return getCompanionStageSignatureBehavior(level);
 
   const ambient: readonly CompanionBehaviorId[] = [
-    "ambient_breathe",
+    "touch_nuzzle",
     "ambient_glance",
     "ambient_stretch",
   ];
@@ -214,10 +274,12 @@ export const getCompanionInteractionMoment = ({
   level,
   gesture,
   interactionCount,
+  tapLineIndex = Math.max(0, interactionCount - 1),
 }: {
   level: number;
   gesture: CompanionGesture;
   interactionCount: number;
+  tapLineIndex?: number;
 }): CompanionInteractionMoment => {
   const tier = getProgressionTier(level);
 
@@ -243,7 +305,9 @@ export const getCompanionInteractionMoment = ({
   ];
   return {
     behaviorId: tapBehaviors[Math.abs(interactionCount) % tapBehaviors.length],
-    message: selectLine(STAGE_TAP_LINES[tier], interactionCount),
+    message: tier === "egg"
+      ? selectLine(EGG_TAP_LINES, interactionCount)
+      : selectLine(COMPANION_TAP_LINES, tapLineIndex),
   };
 };
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, memo, useRef } from "react";
+import { useState, memo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -6,19 +6,10 @@ import { Button } from "@/components/ui/button";
 import { MessageCircle, Send } from "lucide-react";
 import { useMentorPersonality } from "@/hooks/useMentorPersonality";
 
-const ROTATING_QUESTIONS = [
-  "What should I focus on today?",
-  "How can I stay motivated?",
-  "I need a mindset shift",
-  "Give me a pep talk",
-  "Help me overcome self-doubt",
-  "How do I build better habits?",
-  "I'm feeling stuck",
-  "What's my next step?",
-  "Help me start strong today",
-  "Keep me on track",
-  "I need encouragement",
-  "Give me the hard truth",
+const GUIDE_QUESTIONS = [
+  "Help me turn a goal into a small quest",
+  "Help me choose days for a campaign ritual",
+  "I'm overwhelmed. Help me pick one next step",
 ];
 
 const TOUCH_TAP_MAX_MOVEMENT_PX = 12;
@@ -27,15 +18,9 @@ const transparentShellClassName = "bg-transparent backdrop-blur-none shadow-none
 export const MentorQuickChat = memo(() => {
   const navigate = useNavigate();
   const personality = useMentorPersonality();
-  const [currentQuestions, setCurrentQuestions] = useState<string[]>([]);
+
   const [customQuestion, setCustomQuestion] = useState("");
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    // Select 3 random questions on mount
-    const shuffled = [...ROTATING_QUESTIONS].sort(() => Math.random() - 0.5);
-    setCurrentQuestions(shuffled.slice(0, 3));
-  }, []);
 
   const handleQuestionClick = (question: string) => {
     navigate("/mentor-chat", { state: { initialMessage: question } });
@@ -86,7 +71,7 @@ export const MentorQuickChat = memo(() => {
         
         {/* Big rounded pill buttons */}
         <div className="space-y-3">
-          {currentQuestions.map((question, index) => (
+          {GUIDE_QUESTIONS.map((question, index) => (
             <button
               key={index}
               type="button"

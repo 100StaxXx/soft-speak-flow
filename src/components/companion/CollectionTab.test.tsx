@@ -191,13 +191,7 @@ describe("CollectionTab mount persistence", () => {
     });
     expect(mocks.momentsMountCount).toBe(1);
 
-    fireEvent.click(screen.getByRole("tab", { name: /postcards/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId("postcards-count")).toBeInTheDocument();
-    });
-    expect(mocks.postcardsMountCount).toBe(1);
-
-    fireEvent.click(screen.getByRole("tab", { name: /loot/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /keepsakes/i }));
     await waitFor(() => {
       expect(screen.getByTestId("loot-count")).toBeInTheDocument();
     });
@@ -205,31 +199,22 @@ describe("CollectionTab mount persistence", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /badges/i }));
     fireEvent.click(screen.getByRole("tab", { name: /moments/i }));
-    fireEvent.click(screen.getByRole("tab", { name: /postcards/i }));
-    fireEvent.click(screen.getByRole("tab", { name: /loot/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /keepsakes/i }));
 
     expect(mocks.badgesMountCount).toBe(1);
     expect(mocks.momentsMountCount).toBe(1);
-    expect(mocks.postcardsMountCount).toBe(1);
+    expect(mocks.postcardsMountCount).toBe(0);
     expect(mocks.lootMountCount).toBe(1);
   });
 
-  it("preserves section-local state when switching between collection tabs", async () => {
-    render(<CollectionTab />);
-
-    fireEvent.click(screen.getByRole("tab", { name: /postcards/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId("postcards-count")).toHaveTextContent("Postcards count 0");
-    });
-
-    fireEvent.click(screen.getByText("Postcards increment"));
-    expect(screen.getByTestId("postcards-count")).toHaveTextContent("Postcards count 1");
-
-    fireEvent.click(screen.getByRole("tab", { name: /badges/i }));
-    fireEvent.click(screen.getByRole("tab", { name: /postcards/i }));
-
-    expect(screen.getByTestId("postcards-count")).toHaveTextContent("Postcards count 1");
-    expect(mocks.postcardsMountCount).toBe(1);
+  it("keeps removed postcards out of Collection while preserving other panels", () => {
+    render(<CollectionTab/>);
+    expect(screen.queryByRole('tab',{name:/postcards/i})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab',{name:/moments/i}));
+    fireEvent.click(screen.getByText('Moments increment'));
+    fireEvent.click(screen.getByRole('tab',{name:/badges/i}));
+    fireEvent.click(screen.getByRole('tab',{name:/moments/i}));
+    expect(screen.getByTestId('moments-count')).toHaveTextContent('Moments count 1');
   });
 
   it("prewarms moments, postcards, and loot panels on idle after collection tab mounts", async () => {
@@ -247,7 +232,7 @@ describe("CollectionTab mount persistence", () => {
 
       await waitFor(() => {
         expect(mocks.momentsMountCount).toBe(1);
-        expect(mocks.postcardsMountCount).toBe(1);
+        expect(mocks.postcardsMountCount).toBe(0);
         expect(mocks.lootMountCount).toBe(1);
       }, { timeout: 1500 });
     } finally {

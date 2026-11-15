@@ -1,3 +1,5 @@
+import { normalizeRitualSettings, recordRitualSchedule, type RitualSettings } from "@/utils/ritualPlan";
+import { getEffectiveMissionDate } from "@/utils/timezone";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -24,6 +26,7 @@ import {
 } from "@/hooks/habitTaskReconciliation";
 
 interface LocalHabitRow {
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
   id: string;
   user_id: string;
   title: string;
@@ -80,6 +83,7 @@ type DailyTaskWritePayload = Pick<
 };
 
 export interface RitualUpdateInput {
+  settings?: RitualSettings;
   habitId: string;
   title: string;
   description?: string | null;
@@ -170,8 +174,19 @@ export function useRitualUpdate() {
       });
 
       const existingHabit = await getPlannerRecord<LocalHabitRow>("habits", input.habitId);
+      const oldSettings = normalizeRitualSettings(existingHabit?.ritual_settings);
+      const settings = input.settings ?? oldSettings;
+      const scheduleChanged = existingHabit && (
+        existingHabit.frequency !== normalizedSchedule.frequency
+        || JSON.stringify(existingHabit.custom_days ?? []) !== JSON.stringify(normalizedSchedule.custom_days ?? [])
+        || JSON.stringify(existingHabit.custom_month_days ?? []) !== JSON.stringify(normalizedSchedule.custom_month_days ?? [])
+        || oldSettings.paused !== settings.paused
+      );
+      const nextSettings = scheduleChanged ? recordRitualSchedule(existingHabit, normalizedSchedule, getEffectiveMissionDate(), settings) : settings;
       const habitUpdatePayload = {
         title: input.title.trim(),
+        ...(input.settings && oldSettings.paused !== input.settings.paused ? { is_active: !input.settings.paused } : {}),
+        ...(input.settings || scheduleChanged || existingHabit?.ritual_settings ? { ritual_settings: nextSettings } : {}),
         description: input.description?.trim() ? input.description.trim() : null,
         difficulty: input.difficulty,
         frequency: normalizedSchedule.frequency,
@@ -185,6 +200,8 @@ export function useRitualUpdate() {
       };
 
       const nextHabit: LocalHabitRow = {
+        ...existingHabit,
+        ritual_settings: nextSettings,
         id: input.habitId,
         user_id: user.id,
         title: habitUpdatePayload.title,
@@ -198,7 +215,7 @@ export function useRitualUpdate() {
         custom_month_days: habitUpdatePayload.custom_month_days,
         reminder_enabled: habitUpdatePayload.reminder_enabled,
         reminder_minutes_before: habitUpdatePayload.reminder_minutes_before,
-        is_active: existingHabit?.is_active ?? true,
+        is_active: habitUpdatePayload.is_active ?? existingHabit?.is_active ?? true,
         current_streak: existingHabit?.current_streak ?? 0,
         longest_streak: existingHabit?.longest_streak ?? 0,
         created_at: existingHabit?.created_at ?? new Date().toISOString(),
@@ -209,6 +226,7 @@ export function useRitualUpdate() {
 
       const taskTemplate: HabitTaskTemplate = {
         habitId: input.habitId,
+        ritual_settings: nextSettings,
         userId: user.id,
         title: nextHabit.title,
         difficulty: nextHabit.difficulty,

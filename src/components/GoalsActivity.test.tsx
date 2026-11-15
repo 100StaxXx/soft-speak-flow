@@ -35,6 +35,13 @@ describe("Goals activity", () => {
     render(<GoalsActivity />); fireEvent.click(screen.getByRole("button", { name: "Mark quest complete" }));
     expect(mocks.toggle).toHaveBeenCalledWith({ taskId: "inbox-1", completed: true });
   });
+  it("opens an unscheduled inbox draft from the inbox action", () => {
+    render(<GoalsActivity />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a quest" }));
+    expect(mocks.navigate).toHaveBeenCalledWith("/journeys", {
+      state: { journeysCreateQuestRequest: { id: expect.any(String), destination: "inbox" } },
+    });
+  });
   it("keeps the Inbox collapsed when the Goals tab remounts", () => {
     const first = render(<GoalsActivity />);
     fireEvent.click(screen.getByRole("button", { name: /Collapse inbox section/ }));

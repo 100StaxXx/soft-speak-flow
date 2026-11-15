@@ -76,3 +76,20 @@ export const parseScheduledTime = (
   parsed.setHours(parts.hour, parts.minute, 0, 0);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 };
+
+/** Wall-clock range conversion keeps quest storage and calendar sync unchanged. */
+export const getScheduledEndTime = (start: string | null, duration: number | null): string | null => {
+  const parts = getScheduledTimeParts(start);
+  if (!parts || !duration || !Number.isFinite(duration)) return null;
+  const total = (parts.hour * 60 + parts.minute + duration) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+};
+
+/** An end at or before the start is on the following day, like a calendar event. */
+export const getScheduledDuration = (start: string | null, end: string | null): number | null => {
+  const from = getScheduledTimeParts(start);
+  const to = getScheduledTimeParts(end);
+  if (!from || !to) return null;
+  const minutes = (to.hour - from.hour) * 60 + to.minute - from.minute;
+  return minutes > 0 ? minutes : minutes + 1440;
+};

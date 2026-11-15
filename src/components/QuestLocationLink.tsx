@@ -1,6 +1,7 @@
 import type { MouseEvent, TouchEvent } from "react";
 import { ExternalLink, MapPin } from "lucide-react";
 
+import { isNativeIOS } from "@/utils/platformTargets";
 import { cn } from "@/lib/utils";
 import {
   QUEST_MAP_PROVIDERS,
@@ -52,9 +53,12 @@ export function QuestLocationLink({
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground/80">
           <span>{label}</span>
         </div>
-        <p className={cn("text-sm leading-relaxed text-foreground whitespace-pre-line break-words", textClassName)}>
+        <button type="button" aria-label={`Open location: ${normalizedLocation}`}
+          onClick={(event) => { event.stopPropagation(); openQuestLocation(normalizedLocation, isNativeIOS() ? "apple" : "google"); }}
+          onTouchEnd={stopMapActionPropagation}
+          className={cn("min-h-11 text-left text-sm leading-relaxed text-foreground whitespace-pre-line break-words underline decoration-primary/40 underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60", textClassName)}>
           {normalizedLocation}
-        </p>
+        </button>
         <div className={cn("mt-3 flex flex-wrap gap-2", actionsClassName)}>
           {QUEST_MAP_PROVIDERS.map((provider) => (
             <button
@@ -65,7 +69,7 @@ export function QuestLocationLink({
                 openQuestLocation(normalizedLocation, provider);
               }}
               onTouchEnd={stopMapActionPropagation}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
               aria-label={`Open ${normalizedLocation} in ${PROVIDER_LABELS[provider]}`}
             >
               <ExternalLink className="h-3 w-3" />

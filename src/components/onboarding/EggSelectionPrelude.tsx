@@ -21,6 +21,7 @@ const PRELUDE_LINES = [
 ] as const;
 
 const TONE_PRELUDE_COPY: Record<CompanionStoryTone, string> = {
+  romantic_fantasy: "A warm spark waits in the chamber. A lifelong friendship is about to begin.",
   soft_gentle: "A quieter glow is waiting in the chamber, ready to answer a kinder path.",
   epic_adventure: "A heroic spark is waiting in the chamber, ready to answer a bolder path.",
   emotional_heartfelt: "A bond-led spark is waiting in the chamber, ready to answer a more heartfelt path.",

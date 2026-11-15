@@ -1,3 +1,7 @@
+import { markCampaignIdeaCreated } from '@/features/campaign-plan/campaignIdeaHistory';
+import { CampaignIdeas } from "@/features/campaign-plan/CampaignIdeas";
+import { ArcOverview } from "@/features/storybook/ArcOverview";
+import { JoinEpicDialog } from "@/components/JoinEpicDialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Plus, Target, Trophy } from "lucide-react";
@@ -6,7 +10,7 @@ import { CinematicPageBackground } from "@/components/CinematicPageBackground";
 import { PageInfoButton } from "@/components/PageInfoButton";
 import { PageInfoModal } from "@/components/PageInfoModal";
 import { CampaignCard } from "@/components/CampaignCard";
-import { GoalsActivity } from "@/components/GoalsActivity";
+import { JourneyTodayQuests } from "@/features/storybook/JourneyTodayQuests";
 import { Pathfinder } from "@/components/Pathfinder";
 import { CampaignCreatedAnimation } from "@/components/CampaignCreatedAnimation";
 import { Button } from "@/components/ui/button";
@@ -29,8 +33,10 @@ import {
 import { CAMPAIGN_CREATED_ANIMATION_COMPLETE_EVENT } from "@/utils/tutorialEvents";
 
 interface CreatedCampaignData {
+  id?: string;
   title: string;
   habits: Array<{ title: string }>;
+  manual?: boolean;
 }
 
 const CAMPAIGN_CTA_CLASS = "h-11 w-11 shrink-0 rounded-full text-foreground hover:bg-white/10";
@@ -62,8 +68,13 @@ const Campaigns = () => {
   const [pathfinderResumeDraft, setPathfinderResumeDraft] = useState<CampaignBuilderDraftSnapshot | null>(null);
   const [pathfinderResumeDraftKey, setPathfinderResumeDraftKey] = useState<string | null>(null);
   const [showPageInfo, setShowPageInfo] = useState(false);
+  const [showJoin, setShowJoin] = useState(false);
   const [showCreatedAnimation, setShowCreatedAnimation] = useState(false);
   const [createdCampaignData, setCreatedCampaignData] = useState<CreatedCampaignData | null>(null);
+  const [createdIdea,setCreatedIdea] = useState<{userId:string;key:string}|null>(null);
+  const [openCreatedCampaignId,setOpenCreatedCampaignId] = useState<string|null>(null);
+  const clearOpenRequest = useCallback(() => setOpenCreatedCampaignId(null), []);
+  const currentUserId = useRef(user?.id); currentUserId.current = user?.id;
   const hasConsumedResumeRef = useRef(false);
 
   const hasCampaigns = activeEpics.length > 0 || completedEpics.length > 0;
@@ -75,6 +86,15 @@ const Campaigns = () => {
     setPathfinderResumeDraft(null);
     setPathfinderResumeDraftKey(null);
     setPathfinderSessionKey((currentKey) => currentKey + 1);
+    setShowPathfinder(true);
+  }, [user?.id]);
+
+  const openSuggestedCampaign = useCallback((draft: CampaignBuilderDraftSnapshot) => {
+    clearCreationPopupMarker(user?.id, "campaign");
+    clearCampaignBuilderDraftSnapshot(user?.id);
+    setPathfinderResumeDraft(draft);
+    setPathfinderResumeDraftKey(`suggestion-${draft.updatedAt}`);
+    setPathfinderSessionKey(key => key + 1);
     setShowPathfinder(true);
   }, [user?.id]);
 
@@ -116,10 +136,16 @@ const Campaigns = () => {
 
   const handleCreateCampaign = useCallback(async (data: Parameters<typeof createEpic>[0]) => {
     try {
-      await createEpic(data);
+      const result = await createEpic(data);
+      if (currentUserId.current !== user?.id) return;
+      if (pathfinderResumeDraft?.sourceIdeaKey && user?.id) {
+        markCampaignIdeaCreated(user.id, pathfinderResumeDraft.sourceIdeaKey);
+        setCreatedIdea({userId:user.id,key:pathfinderResumeDraft.sourceIdeaKey});
+      }
       clearCampaignCreationPopupState();
       setShowPathfinder(false);
       setCreatedCampaignData({
+        id: result?.epic?.id,
         title: data.title,
         habits: data.habits.map((habit) => ({ title: habit.title })),
       });
@@ -128,13 +154,14 @@ const Campaigns = () => {
       console.error("Failed to create campaign:", error);
       throw error;
     }
-  }, [clearCampaignCreationPopupState, createEpic]);
+  }, [clearCampaignCreationPopupState, createEpic, pathfinderResumeDraft?.sourceIdeaKey, user?.id]);
 
   const handleAnimationComplete = useCallback(() => {
     setShowCreatedAnimation(false);
+    setOpenCreatedCampaignId(createdCampaignData?.id ?? null);
     setCreatedCampaignData(null);
     window.dispatchEvent(new CustomEvent(CAMPAIGN_CREATED_ANIMATION_COMPLETE_EVENT));
-  }, []);
+  }, [createdCampaignData?.id]);
 
   return (
     <PageTransition mode="instant">
@@ -155,14 +182,18 @@ const Campaigns = () => {
               <PageInfoButton onClick={() => setShowPageInfo(true)} />
             </div>
             <h1 className="mt-1 bg-gradient-to-r from-celestial-blue via-sky-300 to-cyan-100 bg-clip-text text-3xl font-semibold tracking-tight text-transparent">
-              Goals
+              Journey
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Your quests and bigger goals, at your own pace.
+              Your story, one day at a time.
             </p>
           </motion.div>
 
-          {isTabActive ? <GoalsActivity /> : null}
+          {isTabActive && <>
+            <ArcOverview />
+            <JourneyTodayQuests />
+
+          </>}
 
           <motion.div
             initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
@@ -189,28 +220,27 @@ const Campaigns = () => {
                 </div>
                 <h2 className="mt-5 text-2xl font-semibold text-foreground">No campaigns yet</h2>
                 <p className="mx-auto mt-2 max-w-xl text-sm text-muted-foreground">
-                  Campaigns turn bigger goals into a structure you can actually live with. Start one to generate rituals, milestones, and a long-view progress path.
+                  Bring a bigger goal to life with your own tasks, or ask your companion to help you plan.
                 </p>
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
+                  size="default"
                   aria-label="Create campaign"
                   data-testid="campaigns-empty-state-button"
                   data-tour="campaign-builder-launcher"
-                  className={cn("mt-6", CAMPAIGN_CTA_CLASS)}
+                  className="mt-6 rounded-xl"
                   onClick={openCampaignBuilder}
                 >
-                  <Plus className="h-5 w-5" aria-hidden="true" />
+                  <Plus className="mr-2 h-4 w-4" aria-hidden="true" />Create a campaign
                 </Button>
               </div>
             ) : (
-              <>
                 <section data-testid="campaigns-existing-section">
                   <div className="mb-4 space-y-3">
                     <div className="flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-muted-foreground">
                       <Target className="h-4 w-4 text-celestial-blue" />
-                      <span className="flex-1">Existing campaigns</span>
+                      <span className="flex-1">Your campaigns</span>
                       <Button
                         type="button"
                         size="icon"
@@ -236,7 +266,10 @@ const Campaigns = () => {
                       activeEpics.map((epic) => (
                         <CampaignCard
                           key={epic.id}
+                          compact
                           campaign={epic}
+                          openRequest={openCreatedCampaignId===epic.id}
+                          onOpenRequestHandled={clearOpenRequest}
                           onRename={async (title) => {
                             await renameEpic({ epicId: epic.id, title });
                           }}
@@ -251,8 +284,21 @@ const Campaigns = () => {
                     )}
                   </div>
                 </section>
+            )}
 
-                <section>
+            {isTabActive && user && !isLoading && !hasReachedLimit && (
+              <CampaignIdeas
+                key={user.id}
+                userId={user.id}
+                createdIdeaKey={createdIdea?.userId === user.id ? createdIdea.key : null}
+                existingTitles={[...activeEpics, ...completedEpics].map(epic => epic.title)}
+                onDraft={openSuggestedCampaign}
+              />
+            )}
+
+            {!isLoading && hasCampaigns && (
+                <details>
+                  <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Completed campaigns ({completedEpics.length})</summary>
                   <div className="mb-3 flex items-center gap-2 text-sm font-medium uppercase tracking-wide text-muted-foreground">
                     <Trophy className="h-4 w-4 text-stardust-gold" />
                     Completed campaigns
@@ -260,7 +306,7 @@ const Campaigns = () => {
                   <div className="space-y-4">
                     {completedEpics.length > 0 ? (
                       completedEpics.map((epic) => (
-                        <CampaignCard key={epic.id} campaign={epic} />
+                        <CampaignCard compact key={epic.id} campaign={epic} />
                       ))
                     ) : (
                       <div className="rounded-[24px] border border-celestial-blue/18 bg-celestial-blue/[0.08] px-4 py-6 text-sm text-muted-foreground backdrop-blur-xl">
@@ -268,11 +314,13 @@ const Campaigns = () => {
                       </div>
                     )}
                   </div>
-                </section>
-              </>
+                </details>
             )}
           </motion.div>
 
+          <div className="mt-5 flex flex-wrap gap-2"><Button variant="ghost" size="sm" onClick={() => setShowJoin(true)}>Join a campaign</Button></div>
+
+          {showJoin && <JoinEpicDialog open={showJoin} onOpenChange={setShowJoin} />}
           <Pathfinder
             key={pathfinderSessionKey}
             open={showPathfinder}
@@ -283,6 +331,10 @@ const Campaigns = () => {
               }
             }}
             onCreateEpic={handleCreateCampaign}
+            onManualCreated={(title, tasks) => {
+              setCreatedCampaignData({ title, habits: tasks, manual: true });
+              setShowCreatedAnimation(true);
+            }}
             isCreating={isCreating}
             resumeDraft={pathfinderResumeDraft}
             resumeDraftKey={pathfinderResumeDraftKey}
@@ -296,18 +348,20 @@ const Campaigns = () => {
             isVisible={showCreatedAnimation}
             campaignTitle={createdCampaignData?.title || ""}
             habits={createdCampaignData?.habits || []}
+            itemLabel={createdCampaignData?.manual ? "quest" : "ritual"}
             onComplete={handleAnimationComplete}
           />
 
           <PageInfoModal
             open={showPageInfo}
             onClose={() => setShowPageInfo(false)}
-            title="About Campaigns"
+            title="About Journey"
             icon={Target}
-            description="Campaigns help you organize multi-day goals into rituals and milestones."
+            description="One seasonal story brings your quests and campaigns together."
             features={[
-              "Create campaign rituals with Pathfinder",
-              "Track active and completed campaigns separately",
+              "Build a plan with Planner or schedule your own tasks",
+              "Keep campaigns on their own timelines, across seasons",
+              "Read daily picture-book Episodes and shape tomorrow",
               "Use campaigns to guide the quests you schedule each day",
             ]}
             tip="Start a campaign when a goal needs structure, rhythm, and consistency over time."

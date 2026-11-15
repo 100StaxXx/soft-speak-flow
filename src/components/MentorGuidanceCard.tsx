@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { usePostOnboardingMentorGuidance } from "@/hooks/usePostOnboardingMentorGuidance";
 import { MentorAvatar } from "@/components/MentorAvatar";
 import { Button } from "@/components/ui/button";
@@ -415,7 +415,11 @@ export const resolveMentorGuidancePlacement = ({
   return best;
 };
 
-export const MentorGuidanceCard = () => {
+export const MentorGuidanceCard = ({ guidance, children }: {
+  guidance?: Partial<ReturnType<typeof usePostOnboardingMentorGuidance>>;
+  children?: ReactNode;
+} = {}) => {
+  const legacyGuidance = usePostOnboardingMentorGuidance();
   const {
     isActive,
     activeTargetSelector,
@@ -432,7 +436,7 @@ export const MentorGuidanceCard = () => {
     onSecondaryAction,
     dialogueActionLabel,
     onDialogueAction,
-  } = usePostOnboardingMentorGuidance();
+  } = { ...legacyGuidance, ...guidance };
 
   const wrapperRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -619,7 +623,7 @@ export const MentorGuidanceCard = () => {
             />
           </div>
 
-          <div className="min-w-0 flex-1">
+          <div className={cn("min-w-0 flex-1", children && "max-h-[65dvh] overflow-y-auto pointer-events-auto")}>
             <p className={cn("text-[10px] uppercase tracking-[0.16em] text-amber-200/90", isCompact && "sr-only")}>{progressText}</p>
             <p className={cn("mt-1 inline-flex rounded-md bg-black/45 px-2 py-0.5 text-xs font-semibold text-amber-100", isCompact && "mt-0")}>
               {speakerName}
@@ -628,6 +632,7 @@ export const MentorGuidanceCard = () => {
             {dialogueSupportText && !isCompact ? (
               <p className="mt-1 text-sm leading-relaxed text-white/80">{dialogueSupportText}</p>
             ) : null}
+            {!isCompact && children}
             {!isCompact && ((onSecondaryAction && secondaryActionLabel) || onDialogueAction) ? (
               <div className={cn("mt-3 flex flex-wrap gap-2", isCompact && "mt-2")}>
                 {onSecondaryAction && secondaryActionLabel ? (

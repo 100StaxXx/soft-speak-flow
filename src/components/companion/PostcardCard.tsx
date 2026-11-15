@@ -105,7 +105,7 @@ export const PostcardCard = ({ postcard, onClick }: PostcardCardProps) => {
             <Sparkles className="w-3 h-3 text-yellow-400" />
           )}
           <span className="text-xs font-bold text-white">
-            {postcard.milestone_percent}%
+            {Math.round(postcard.milestone_percent)}%
           </span>
         </div>
       </div>

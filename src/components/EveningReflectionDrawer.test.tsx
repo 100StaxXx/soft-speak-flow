@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   submitReflection: vi.fn(),
+  requestReply: vi.fn(),
+  saved: null as null | { id: string; mentor_response: string | null; tomorrow_adjustment: string },
+  previousAdjustment: "",
   toast: vi.fn(),
   drawerRootProps: [] as Array<Record<string, unknown>>,
 }));
@@ -34,6 +37,9 @@ vi.mock("@/components/ui/drawer", () => ({
 vi.mock("@/hooks/useEveningReflection", () => ({
   useEveningReflection: () => ({
     submitReflection: mocks.submitReflection,
+    requestReply: mocks.requestReply,
+    todaysReflection: mocks.saved,
+    previousAdjustment: mocks.previousAdjustment,
     isSubmitting: false,
   }),
 }));
@@ -48,10 +54,36 @@ import { EveningReflectionDrawer } from "./EveningReflectionDrawer";
 
 describe("EveningReflectionDrawer", () => {
   beforeEach(() => {
+    mocks.saved = null;
+    mocks.previousAdjustment = "";
+    mocks.requestReply.mockReset();
     mocks.submitReflection.mockReset();
     mocks.submitReflection.mockResolvedValue(undefined);
     mocks.toast.mockReset();
     mocks.drawerRootProps.length = 0;
+  });
+
+  it("shows the saved reply and tomorrow’s intention when reopened", () => {
+    mocks.saved = { id: "evening", mentor_response: "That chapter sounded worth making time for.", tomorrow_adjustment: "Read before dinner." };
+    render(<EveningReflectionDrawer open onOpenChange={vi.fn()} />);
+    expect(screen.getByText(mocks.saved.mentor_response!)).toBeInTheDocument();
+    expect(screen.getByText("Read before dinner.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /complete reflection/i })).toBeNull();
+  });
+
+  it("retries just the reply for an already saved reflection", () => {
+    mocks.saved = { id: "evening", mentor_response: null, tomorrow_adjustment: "" };
+    render(<EveningReflectionDrawer open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /get my guide’s reply/i }));
+    expect(mocks.requestReply).toHaveBeenCalledWith(mocks.saved);
+    expect(mocks.submitReflection).not.toHaveBeenCalled();
+  });
+
+  it("recalls last night’s adjustment without filling in tonight’s answer", () => {
+    mocks.previousAdjustment = "Read before dinner.";
+    render(<EveningReflectionDrawer open onOpenChange={vi.fn()} />);
+    expect(screen.getByText(mocks.previousAdjustment)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /complete reflection/i })).toBeDisabled();
   });
 
   it("keeps deeper prompts collapsed until requested", () => {

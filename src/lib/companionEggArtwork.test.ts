@@ -28,6 +28,7 @@ describe("bundled companion egg artwork", () => {
   it("keeps every elemental egg on square transparent canvases", async () => {
     for (const element of ELEMENTS) {
       const variants = [
+        {path: getAssetPath(`companion-eggs/v3/egg__t0_egg__normal__${element}.webp`),size:1024},
         {
           path: getAssetPath(`companion-eggs/egg__t0_egg__normal__${element}.png`),
           size: 512,

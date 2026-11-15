@@ -42,10 +42,17 @@ const PepTalkDetail = () => {
       const { data, error } = await supabase
         .from("pep_talks")
         .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .eq("id", pepTalkId)
         .maybeSingle();
 
       if (error) throw error;
+      if (!data) {
+        toast.info("This pep talk is no longer available.");
+        navigate("/pep-talks", { replace: true });
+        return;
+      }
       
       // Parse transcript from JSON to proper type
       const transcript = Array.isArray(data.transcript) 

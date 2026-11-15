@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +36,7 @@ const mocks = vi.hoisted(() => {
       id: string;
       preset_id?: string | null;
       current_stage?: number | null;
+      current_xp?: number;
       current_image_url?: string | null;
       initial_image_url?: string | null;
       core_element?: string | null;
@@ -128,7 +130,8 @@ vi.mock("@/components/PageLoader", () => ({
 vi.mock("@/components/onboarding", () => ({
   StoryOnboarding: (props: Record<string, unknown>) => {
     mocks.storyOnboardingProps = props;
-    return <div>StoryOnboarding</div>;
+    const [draft,setDraft]=useState("");
+    return <div>StoryOnboarding<input aria-label="Unsaved onboarding name" value={draft} onChange={event=>setDraft(event.target.value)}/></div>;
   },
 }));
 
@@ -140,6 +143,20 @@ const renderOnboarding = () =>
       <Onboarding />
     </MemoryRouter>,
   );
+
+it("lets a completed account with no companion repair selection instead of redirecting back to the dead end", async () => {
+  mocks.status = "authenticated";
+  mocks.user = { id: "user-1" };
+  mocks.profileLoading = false;
+  mocks.companionLoading = false;
+  mocks.companion = null;
+  mocks.profile = { onboarding_completed: true, onboarding_step: "complete", onboarding_data: { walkthrough_completed: true, userName: "Nova" } };
+  mocks.navigate.mockClear();
+  render(<MemoryRouter initialEntries={["/onboarding?repair=companion"]}><Onboarding /></MemoryRouter>);
+  expect(await screen.findByText("StoryOnboarding")).toBeInTheDocument();
+  expect(mocks.storyOnboardingProps?.resumeState).toMatchObject({ stage: "companion", userName: "Nova" });
+  expect(mocks.navigate).not.toHaveBeenCalled();
+});
 
 describe("Onboarding route guard", () => {
   beforeEach(() => {
@@ -159,6 +176,25 @@ describe("Onboarding route guard", () => {
     mocks.companion = null;
     mocks.companionLoading = false;
     mocks.loggerError.mockReset();
+  });
+
+  it("discards unsaved onboarding choices when a different account signs in", () => {
+    const view=renderOnboarding();
+    fireEvent.change(screen.getByLabelText("Unsaved onboarding name"), {target:{value:"Previous person's draft"}});
+    mocks.user={id:"fresh-account"};
+    mocks.profile={onboarding_completed:false,onboarding_data:{}};
+    view.rerender(<MemoryRouter initialEntries={["/onboarding"]}><Onboarding/></MemoryRouter>);
+    expect(screen.getByLabelText("Unsaved onboarding name")).toHaveValue("");
+  });
+
+  it("opens Guide when a newly completed profile still has its first tutorial lesson", async () => {
+    mocks.profile = { onboarding_completed: true, selected_mentor_id: "mentor-1", onboarding_data: {
+      walkthrough_completed: true, tutorial_experience: "first_day", guided_tutorial: { eligible: true, lesson: 0, completed: false, dismissed: false },
+    } };
+    mocks.companion = { id: "companion-1", preset_id: "dragon", current_stage: 0, current_image_url: "egg.png", initial_image_url: "egg.png" };
+    renderOnboarding();
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/mentor", { replace: true }));
+    expect(mocks.navigate).not.toHaveBeenCalledWith("/journeys", { replace: true });
   });
 
   it("redirects companion-backed established accounts away from onboarding", async () => {
@@ -518,74 +554,15 @@ describe("Onboarding route guard", () => {
     });
   });
 
-  it("requires explicit confirmation before resetting legacy companion accounts", async () => {
-    mocks.companion = { id: "companion-legacy", preset_id: null, current_stage: 2 };
-
+  it("repairs legacy companion appearance without deleting account data", async () => {
+    mocks.companion = { id: "companion-legacy", preset_id: null, current_stage: 2, current_xp: 466 };
     renderOnboarding();
-
-    expect(screen.getByText("Your old companion setup needs a reset")).toBeInTheDocument();
+    expect(screen.getByText("Restore your companion’s appearance")).toBeInTheDocument();
+    expect(screen.queryByRole("button",{name:"Reset my account"})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Choose a companion appearance"}));
+    expect(screen.getByText("StoryOnboarding")).toBeInTheDocument();
+    expect(mocks.storyOnboardingProps).toMatchObject({mode:"migration",existingCompanion:{id:"companion-legacy",current_xp:466}});
     expect(mocks.deleteCurrentAccount).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Reset my account" }));
-
-    await waitFor(() => {
-      expect(mocks.deleteCurrentAccount).toHaveBeenCalledWith({
-        queryClient: mocks.queryClient,
-        userId: "user-1",
-        signOut: mocks.signOut,
-      });
-    });
-
-    await waitFor(() => {
-      expect(mocks.navigate).toHaveBeenCalledWith("/auth", {
-        replace: true,
-        state: {
-          message: "Your previous account was removed so you can restart onboarding with the new companion system.",
-        },
-      });
-    });
-
-    expect(screen.queryByText("StoryOnboarding")).not.toBeInTheDocument();
-  });
-
-  it("logs and surfaces a stage-aware failure after confirmed legacy account deletion fails", async () => {
-    mocks.companion = { id: "companion-legacy", preset_id: null, current_stage: 2 };
-    mocks.deleteCurrentAccount.mockRejectedValueOnce(
-      Object.assign(new Error("Account deletion is temporarily unavailable. Please try again later."), {
-        code: "ACCOUNT_DELETION_STORAGE_CLEANUP_FAILED",
-        status: 500,
-        requestId: "req-delete-onboarding-1",
-        stage: "storage_cleanup",
-      }),
-    );
-
-    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "");
-
-    renderOnboarding();
-
-    fireEvent.click(screen.getByRole("button", { name: "Reset my account" }));
-
-    await waitFor(() => {
-      expect(mocks.loggerError).toHaveBeenCalledWith("[Account Deletion] Legacy onboarding reset failed", {
-        surface: "onboarding_legacy_reset",
-        userId: "user-1",
-        code: "ACCOUNT_DELETION_STORAGE_CLEANUP_FAILED",
-        status: 500,
-        requestId: "req-delete-onboarding-1",
-        stage: "storage_cleanup",
-        message: "Account deletion is temporarily unavailable. Please try again later.",
-      });
-    });
-    expect(toastErrorSpy).toHaveBeenCalledWith(
-      "We couldn't finish deleting your uploaded files, so your account wasn't removed. Please try again.",
-    );
-    expect(mocks.navigate).not.toHaveBeenCalledWith("/auth", {
-      replace: true,
-      state: {
-        message: "Your previous account was removed so you can restart onboarding with the new companion system.",
-      },
-    });
-
-    toastErrorSpy.mockRestore();
+    expect(mocks.signOut).not.toHaveBeenCalled();
   });
 });

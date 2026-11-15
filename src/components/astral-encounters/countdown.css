@@ -1,0 +1,15 @@
+.cosmiq-countdown{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;flex-direction:column;overflow:hidden;padding:20px;text-align:center;background:radial-gradient(ellipse at 50% 43%,#252343,#090f20 70%);color:#f6f4ff;--count-accent:var(--game-accent,#b9a0ff)}
+.cosmiq-countdown-lines{position:absolute;inset:0;pointer-events:none;opacity:.35;background:linear-gradient(120deg,transparent 39%,#a5dfff0a 40%,transparent 41%,transparent 59%,#a5dfff0a 60%,transparent 61%)}
+.cosmiq-countdown-eyebrow{font-size:10px;letter-spacing:.32em;color:var(--count-accent);font-weight:800;margin-bottom:10px}
+.cosmiq-countdown h3{font-size:clamp(22px,6vw,30px);font-weight:800;letter-spacing:-.025em;margin-bottom:24px}
+.cosmiq-countdown-dial{position:relative;display:grid;place-items:center;width:180px;height:180px;flex-shrink:0}
+.cosmiq-countdown-dial svg{position:absolute;inset:0;transform:rotate(-90deg);fill:none;stroke-width:2;overflow:visible}.countdown-track{stroke:#ffffff12}.countdown-sweep{stroke:var(--count-accent);stroke-linecap:round;stroke-dasharray:503;animation:cosmiq-count-sweep .84s linear both}
+.cosmiq-countdown-dial strong{font-size:108px;font-weight:900;letter-spacing:-.07em;line-height:1;color:#fff4c8;text-shadow:3px 5px 0 #805d8560;animation:cosmiq-count-pop .38s cubic-bezier(.18,.8,.3,1) both}.cosmiq-countdown-dial strong.countdown-go{font-size:70px;font-style:italic;padding-right:8px;color:var(--count-accent)}
+.cosmiq-countdown-dial i{position:absolute;inset:18px;border:1px solid #ffffff0c;border-radius:50%;animation:cosmiq-count-ring .84s ease-out both;pointer-events:none}
+.cosmiq-countdown-steps{display:flex;gap:7px;margin-top:25px}.cosmiq-countdown-steps span{width:24px;height:3px;border-radius:3px;background:#ffffff20}.cosmiq-countdown-steps span[data-lit=true]{background:var(--count-accent)}
+.cosmiq-countdown p{font-size:12px;color:#c1c8dc;line-height:1.5;margin-top:16px;max-width:250px}
+@keyframes cosmiq-count-pop{from{opacity:0;transform:scale(1.45) translateY(-8px)}to{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes cosmiq-count-sweep{from{stroke-dashoffset:0}to{stroke-dashoffset:503}}
+@keyframes cosmiq-count-ring{from{transform:scale(.8);opacity:.7}to{transform:scale(1.35);opacity:0}}
+@media(orientation:landscape) and (max-height:500px){.cosmiq-countdown{padding:8px}.cosmiq-countdown h3{font-size:19px;margin-bottom:8px}.cosmiq-countdown-eyebrow{margin-bottom:4px}.cosmiq-countdown-dial{width:112px;height:112px}.cosmiq-countdown-dial strong{font-size:72px}.cosmiq-countdown-dial strong.countdown-go{font-size:48px}.cosmiq-countdown-steps{margin-top:9px}.cosmiq-countdown p{margin-top:8px}}
+@media(prefers-reduced-motion:reduce){.cosmiq-countdown *{animation:none!important;transition:none!important}}

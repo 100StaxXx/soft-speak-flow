@@ -1,3 +1,7 @@
+vi.mock('@/utils/globalAudio',()=>({globalAudio:{getMuted:()=>false,subscribe:()=>()=>{}}}));
+vi.mock('@/utils/iosAudio',()=>({iosAudioManager:{hasActiveAudio:()=>false}}));
+vi.mock("@/hooks/useStoryReading", () => ({useStoryReading: () => ({data: [],save: vi.fn(),isLoading:false})}));
+vi.mock("./StoryEpilogue", () => ({StoryEpilogue: () => <div>Earned epilogue</div>}));
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompanionPostcard } from "@/hooks/useCompanionPostcards";
@@ -73,7 +77,7 @@ describe("PostcardFullscreen", () => {
     mocks.checkFullStoryline.mockResolvedValue(undefined);
   });
 
-  it("reveals visual discoveries and flips to the companion's note", async () => {
+  it("reveals visual discoveries and flips to the saved memory", async () => {
     render(<PostcardFullscreen postcard={postcard} onClose={mocks.onClose} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Reveal mystery clue" }));
@@ -81,7 +85,7 @@ describe("PostcardFullscreen", () => {
     expect(screen.getByText("Companion discovery")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Flip postcard" }));
-    expect(await screen.findByText("A note from Nova")).toBeInTheDocument();
+    expect(await screen.findByText("A memory with Nova")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reveal mystery clue" })).not.toBeInTheDocument();
   });
 

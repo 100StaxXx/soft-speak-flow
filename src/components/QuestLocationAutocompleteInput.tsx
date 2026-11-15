@@ -15,6 +15,7 @@ import {
 } from "@/utils/googleMapsPlaces";
 
 interface QuestLocationAutocompleteInputProps {
+  id?: string;
   value: string;
   onChange: (location: string | null) => void;
   placeholder?: string;
@@ -32,6 +33,7 @@ const endNativePlacesSession = async (sessionId: string): Promise<void> => {
 };
 
 export function QuestLocationAutocompleteInput({
+  id,
   value,
   onChange,
   placeholder = "Address or place name (optional)",
@@ -49,6 +51,8 @@ export function QuestLocationAutocompleteInput({
   const nativePlacesAvailableRef = useRef<boolean | null>(null);
   const nativeRequestIdRef = useRef(0);
   const [nativeSuggestions, setNativeSuggestions] = useState<NativePlacesAutocompleteSuggestion[]>([]);
+  const [nativeProvider, setNativeProvider] = useState<"apple" | "google">("google");
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
   const [isNativeLoading, setIsNativeLoading] = useState(false);
   const [showNativeSuggestions, setShowNativeSuggestions] = useState(false);
   const shouldUseNativePlacesAutocomplete = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
@@ -177,6 +181,7 @@ export function QuestLocationAutocompleteInput({
     const requestId = nativeRequestIdRef.current + 1;
     nativeRequestIdRef.current = requestId;
 
+    setSearchMessage(null);
     if (input.length < MIN_NATIVE_AUTOCOMPLETE_INPUT_LENGTH) {
       setNativeSuggestions([]);
       setShowNativeSuggestions(false);
@@ -184,6 +189,9 @@ export function QuestLocationAutocompleteInput({
       return;
     }
 
+    setSearchMessage(null);
+    setNativeSuggestions([]);
+    setShowNativeSuggestions(false);
     setIsNativeLoading(true);
 
     void ensureNativeSession()
@@ -192,24 +200,28 @@ export function QuestLocationAutocompleteInput({
         if (!sessionId) {
           setNativeSuggestions([]);
           setShowNativeSuggestions(false);
+          setSearchMessage("Address suggestions are unavailable. You can still enter an address.");
           return;
         }
 
-        const { suggestions } = await NativePlacesAutocomplete.fetchSuggestions({ sessionId, input });
+        const { suggestions, provider } = await NativePlacesAutocomplete.fetchSuggestions({ sessionId, input });
         if (nativeRequestIdRef.current !== requestId || isUnmountedRef.current) return;
 
+        setNativeProvider(provider ?? "google");
+        setSearchMessage(suggestions.length ? null : "No matches yet. Add a city or enter the address yourself.");
         setNativeSuggestions(suggestions);
         setShowNativeSuggestions(suggestions.length > 0);
       })
       .catch(() => {
         if (nativeRequestIdRef.current !== requestId || isUnmountedRef.current) return;
         dismissNativeSuggestions({ endSession: true });
+        setSearchMessage("Address suggestions could not load. You can still enter an address.");
       })
       .finally(() => {
         if (nativeRequestIdRef.current !== requestId || isUnmountedRef.current) return;
         setIsNativeLoading(false);
       });
-  }, [ensureNativeSession, shouldUseNativePlacesAutocomplete]);
+  }, [dismissNativeSuggestions, ensureNativeSession, shouldUseNativePlacesAutocomplete]);
 
   const handleNativeSuggestionSelect = useCallback((suggestion: NativePlacesAutocompleteSuggestion) => {
     const requestId = nativeRequestIdRef.current + 1;
@@ -218,6 +230,10 @@ export function QuestLocationAutocompleteInput({
     const fallbackLocation = suggestion.fullText || suggestion.primaryText;
 
     setShowNativeSuggestions(false);
+    setNativeSuggestions([]);
+    setSearchMessage(null);
+    // Commit the visible choice immediately so saving during resolution cannot save a partial query.
+    onChangeRef.current(fallbackLocation || null);
     setIsNativeLoading(true);
 
     if (!sessionId) {
@@ -245,7 +261,7 @@ export function QuestLocationAutocompleteInput({
         if (nativeRequestIdRef.current !== requestId || isUnmountedRef.current) return;
         setIsNativeLoading(false);
       });
-  }, []);
+  }, [closeNativeSession]);
 
   const ensureAutocomplete = useCallback(() => {
     if (
@@ -290,6 +306,8 @@ export function QuestLocationAutocompleteInput({
     <div ref={rootRef} className="relative">
       <Input
         ref={inputRef}
+        id={id}
+        aria-label="Location"
         value={value}
         onFocus={() => {
           if (shouldUseNativePlacesAutocomplete) {
@@ -321,6 +339,7 @@ export function QuestLocationAutocompleteInput({
         className={className}
         autoComplete="off"
       />
+      {searchMessage && <p role="status" className="mt-2 text-xs text-muted-foreground">{searchMessage}</p>}
       {shouldUseNativePlacesAutocomplete && (showNativeSuggestions || isNativeLoading) && (
         <div className="absolute left-0 right-0 top-[calc(100%+0.375rem)] z-[2147483647] overflow-hidden rounded-xl border border-border/60 bg-popover text-popover-foreground shadow-xl">
           {nativeSuggestions.map((suggestion) => (
@@ -343,7 +362,7 @@ export function QuestLocationAutocompleteInput({
           )}
           {nativeSuggestions.length > 0 && (
             <div className="border-t border-border/50 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
-              Powered by Google
+              {nativeProvider === "apple" ? "Results from Apple Maps" : "Powered by Google"}
             </div>
           )}
         </div>

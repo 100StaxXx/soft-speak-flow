@@ -52,7 +52,7 @@ vi.mock("@/hooks/useCompanion", () => ({
 
 vi.mock("@/hooks/useCompanionDialogue", () => ({
   useCompanionDialogue: () => ({
-    greeting: "You made it back.",
+    greeting: "What would you like to plan?",
     voiceStyle: "streetwise",
   }),
 }));
@@ -135,7 +135,7 @@ describe("useCompanionChat", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.messages[0]?.content).toBe("You made it back.");
+      expect(result.current.messages[0]?.content).toBe("What would you like to plan?");
     });
 
     expect(mocks.toastError).not.toHaveBeenCalled();
@@ -156,7 +156,7 @@ describe("useCompanionChat", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.messages[0]?.content).toBe("You made it back.");
+      expect(result.current.messages[0]?.content).toBe("What would you like to plan?");
     });
 
     await act(async () => {
@@ -165,7 +165,7 @@ describe("useCompanionChat", () => {
 
     await waitFor(() => {
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "Companion Talk isn't live in this environment yet. Please try again after the backend is updated.",
+        "Planner isn't live in this environment yet. Please try again after the backend is updated.",
       );
     });
 

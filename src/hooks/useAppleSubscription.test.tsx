@@ -1,6 +1,6 @@
 import React from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
     subscription_end?: string;
   },
   accessLoading: false,
+  accessError: null as Error | null,
   currentEntitlement: null as {
     productId: string;
     transactionId: string;
@@ -116,7 +117,7 @@ vi.mock("./useAccessState", () => ({
   useAccessState: () => ({
     accessState: mocks.accessState,
     isLoading: mocks.accessLoading,
-    error: null,
+    error: mocks.accessError,
     refetch: vi.fn(),
   }),
 }));
@@ -157,6 +158,9 @@ vi.mock("@/utils/paywallTelemetry", () => ({
 import { useAppleSubscription } from "./useAppleSubscription";
 
 describe("useAppleSubscription", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     localStorageState.store.clear();
@@ -172,6 +176,7 @@ describe("useAppleSubscription", () => {
       subscribed: false,
     };
     mocks.accessLoading = false;
+    mocks.accessError = null;
     mocks.currentEntitlement = null;
     mocks.activePlan = null;
     mocks.appliedReferralCodeState = {
@@ -201,7 +206,16 @@ describe("useAppleSubscription", () => {
     mocks.presentPaywallIfNeeded.mockResolvedValue(false);
     mocks.presentCustomerCenter.mockResolvedValue(undefined);
     mocks.refreshProducts.mockResolvedValue(mocks.storeKitProducts);
-    mocks.functionsInvoke.mockResolvedValue({ data: { success: true }, error: null });
+    mocks.functionsInvoke.mockImplementation(async (_name, options) => {
+      const transaction = [mocks.currentEntitlement,
+        ...await Promise.all([mocks.purchase.mock.results.at(-1)?.value, mocks.recoverPurchases.mock.results.at(-1)?.value, mocks.restorePurchases.mock.results.at(-1)?.value].map((value) => Promise.resolve(value).catch(() => null))),
+      ].find((item) => item?.transactionId === options?.body?.transactionId);
+      return { data: { success: true, subscription: {
+        has_access: true, subscribed: true, access_source: "subscription", trial_ends_at: null,
+        plan: transaction?.productId.includes("yearly") ? "yearly" : "monthly",
+        subscription_end: transaction?.expirationDate ?? "2099-01-01T00:00:00.000Z",
+      } }, error: null };
+    });
   });
 
   it("calls purchase for monthly products", async () => {
@@ -216,6 +230,72 @@ describe("useAppleSubscription", () => {
       body: { transactionId: "tx-1" },
     });
     expect(mocks.redeemOfferCode).not.toHaveBeenCalled();
+  });
+
+  it.each([null, {}, { success: true }, { success: true, subscription: { has_access: false } }])(
+    "does not claim purchase activation for an unverified or inactive response: %j", async (data) => {
+      mocks.functionsInvoke.mockResolvedValueOnce({ data, error: null });
+      const { result } = renderHook(() => useAppleSubscription());
+      let success: boolean | undefined;
+      await act(async () => { success = await result.current.handlePurchase("cosmiq_premium_monthly"); });
+      expect(success).toBe(false);
+      expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Cosmiq unlocked" }));
+    },
+  );
+
+  it("does not start another purchase when an existing Apple entitlement cannot be verified", async () => {
+    mocks.currentEntitlement = { productId: "cosmiq_premium_yearly", transactionId: "existing", expirationDate: "2099-01-01T00:00:00.000Z" };
+    mocks.functionsInvoke.mockResolvedValueOnce({ data: null, error: new Error("Failed to send a request to the Edge Function") });
+    const { result } = renderHook(() => useAppleSubscription());
+    let success: boolean | undefined;
+    await act(async () => { success = await result.current.handlePurchase("cosmiq_premium_yearly"); });
+    expect(success).toBe(false);
+    expect(mocks.purchase).not.toHaveBeenCalled();
+  });
+
+  it("allows resubscription when the backend and retained native transaction are both confirmed expired", async () => {
+    mocks.currentEntitlement = { productId: "cosmiq_premium_monthly", transactionId: "expired", expirationDate: "2000-01-01T00:00:00.000Z" };
+    mocks.accessState = { has_access: false, access_source: "subscription", subscribed: false, trial_ends_at: null,
+      status: "expired", subscription_end: "2000-01-01T00:00:00.000Z" };
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePurchase("cosmiq_premium_monthly")).toBe(true); });
+    expect(mocks.purchase).toHaveBeenCalledTimes(1);
+    expect(mocks.functionsInvoke).toHaveBeenCalledWith("verify-apple-receipt", { body: { transactionId: "tx-1" } });
+  });
+
+  it.each(["loading", "error"])("does not start checkout with no native entitlement while access is %s", async (state) => {
+    mocks.accessLoading = state === "loading";
+    mocks.accessError = state === "error" ? new Error("Status unavailable") : null;
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePurchase("cosmiq_premium_monthly")).toBe(false); });
+    await act(async () => { expect(await result.current.handlePresentRevenueCatPaywall()).toBe(false); });
+    expect(mocks.purchase).not.toHaveBeenCalled();
+    expect(mocks.redeemOfferCode).not.toHaveBeenCalled();
+    expect(mocks.presentPaywallIfNeeded).not.toHaveBeenCalled();
+    expect(mocks.functionsInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each(["loading", "error", "unknown", "cancelled"])("keeps an expired native transaction on recovery when backend state is %s", async (state) => {
+    mocks.currentEntitlement = { productId: "cosmiq_premium_monthly", transactionId: "expired", expirationDate: "2000-01-01T00:00:00.000Z" };
+    mocks.accessState = { has_access: false, access_source: "subscription", subscribed: false, trial_ends_at: null,
+      status: state === "unknown" ? undefined : state === "cancelled" ? "cancelled" : "expired",
+      subscription_end: "2000-01-01T00:00:00.000Z" };
+    mocks.accessLoading = state === "loading";
+    mocks.accessError = state === "error" ? new Error("Status unavailable") : null;
+    mocks.functionsInvoke.mockResolvedValueOnce({ data: { success: true, subscription: { has_access: false } }, error: null });
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePurchase("cosmiq_premium_monthly")).toBe(false); });
+    expect(mocks.purchase).not.toHaveBeenCalled();
+  });
+
+  it("does not report a successful restore or resume video generation while activation is pending", async () => {
+    mocks.functionsInvoke.mockResolvedValueOnce({ data: null, error: new Error("Failed to send a request to the Edge Function") });
+    const { result } = renderHook(() => useAppleSubscription());
+    let restored: boolean | undefined;
+    await act(async () => { restored = await result.current.handleRestore("companion_video"); });
+    expect(restored).toBe(false);
+    expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Purchases restored" }));
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Finishing subscription activation" }));
   });
 
   it("skips purchase when access state is already subscribed", async () => {
@@ -270,7 +350,7 @@ describe("useAppleSubscription", () => {
     });
   });
 
-  it("skips purchase and unlocks locally for an active TestFlight entitlement", async () => {
+  it("verifies an existing TestFlight entitlement before reporting successful activation", async () => {
     mocks.currentEntitlement = {
       productId: "cosmiq_premium_yearly",
       transactionId: "current-sandbox-tx",
@@ -291,8 +371,8 @@ describe("useAppleSubscription", () => {
     expect(mocks.purchase).not.toHaveBeenCalled();
     expect(mocks.recoverPurchases).not.toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith({
-      title: "Existing TestFlight subscription restored",
-      description: "Cosmiq was unlocked from an existing sandbox/App Store entitlement, so no new trial purchase was needed.",
+      title: "Cosmiq unlocked",
+      description: "Your existing App Store subscription is active on this account.",
     });
     expect(mocks.setQueryData).toHaveBeenCalledWith(
       ["access-state", "11111111-1111-4111-8111-111111111111"],
@@ -331,7 +411,7 @@ describe("useAppleSubscription", () => {
     expect(mocks.purchase).not.toHaveBeenCalled();
   });
 
-  it("purchases yearly after the offer code redemption step is primed", async () => {
+  it("reopens redemption after dismissal instead of purchasing at the standard yearly price", async () => {
     mocks.appliedReferralCodeState = {
       ...mocks.appliedReferralCodeState,
       code: "OFFER123",
@@ -352,11 +432,32 @@ describe("useAppleSubscription", () => {
       await result.current.handlePurchase("cosmiq_premium_yearly");
     });
 
-    expect(mocks.redeemOfferCode).toHaveBeenCalledTimes(1);
-    expect(mocks.purchase).toHaveBeenCalledWith("cosmiq_premium_yearly");
-    expect(mocks.functionsInvoke).toHaveBeenCalledWith("verify-apple-receipt", {
-      body: { transactionId: "tx-1" },
-    });
+    expect(mocks.redeemOfferCode).toHaveBeenCalledTimes(2);
+    expect(mocks.purchase).not.toHaveBeenCalled();
+    expect(mocks.functionsInvoke).not.toHaveBeenCalledWith("verify-apple-receipt", expect.anything());
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Finish redeeming with Apple",
+      description: expect.stringContaining("No purchase was confirmed"),
+    }));
+  });
+
+  it("verifies an offer-code transaction before unlocking access", async () => {
+    mocks.appliedReferralCodeState = {
+      ...mocks.appliedReferralCodeState,
+      code: "OFFER123", owner_type: "influencer", affiliate_provider: "supabase",
+      is_active: true, apple_offer_code_status: "active", is_apple_offer_eligible: true,
+    };
+    mocks.redeemOfferCode.mockResolvedValue({status: "presented", entitlement: {
+      productId: "cosmiq_premium_yearly", transactionId: "redeemed-tx",
+      expirationDate: "2099-01-01T00:00:00.000Z",
+    }});
+    const {result} = renderHook(() => useAppleSubscription());
+    let success: boolean | undefined;
+    await act(async () => { success = await result.current.handlePurchase("cosmiq_premium_yearly"); });
+    expect(success).toBe(true);
+    expect(mocks.purchase).not.toHaveBeenCalled();
+    expect(mocks.functionsInvoke).toHaveBeenCalledWith("verify-apple-receipt", {body: {transactionId: "redeemed-tx"}});
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({title: "Cosmiq unlocked"}));
   });
 
   it("calls regular purchase for yearly when no offer code", async () => {
@@ -571,7 +672,7 @@ describe("useAppleSubscription", () => {
     );
   });
 
-  it("does not turn hosted RevenueCat paywall success into a paywall error when immediate sync fails", async () => {
+  it("keeps hosted checkout in recovery without claiming activation when immediate sync fails", async () => {
     mocks.presentPaywallIfNeeded.mockResolvedValueOnce(true);
     mocks.recoverPurchases.mockRejectedValueOnce(new Error("RevenueCat recovery timed out"));
 
@@ -582,7 +683,9 @@ describe("useAppleSubscription", () => {
       success = await result.current.handlePresentRevenueCatPaywall("hosted_paywall");
     });
 
-    expect(success).toBe(true);
+    expect(success).toBe(false);
+    expect(result.current.activationRecoveryPending).toBe(true);
+    expect(result.current.productError).toContain("you do not need to buy again");
     expect(mocks.recoverPurchases).toHaveBeenCalledTimes(1);
     expect(mocks.functionsInvoke).not.toHaveBeenCalled();
     expect(mocks.toast).not.toHaveBeenCalledWith(
@@ -596,6 +699,141 @@ describe("useAppleSubscription", () => {
         title: "Cosmiq unlocked",
       }),
     );
+  });
+
+  it("verifies the freshly recovered hosted transaction instead of the pre-checkout entitlement", async () => {
+    mocks.currentEntitlement = {
+      productId: "cosmiq_premium_monthly", transactionId: "old-expired-transaction", expirationDate: "2000-01-01T00:00:00.000Z",
+    };
+    mocks.presentPaywallIfNeeded.mockResolvedValueOnce(true);
+    mocks.recoverPurchases.mockResolvedValueOnce({
+      productId: "cosmiq_premium_yearly", transactionId: "new-transaction", expirationDate: "2099-01-01T00:00:00.000Z",
+    });
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePresentRevenueCatPaywall()).toBe(true); });
+    expect(mocks.functionsInvoke).toHaveBeenCalledWith("verify-apple-receipt", { body: { transactionId: "new-transaction" } });
+    expect(mocks.functionsInvoke).not.toHaveBeenCalledWith("verify-apple-receipt", { body: { transactionId: "old-expired-transaction" } });
+    expect(result.current.activationRecoveryPending).toBe(false);
+  });
+
+  it("does not announce success or offer another checkout when hosted checkout has no recovered transaction", async () => {
+    mocks.presentPaywallIfNeeded.mockResolvedValueOnce(true);
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePresentRevenueCatPaywall()).toBe(false); });
+    expect(result.current.activationRecoveryPending).toBe(true);
+    expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Cosmiq unlocked" }));
+    await act(async () => {
+      expect(await result.current.handlePurchase("cosmiq_premium_yearly")).toBe(false);
+      expect(await result.current.handlePresentRevenueCatPaywall()).toBe(false);
+    });
+    expect(mocks.purchase).not.toHaveBeenCalled();
+    expect(mocks.presentPaywallIfNeeded).toHaveBeenCalledTimes(1);
+    await act(async () => { expect(await result.current.handleRestore()).toBe(true); });
+    expect(result.current.activationRecoveryPending).toBe(false);
+  });
+
+  it("does not report hosted activation when server verification rejects the recovered transaction", async () => {
+    mocks.presentPaywallIfNeeded.mockResolvedValueOnce(true);
+    mocks.recoverPurchases.mockResolvedValueOnce({ productId: "cosmiq_premium_yearly", transactionId: "unverified" });
+    mocks.functionsInvoke.mockResolvedValueOnce({ data: { success: true, subscription: { has_access: false } }, error: null });
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePresentRevenueCatPaywall()).toBe(false); });
+    expect(result.current.activationRecoveryPending).toBe(true);
+    expect(mocks.setQueryData).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Cosmiq unlocked" }));
+  });
+
+  it("allows checkout again when an explicit fresh restore confirms there is no active purchase", async () => {
+    mocks.presentPaywallIfNeeded.mockResolvedValueOnce(true);
+    mocks.restorePurchases.mockResolvedValueOnce(null);
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePresentRevenueCatPaywall()).toBe(false); });
+    expect(result.current.activationRecoveryPending).toBe(true);
+    await act(async () => { expect(await result.current.handleRestore()).toBe(false); });
+    expect(result.current.activationRecoveryPending).toBe(false);
+    await act(async () => { expect(await result.current.handlePurchase("cosmiq_premium_yearly")).toBe(true); });
+    expect(mocks.purchase).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([null, { id: "22222222-2222-4222-8222-222222222222" }])(
+    "discards a late purchase before verification after auth changes to %j", async (nextUser) => {
+      let finishPurchase!: (value: { productId: string; transactionId: string }) => void;
+      mocks.purchase.mockReturnValueOnce(new Promise((resolve) => { finishPurchase = resolve; }));
+      const { result, rerender } = renderHook(() => useAppleSubscription());
+      let pending!: Promise<boolean>;
+      act(() => { pending = result.current.handlePurchase("cosmiq_premium_yearly"); });
+      mocks.user = nextUser;
+      rerender();
+      await act(async () => {
+        finishPurchase({ productId: "cosmiq_premium_yearly", transactionId: "late-purchase" });
+        expect(await pending).toBe(false);
+      });
+      expect(mocks.functionsInvoke).not.toHaveBeenCalled();
+      expect(mocks.setQueryData).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(result.current.activationRecoveryPending).toBe(false);
+    },
+  );
+
+  it("discards in-flight verification even when the original account signs back in", async () => {
+    let finishVerification!: (value: unknown) => void;
+    mocks.functionsInvoke.mockReturnValueOnce(new Promise((resolve) => { finishVerification = resolve; }));
+    const { result, rerender } = renderHook(() => useAppleSubscription());
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.handlePurchase("cosmiq_premium_yearly"); });
+    await waitFor(() => expect(mocks.functionsInvoke).toHaveBeenCalledTimes(1));
+    mocks.user = { id: "22222222-2222-4222-8222-222222222222" };
+    rerender();
+    mocks.user = { id: "11111111-1111-4111-8111-111111111111" };
+    rerender();
+    await act(async () => {
+      finishVerification({ data: { success: true, subscription: { has_access: true, subscribed: true, access_source: "subscription" } }, error: null });
+      expect(await pending).toBe(false);
+    });
+    expect(mocks.setQueryData).not.toHaveBeenCalled();
+    expect(mocks.invalidateQueries).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(localStorageState.store.size).toBe(0);
+  });
+
+  it.each(["restore", "hosted"] as const)("discards a late %s result after an account switch", async (flow) => {
+    let finishNative!: (value: unknown) => void;
+    const nativeResult = new Promise((resolve) => { finishNative = resolve; });
+    if (flow === "restore") mocks.restorePurchases.mockReturnValueOnce(nativeResult);
+    else mocks.presentPaywallIfNeeded.mockReturnValueOnce(nativeResult);
+    const { result, rerender } = renderHook(() => useAppleSubscription());
+    let pending!: Promise<boolean>;
+    act(() => {
+      pending = flow === "restore" ? result.current.handleRestore() : result.current.handlePresentRevenueCatPaywall();
+    });
+    mocks.user = { id: "22222222-2222-4222-8222-222222222222" };
+    rerender();
+    await act(async () => {
+      finishNative(flow === "restore" ? { productId: "cosmiq_premium_yearly", transactionId: "late-restore" } : true);
+      expect(await pending).toBe(false);
+    });
+    expect(mocks.recoverPurchases).not.toHaveBeenCalled();
+    expect(mocks.functionsInvoke).not.toHaveBeenCalled();
+    expect(mocks.setQueryData).not.toHaveBeenCalled();
+    expect(mocks.invalidateQueries).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it("cancels deferred verification retries and recovery state on sign-out", async () => {
+    vi.useFakeTimers();
+    mocks.functionsInvoke.mockResolvedValueOnce({ data: null, error: new Error("Failed to send a request to the Edge Function") });
+    const { result, rerender } = renderHook(() => useAppleSubscription());
+    await act(async () => { expect(await result.current.handlePurchase("cosmiq_premium_yearly")).toBe(false); });
+    expect(result.current.activationRecoveryPending).toBe(true);
+    mocks.functionsInvoke.mockClear();
+    mocks.setQueryData.mockClear();
+    mocks.user = null;
+    rerender();
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(mocks.functionsInvoke).not.toHaveBeenCalled();
+    expect(mocks.setQueryData).not.toHaveBeenCalled();
+    expect(result.current.activationRecoveryPending).toBe(false);
+    expect(result.current.productError).toBeNull();
   });
 
   it("shows an activation error when Apple succeeds but server verification fails", async () => {
@@ -682,7 +920,7 @@ describe("useAppleSubscription", () => {
     });
   });
 
-  it("keeps TestFlight sandbox subscriptions unlocked when backend binding points at an old account", async () => {
+  it("rejects TestFlight purchases linked to another account just like production purchases", async () => {
     mocks.purchase.mockResolvedValueOnce({
       productId: "cosmiq_premium_yearly",
       transactionId: "sandbox-conflict-tx",
@@ -709,20 +947,18 @@ describe("useAppleSubscription", () => {
       success = await result.current.handlePurchase("cosmiq_premium_yearly");
     });
 
-    expect(success).toBe(true);
+    expect(success).toBe(false);
     expect(mocks.setQueryData).toHaveBeenCalledWith(
       ["access-state", "11111111-1111-4111-8111-111111111111"],
       expect.objectContaining({
-        has_access: true,
-        access_source: "subscription",
-        subscribed: true,
-        plan: "yearly",
+        has_access: false,
+        subscribed: false,
       }),
     );
     expect(globalThis.localStorage.getItem(
       "cosmiq.rejectedLocalSubscriptionTransactions.v1.11111111-1111-4111-8111-111111111111",
-    )).toBeNull();
-    expect(mocks.toast).not.toHaveBeenCalledWith(
+    )).toContain("sandbox-conflict-tx");
+    expect(mocks.toast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Subscription already linked",
         variant: "destructive",
@@ -730,7 +966,7 @@ describe("useAppleSubscription", () => {
     );
   });
 
-  it("unlocks locally when Apple succeeds but the verification function is unreachable", async () => {
+  it("retains local access but reports activation pending when verification is unreachable", async () => {
     mocks.functionsInvoke.mockResolvedValueOnce({
       data: null,
       error: new Error("Failed to send a request to the Edge Function"),
@@ -743,7 +979,8 @@ describe("useAppleSubscription", () => {
       success = await result.current.handlePurchase("cosmiq_premium_monthly");
     });
 
-    expect(success).toBe(true);
+    expect(success).toBe(false);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Finishing subscription activation" }));
     expect(mocks.setQueryData).toHaveBeenCalledWith(
       ["access-state", "11111111-1111-4111-8111-111111111111"],
       expect.objectContaining({
@@ -765,7 +1002,7 @@ describe("useAppleSubscription", () => {
     )).toContain("2099-01-01T00:00:00.000Z");
   });
 
-  it("unlocks locally when RevenueCat returns a fresh purchase transaction before expiration is hydrated", async () => {
+  it("uses the verified server expiration when the fresh Apple transaction is not yet hydrated", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-18T00:23:39.000Z"));
     try {
@@ -793,7 +1030,7 @@ describe("useAppleSubscription", () => {
           access_source: "subscription",
           subscribed: true,
           plan: "yearly",
-          subscription_end: "2026-05-18T00:38:39.000Z",
+          subscription_end: "2099-01-01T00:00:00.000Z",
         }),
       );
     } finally {
@@ -809,7 +1046,7 @@ describe("useAppleSubscription", () => {
           data: null,
           error: new Error("Failed to send a request to the Edge Function"),
         })
-        .mockResolvedValueOnce({ data: { success: true }, error: null });
+        .mockResolvedValueOnce({ data: { success: true, subscription: { has_access: true, subscribed: true, access_source: "subscription", trial_ends_at: null } }, error: null });
 
       const { result } = renderHook(() => useAppleSubscription());
 
@@ -838,7 +1075,7 @@ describe("useAppleSubscription", () => {
     }
   });
 
-  it("does not reject a TestFlight subscription when a deferred verification retry reports a binding conflict", async () => {
+  it("rejects a TestFlight subscription when deferred verification reports a binding conflict", async () => {
     vi.useFakeTimers();
     try {
       mocks.purchase.mockResolvedValueOnce({
@@ -877,11 +1114,11 @@ describe("useAppleSubscription", () => {
 
       expect(globalThis.localStorage.getItem(
         "cosmiq.localSubscriptionAccess.v1.11111111-1111-4111-8111-111111111111",
-      )).toContain("sandbox-deferred-conflict-tx");
+      )).toBeNull();
       expect(globalThis.localStorage.getItem(
         "cosmiq.rejectedLocalSubscriptionTransactions.v1.11111111-1111-4111-8111-111111111111",
-      )).toBeNull();
-      expect(mocks.setQueryData).not.toHaveBeenCalledWith(
+      )).toContain("sandbox-deferred-conflict-tx");
+      expect(mocks.setQueryData).toHaveBeenCalledWith(
         ["access-state", "11111111-1111-4111-8111-111111111111"],
         expect.objectContaining({
           has_access: false,
@@ -950,7 +1187,7 @@ describe("useAppleSubscription", () => {
       success = await result.current.handlePurchase("cosmiq_premium_yearly");
     });
 
-    expect(success).toBe(true);
+    expect(success).toBe(false);
     expect(mocks.setQueryData).toHaveBeenCalledWith(
       ["access-state", "11111111-1111-4111-8111-111111111111"],
       expect.objectContaining({
@@ -989,7 +1226,7 @@ describe("useAppleSubscription", () => {
       success = await result.current.handlePurchase("cosmiq_premium_yearly");
     });
 
-    expect(success).toBe(true);
+    expect(success).toBe(false);
     expect(mocks.setQueryData).toHaveBeenCalledWith(
       ["access-state", "11111111-1111-4111-8111-111111111111"],
       expect.objectContaining({
@@ -1030,7 +1267,7 @@ describe("useAppleSubscription", () => {
         success = await result.current.handlePurchase("cosmiq_premium_yearly");
       });
 
-      expect(success).toBe(true);
+      expect(success).toBe(false);
       expect(mocks.setQueryData).toHaveBeenCalledWith(
         ["access-state", "11111111-1111-4111-8111-111111111111"],
         expect.objectContaining({
@@ -1223,4 +1460,34 @@ describe("useAppleSubscription", () => {
     const { result } = renderHook(() => useAppleSubscription());
     expect(result.current.hasOfferCode).toBe(false);
   });
+  it("uses authenticated lifetime access without purchasing, restoring or relinking Apple", async () => {
+    mocks.accessState = { has_access: true, access_source: "manual", subscribed: true, trial_ends_at: null };
+    mocks.currentEntitlement = { productId: "cosmiq_premium_yearly", transactionId: "foreign",
+      appAccountToken: "22222222-2222-4222-8222-222222222222" };
+    const { result } = renderHook(() => useAppleSubscription());
+    await act(async () => {
+      expect(await result.current.handlePurchase("cosmiq_premium_yearly")).toBe(true);
+      expect(await result.current.handleRestore()).toBe(true);
+      expect(await result.current.handlePresentRevenueCatPaywall()).toBe(true);
+      expect(await result.current.handleRecoverExistingSubscription("test")).toBe("verified");
+    });
+    expect(mocks.purchase).not.toHaveBeenCalled();
+    expect(mocks.restorePurchases).not.toHaveBeenCalled();
+    expect(mocks.recoverPurchases).not.toHaveBeenCalled();
+    expect(mocks.presentPaywallIfNeeded).not.toHaveBeenCalled();
+    expect(mocks.functionsInvoke).not.toHaveBeenCalled();
+    expect(result.current.activationRecoveryPending).toBe(false);
+  });
+
+  it("does not reuse an owner action after switching to another account", async () => {
+    mocks.accessState = { has_access: true, access_source: "manual", subscribed: true, trial_ends_at: null };
+    const { result, rerender } = renderHook(() => useAppleSubscription());
+    const oldPurchase = result.current.handlePurchase;
+    mocks.user = { id: "22222222-2222-4222-8222-222222222222" };
+    mocks.accessState = { has_access: false, access_source: "none", subscribed: false, trial_ends_at: null };
+    rerender();
+    await act(async () => { expect(await oldPurchase("cosmiq_premium_yearly")).toBe(false); });
+    expect(mocks.purchase).not.toHaveBeenCalled();
+  });
+
 });

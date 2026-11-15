@@ -1,3 +1,5 @@
+import { recentTaskItems } from "@/shared/taskItems";
+import { COSMIQ_PEP_TALK_CACHE_VERSION } from "@/lib/pepTalkContent";
 import { useState, useEffect } from "react";
 import { parseISO, format, isValid } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
@@ -80,12 +82,14 @@ export const GlobalSearch = ({
   });
 
   const { data: pepTalks, isLoading: pepTalksLoading } = useQuery({
-    queryKey: ["search-pep-talks", currentQuery],
+    queryKey: ["search-pep-talks", COSMIQ_PEP_TALK_CACHE_VERSION, currentQuery],
     enabled: currentQuery.length >= 2,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("pep_talks")
         .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .or(pepTalkSearchFilter)
         .limit(10);
 
@@ -116,16 +120,13 @@ export const GlobalSearch = ({
         throw new Error('User not authenticated');
       }
       
-      const { data, error } = await supabase
-        .from('daily_tasks')
-        .select('*')
-        .eq('user_id', user.id)
-        .or(taskSearchFilter)
-        .order('task_date', { ascending: false })
-        .limit(10);
-
-      if (error) throw error;
-      return data || [];
+      return recentTaskItems(async (offset,size) => {
+        const {data,error} = await supabase.from('daily_tasks').select('*')
+          .eq('user_id',user.id).or(taskSearchFilter)
+          .order('task_date',{ascending:false}).order('id').range(offset,offset+size-1);
+        if (error) throw error;
+        return data ?? [];
+      }, 10);
     },
     enabled: currentQuery.length >= 2 && !!user,
   });

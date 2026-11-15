@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   useEpicsMock: vi.fn(),
+  pathfinder: vi.fn(),
   dismissTutorialMock: vi.fn(),
 }));
+
+vi.mock("@/hooks/useAuth",()=>({useAuth:()=>({user:{id:"campaign-owner"}})}));
 
 vi.mock("@/hooks/useEpics", () => ({
   useEpics: () => mocks.useEpicsMock(),
@@ -22,7 +25,7 @@ vi.mock("@/components/CampaignCard", () => ({
 }));
 
 vi.mock("@/components/Pathfinder", () => ({
-  Pathfinder: () => null,
+  Pathfinder: (props: unknown) => { mocks.pathfinder(props); return null; },
 }));
 
 vi.mock("@/components/JoinEpicDialog", () => ({
@@ -78,6 +81,7 @@ describe("EpicsTab", () => {
     render(<EpicsTab />);
 
     expect(screen.getByLabelText(/Create campaign/i)).toBeInTheDocument();
+    expect(mocks.pathfinder).toHaveBeenCalledWith(expect.objectContaining({userId:"campaign-owner"}));
   });
 
   it("hides the add-campaign affordance once the user reaches the active campaign limit", () => {

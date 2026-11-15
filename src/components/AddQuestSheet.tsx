@@ -1,11 +1,13 @@
+import { formatHoursEstimate } from '@/utils/formatHoursEstimate';
 import { useState, useRef, useEffect, useCallback, memo, useMemo, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
-import { format, isToday, addMinutes } from "date-fns";
-import { Sliders, CalendarIcon, Inbox, Map, X, Zap, Flame, Mountain, Trash2, Sparkles, History } from "lucide-react";
+import { format, isToday } from "date-fns";
+import { Sliders, CalendarIcon, Inbox, Map, MapPin, X, Zap, Flame, Mountain, Trash2, Sparkles, History } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { QuestLocationAutocompleteInput } from "@/components/QuestLocationAutocompleteInput";
 import { AdvancedQuestOptions } from "@/components/AdvancedQuestOptions";
 import { QuestAttachmentPicker } from "@/components/QuestAttachmentPicker";
 import { Switch } from "@/components/ui/switch";
@@ -32,7 +34,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useCalendarIntegrations } from "@/hooks/useCalendarIntegrations";
-import { parseScheduledTime } from "@/utils/scheduledTime";
+import { getScheduledEndTime, getScheduledDuration, normalizeScheduledTime } from "@/utils/scheduledTime";
 import { SEND_TO_CALENDAR_ENABLED } from "@/utils/calendarFeatureFlags";
 import {
   buildCalendarSendTargetOptions,
@@ -68,6 +70,7 @@ import {
 import { getCompanionFrostedThemeStyle } from "@/lib/companionFrostedTheme";
 
 export interface AddQuestData {
+  keepTimeFixed?: boolean;
   category?: "mind" | "body" | "soul";
   text: string;
   taskDate: string | null;
@@ -103,7 +106,7 @@ interface AddQuestSheetProps {
   presentation?: QuestComposerPresentation;
   prefillDraft?: QuestComposerPrefillDraft | null;
   prefillKey?: string | null;
-  onAdd: (data: AddQuestData) => Promise<void>;
+  onAdd: (data: AddQuestData) => Promise<void | boolean>;
   isAdding?: boolean;
   onCreateCampaign?: () => void;
   preventClose?: boolean;
@@ -114,14 +117,14 @@ interface AddQuestSheetProps {
 }
 
 import {
-  QUEST_FORM_STYLES,
   DIFFICULTY_COLORS,
   type QuestComposerPresentation,
   formatTime12,
   getQuestDifficultyIconClasses,
   getQuestDifficultyOptionClasses,
 } from "@/components/quest-shared";
-import { DurationPickerField, TimePickerField, getNextTimeForStep } from "@/components/scheduling";
+import { QUEST_STORYBOOK_STYLES as QUEST_FORM_STYLES } from "@/components/quest-storybook";
+import { TimePickerField, getNextTimeForStep } from "@/components/scheduling";
 
 type SubmitIntent = "scheduled" | "inbox";
 
@@ -150,6 +153,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [scheduledTime, setScheduledTime] = useState<string | null>(prefilledTime ?? null);
   const [estimatedDuration, setEstimatedDuration] = useState<number | null>(30);
+  const [keepTimeFixed,setKeepTimeFixed] = useState(false);
   const [recurrencePattern, setRecurrencePattern] = useState<string | null>(null);
   const [recurrenceDays, setRecurrenceDays] = useState<number[]>([]);
   const [recurrenceMonthDays, setRecurrenceMonthDays] = useState<number[]>([]);
@@ -224,6 +228,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
       reminderMinutesBefore: snapshot.reminderMinutesBefore,
       reminderOffsetsMinutes: snapshot.reminderOffsetsMinutes,
     });
+    setKeepTimeFixed(snapshot.keepTimeFixed === true);
     setTaskText(snapshot.text);
     setCategory(snapshot.category);
     setDifficulty(snapshot.difficulty);
@@ -303,12 +308,19 @@ export const AddQuestSheet = memo(function AddQuestSheet({
     }
   }, [calendarSendTarget, canShowCalendarSendOption, connections, fallbackCalendarSendTarget]);
 
-  // Reset when sheet closes
+  // Recover once per open session. A new Date instance from a parent refresh
+  // must not make this editor offer to restore the draft it is currently writing.
+  const draftSessionRef = useRef({ open: false, userId: user?.id });
   useEffect(() => {
-    if (!open) {
+    const previous = draftSessionRef.current;
+    const ownerChanged = previous.userId !== user?.id;
+    draftSessionRef.current = { open, userId: user?.id };
+    if (open && previous.open && !ownerChanged) return;
+    if (!open || ownerChanged) {
       setDraftRestoreStatus("idle");
       setSheetView("editor");
       setTemplateBrowserInitialTab("common");
+      setKeepTimeFixed(false);
       setTaskText("");
       setCategory(undefined);
       setDifficulty("medium");
@@ -340,11 +352,12 @@ export const AddQuestSheet = memo(function AddQuestSheet({
       hasEmittedTitleEnteredRef.current = false;
       hasEditedTitleRef.current = false;
       hasEmittedTimeSelectedRef.current = false;
-    } else {
+    }
+    if (open) {
       setDraftRestoreStatus("pending");
       setTaskDate(format(selectedDate, "yyyy-MM-dd"));
     }
-  }, [open, selectedDate]);
+  }, [open, selectedDate, user?.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -357,6 +370,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
     setDifficulty(prefillDraft.difficulty ?? "medium");
     setScheduledTime(prefillDraft.scheduledTime ?? null);
     setEstimatedDuration(prefillDraft.estimatedDuration ?? 30);
+    setKeepTimeFixed(false);
     setRecurrencePattern(prefillDraft.recurrencePattern ?? null);
     setRecurrenceDays(prefillDraft.recurrenceDays ?? []);
     setRecurrenceMonthDays(prefillDraft.recurrenceMonthDays ?? []);
@@ -415,19 +429,20 @@ export const AddQuestSheet = memo(function AddQuestSheet({
     user?.id,
   ]);
 
-  const endTime = useMemo(() => {
-    if (!scheduledTime || !estimatedDuration) return null;
-    const base = parseScheduledTime(scheduledTime);
-    if (!base) return null;
-    return format(addMinutes(base, estimatedDuration), "HH:mm");
-  }, [scheduledTime, estimatedDuration]);
+  const endTime = getScheduledEndTime(scheduledTime, estimatedDuration);
+  const endTimeLabel = endTime && endTime <= (normalizeScheduledTime(scheduledTime) ?? "")
+    ? "End time (next day)" : "End time";
+  const handleEndTimeChange = (time: string | null) => {
+    const duration = getScheduledDuration(scheduledTime, time);
+    if (duration !== null) setEstimatedDuration(duration);
+  };
 
   const trimmedTaskText = taskText.trim();
 
   const durationLabel = useMemo(() => {
     if (!estimatedDuration) return "No duration";
     if (estimatedDuration === 1440) return "All Day";
-    if (estimatedDuration >= 60) return `${estimatedDuration / 60}h`;
+    if (estimatedDuration >= 60) return `${formatHoursEstimate(estimatedDuration / 60)}h`;
     return `${estimatedDuration} min`;
   }, [estimatedDuration]);
 
@@ -462,6 +477,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
     subtasks,
   }), [taskText, difficulty, estimatedDuration, moreInformation, subtasks]);
   const currentQuestDraftSnapshot = useMemo<QuestDraftSnapshot>(() => ({
+    keepTimeFixed,
     text: taskText,
     category,
     taskDate,
@@ -485,6 +501,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
     selectedTemplate,
     updatedAt: new Date().toISOString(),
   }), [
+    keepTimeFixed,
     attachments,
     creationSource,
     difficulty,
@@ -656,13 +673,14 @@ export const AddQuestSheet = memo(function AddQuestSheet({
 
     const shouldSendToCalendar = intent === "scheduled" && sendToCalendar && canShowCalendarSendOption;
 
-    await onAdd({
+    const saved = await onAdd({
       text: taskText,
       category,
       taskDate: intent === "inbox" ? null : taskDate,
       difficulty,
       scheduledTime: intent === "inbox" ? null : scheduledTime,
       estimatedDuration,
+      keepTimeFixed,
       recurrencePattern,
       recurrenceDays,
       recurrenceMonthDays,
@@ -682,9 +700,10 @@ export const AddQuestSheet = memo(function AddQuestSheet({
       attachments,
       creationSource: resolvedCreationSource,
     });
+    if (saved === false) return;
     clearQuestDraftSnapshot(user?.id);
     onOpenChange(false);
-  }, [taskText, category, recurrencePattern, creationSource, scheduledTime, onAdd, taskDate, difficulty, estimatedDuration, recurrenceDays, recurrenceMonthDays, recurrenceCustomPeriod, reminderEnabled, reminderMinutesBefore, reminderOffsetsMinutes, moreInformation, location, sendToCalendar, canShowCalendarSendOption, selectedCalendarSendTarget, subtasks, attachments, onOpenChange, user?.id]);
+  }, [taskText, category, keepTimeFixed, recurrencePattern, creationSource, scheduledTime, onAdd, taskDate, difficulty, estimatedDuration, recurrenceDays, recurrenceMonthDays, recurrenceCustomPeriod, reminderEnabled, reminderMinutesBefore, reminderOffsetsMinutes, moreInformation, location, sendToCalendar, canShowCalendarSendOption, selectedCalendarSendTarget, subtasks, attachments, onOpenChange, user?.id]);
 
   const submitWithTemplateHandling = useCallback(async (intent: SubmitIntent) => {
     if (selectedTemplate && hasTemplateCustomizations) {
@@ -840,6 +859,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
   return (
     <Sheet open={open} onOpenChange={requestOpenChange}>
       <SheetContent
+        onInteractOutside={(event) => { if (event.target instanceof Element && event.target.closest(".pac-container")) event.preventDefault(); }}
         side={isDesktopPanel ? "right" : "bottom"}
         data-testid={isDesktopPanel ? "add-quest-desktop-panel" : "add-quest-mobile-sheet"}
         data-tour="add-quest-sheet"
@@ -861,7 +881,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
             <div className={cn("flex-shrink-0 px-5 py-5", QUEST_FORM_STYLES.desktopPanelHeader)}>
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[hsl(var(--stardust-gold))]">
+                  <p className="quest-storybook-title">
                     New Quest
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">{summaryLine}</p>
@@ -879,6 +899,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                 <Input
                   data-tour="add-quest-title-input"
                   placeholder="Quest Title"
+                  aria-label="Quest title"
                   value={taskText}
                   onChange={(e) => handleTaskTextChange(e.target.value)}
                   onBlur={handleTaskTextBlur}
@@ -893,6 +914,8 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                       <button
                         key={value}
                         onClick={() => setDifficulty(value)}
+                        aria-pressed={difficulty === value}
+                        data-quest-difficulty={value}
                         className={getQuestDifficultyOptionClasses(value, difficulty === value)}
                       >
                         <span className={getQuestDifficultyIconClasses(value, difficulty === value)}>
@@ -915,23 +938,31 @@ export const AddQuestSheet = memo(function AddQuestSheet({
               </div>
             </div>
           ) : (
-            <div className={cn("px-4 pt-2 pb-2 flex-shrink-0", QUEST_FORM_STYLES.mobileHeader)}>
-              <div className={QUEST_FORM_STYLES.mobileHeaderGlow} />
+            <div className={cn("px-4 pt-4 pb-3 flex-shrink-0", QUEST_FORM_STYLES.mobileHeader)}>
+              <div className={QUEST_FORM_STYLES.mobileHeaderGlow} aria-hidden="true" />
+              <div className="relative mb-4 flex items-center gap-3 pr-12">
+                <span className={QUEST_FORM_STYLES.heroIcon} aria-hidden="true"><Sparkles className="h-5 w-5" /></span>
+                <div>
+                  <p className="quest-storybook-title">New quest</p>
+                  <p className="mt-1 text-xs text-muted-foreground">A small step. A little momentum.</p>
+                </div>
+              </div>
               <button
                 onClick={() => requestOpenChange(false)}
-                className={cn("absolute top-2 right-4 z-10", QUEST_FORM_STYLES.mobileHeaderUtilityButton)}
+                className={cn("absolute top-4 right-4 z-10", QUEST_FORM_STYLES.mobileHeaderUtilityButton)}
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
               </button>
 
               <div data-testid="add-quest-editor-header" className="pt-0 text-foreground">
-                <div className="pr-12">
+                <div>
                   <div className={QUEST_FORM_STYLES.titleFieldShell}>
                     <div className={QUEST_FORM_STYLES.titleFieldInner}>
                       <Input
                         data-tour="add-quest-title-input"
                         placeholder="Quest Title"
+                        aria-label="Quest title"
                         value={taskText}
                         onChange={(e) => handleTaskTextChange(e.target.value)}
                         onBlur={handleTaskTextBlur}
@@ -960,6 +991,8 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                     <button
                       key={value}
                       onClick={() => setDifficulty(value)}
+                      aria-pressed={difficulty === value}
+                      data-quest-difficulty={value}
                       className={cn("flex-1", getQuestDifficultyOptionClasses(value, difficulty === value))}
                     >
                       <span className={getQuestDifficultyIconClasses(value, difficulty === value)}>
@@ -1082,7 +1115,8 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                 <TimePickerField
                   value={scheduledTime}
                   onChange={setScheduledTime}
-                  placeholder="Time"
+                  label="Start time"
+                  placeholder="Start time"
                   ariaLabel="Custom quest time"
                   variant="quest-soft"
                   tone={difficulty}
@@ -1107,16 +1141,30 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                   })}
                 />
 
-                <DurationPickerField
-                  value={estimatedDuration}
-                  onChange={setEstimatedDuration}
+                <TimePickerField
+                  label={endTimeLabel}
+                  value={endTime}
+                  onChange={handleEndTimeChange}
+                  placeholder="End time"
+                  ariaLabel="Custom quest end time"
                   variant="quest-soft"
                   tone={difficulty}
+                  stepMinutes={30}
+                  triggerProps={{ "aria-label": "End time", disabled: !scheduledTime }}
                 />
               </div>
 
+              <div className={cn(QUEST_FORM_STYLES.sectionCard, "space-y-2 px-4 py-3")}>
+                <Label htmlFor="add-quest-location" className={cn("flex items-center gap-2 text-sm font-semibold", QUEST_FORM_STYLES.label)}>
+                  <MapPin className="h-4 w-4 text-muted-foreground" />Location <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <QuestLocationAutocompleteInput id="add-quest-location" value={location || ""} onChange={setLocation}
+                  className="h-11 border-white/10 bg-white/5" />
+                <p className={QUEST_FORM_STYLES.helperText}>Choose an address as you type. Open it in Maps from your saved quest.</p>
+              </div>
+
               {scheduledTime && (
-                <AdvancedQuestOptions
+                <><label className="flex items-center gap-3 py-3 text-sm"><input type="checkbox" checked={keepTimeFixed} onChange={e=>setKeepTimeFixed(e.target.checked)}/>Keep this time fixed — plan around this quest</label><AdvancedQuestOptions
                   scheduledTime={scheduledTime}
                   estimatedDuration={estimatedDuration}
                   recurrencePattern={recurrencePattern}
@@ -1149,8 +1197,9 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                   hideLocation
                   requireScheduledTimeForRecurrence
                   visualStyle="quest-soft"
+                  portalClassName="quest-storybook"
                   portalStyle={resolvedCompanionFrostedThemeStyle}
-                />
+                /></>
               )}
 
               <div className={cn(QUEST_FORM_STYLES.sectionCard, "overflow-hidden")}>
@@ -1201,7 +1250,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
               </div>
 
               <div className="px-1">
-                <AdvancedQuestOptions
+                <><AdvancedQuestOptions
                   scheduledTime={scheduledTime}
                   estimatedDuration={estimatedDuration}
                   recurrencePattern={recurrencePattern}
@@ -1234,8 +1283,9 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                   hideLocation
                   requireScheduledTimeForRecurrence
                   visualStyle="quest-soft"
+                  portalClassName="quest-storybook"
                   portalStyle={resolvedCompanionFrostedThemeStyle}
-                />
+                /></>
               </div>
 
               <div className={cn(QUEST_FORM_STYLES.sectionCard, "space-y-3 px-4 py-4")}>
@@ -1247,7 +1297,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                 />
               </div>
 
-              <Collapsible open={showAdvanced} onOpenChange={setShowAdvanced}>
+              {canShowCalendarSendOption && <Collapsible open={showAdvanced} onOpenChange={setShowAdvanced}>
                 <CollapsibleTrigger asChild>
                   <Button
                     variant="ghost"
@@ -1264,41 +1314,6 @@ export const AddQuestSheet = memo(function AddQuestSheet({
 
                 <CollapsibleContent>
                   <div className="mt-3 space-y-4">
-                    <AdvancedQuestOptions
-                      scheduledTime={scheduledTime}
-                      estimatedDuration={estimatedDuration}
-                      recurrencePattern={recurrencePattern}
-                      recurrenceDays={recurrenceDays}
-                      recurrenceMonthDays={recurrenceMonthDays}
-                      recurrenceCustomPeriod={recurrenceCustomPeriod}
-                      reminderEnabled={reminderEnabled}
-                      reminderMinutesBefore={reminderMinutesBefore}
-                      reminderOffsetsMinutes={reminderOffsetsMinutes}
-                      onScheduledTimeChange={setScheduledTime}
-                      onEstimatedDurationChange={setEstimatedDuration}
-                      onRecurrencePatternChange={setRecurrencePattern}
-                      onRecurrenceDaysChange={setRecurrenceDays}
-                      onRecurrenceMonthDaysChange={setRecurrenceMonthDays}
-                      onRecurrenceCustomPeriodChange={setRecurrenceCustomPeriod}
-                      onReminderEnabledChange={handleReminderEnabledChange}
-                      onReminderMinutesBeforeChange={handleReminderMinutesBeforeChange}
-                      onReminderOffsetsMinutesChange={applyReminderOffsets}
-                      moreInformation={moreInformation}
-                      onMoreInformationChange={setMoreInformation}
-                      location={location}
-                      onLocationChange={setLocation}
-                      selectedDate={dateObj}
-                      reminderDate={taskDate ? dateObj : null}
-                      taskDifficulty={difficulty}
-                      hideScheduledTime
-                      hideDuration
-                      hideMoreInformation
-                      hideReminder
-                      hideRecurrence
-                      requireScheduledTimeForRecurrence
-                      visualStyle="quest-soft"
-                      portalStyle={resolvedCompanionFrostedThemeStyle}
-                    />
                     {canShowCalendarSendOption && (
                       <div
                         data-testid="add-quest-external-calendar-section"
@@ -1361,7 +1376,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                     )}
                   </div>
                 </CollapsibleContent>
-              </Collapsible>
+              </Collapsible>}
             </div>
           ) : (
             <QuestTemplateBrowser
@@ -1378,7 +1393,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
             className={cn(
               isDesktopPanel
                 ? `flex-shrink-0 flex flex-col gap-3 px-5 pt-4 ${QUEST_FORM_STYLES.desktopPanelFooter} pb-5`
-                : "flex-shrink-0 flex flex-col gap-2 px-5 pt-3 bg-transparent pb-[calc(0.75rem+env(safe-area-inset-bottom))]",
+                : `flex-shrink-0 flex flex-col gap-2 px-5 pt-3 ${QUEST_FORM_STYLES.desktopPanelFooter} pb-[calc(0.75rem+env(safe-area-inset-bottom))]`,
             )}
           >
             {isDesktopPanel && (
@@ -1396,8 +1411,10 @@ export const AddQuestSheet = memo(function AddQuestSheet({
                 isDesktopPanel ? "h-14" : "h-12",
                 "w-full rounded-xl font-body text-[1.05rem] tracking-[0.01em] disabled:opacity-100",
                 canSavePrimary ? colors.primaryButton : colors.primaryButtonDisabled,
+                canSavePrimary && "quest-storybook-primary",
               )}
             >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
               {isAdding ? "Adding..." : isInboxDraft ? "Save to Inbox" : "Add Quest"}
             </Button>
             {!isInboxDraft && <Button
@@ -1405,7 +1422,7 @@ export const AddQuestSheet = memo(function AddQuestSheet({
               onClick={handleAddToInbox}
               disabled={isAdding || !canAddToInbox}
               className={cn(
-                isDesktopPanel ? "h-12" : "h-10",
+                isDesktopPanel ? "h-12" : "h-11",
                 "w-full rounded-xl border font-semibold disabled:opacity-45",
                 QUEST_FORM_STYLES.secondaryButton,
               )}

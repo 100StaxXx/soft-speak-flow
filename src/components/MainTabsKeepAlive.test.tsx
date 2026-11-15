@@ -107,6 +107,26 @@ describe("MainTabsKeepAlive", () => {
     vi.restoreAllMocks();
   });
 
+  it("shows each tab's skeleton on first open and preserves the loaded tab on return", async () => {
+    const { rerender } = renderMainTabsKeepAlive("/mentor");
+    for (const [path, label, readyId] of [
+      ["/mentor", "Guide", "mentor-visibility"],
+      ["/journeys", "Agenda", "journeys-visibility"],
+      ["/campaigns", "Journey", "campaigns-visibility"],
+      ["/companion", "Companion", "companion-visibility"],
+    ] as const) {
+      if (path !== "/mentor") rerender(renderMainTabsKeepAliveElement(path));
+      const loading = screen.getByRole("status");
+      expect(loading).toHaveTextContent(`Loading ${label}`);
+      expect(loading.querySelector(".animate-spin")).toBeNull();
+      expect(await screen.findByTestId(readyId)).toHaveTextContent("active");
+      expect(screen.queryByRole("status")).toBeNull();
+    }
+    rerender(renderMainTabsKeepAliveElement("/mentor"));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(mocks.mountCounts.mentor).toBe(1);
+  });
+
   it("provides active/inactive tab visibility through context", async () => {
     const { rerender } = renderMainTabsKeepAlive("/mentor");
 

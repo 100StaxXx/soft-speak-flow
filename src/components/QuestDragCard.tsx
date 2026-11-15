@@ -251,7 +251,7 @@ export const QuestDragCard = React.memo(({
                   "font-semibold",
                   task.is_main_quest ? "text-[hsl(45,100%,60%)]" : "text-muted-foreground"
                 )}>
-                  +{task.xp_reward} XP
+                  ~{task.xp_reward} XP
                 </div>
               </div>
             )}

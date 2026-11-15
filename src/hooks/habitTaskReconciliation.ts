@@ -32,6 +32,7 @@ export interface NormalizedRitualSchedule {
 }
 
 export interface HabitTaskTemplate {
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
   habitId: string;
   userId: string;
   title: string;
@@ -341,6 +342,7 @@ export async function reconcileHabitLinkedTasks(
     const scheduled = isHabitScheduledForDate(
       {
         frequency: template.frequency,
+        ritual_settings: template.ritual_settings,
         custom_days: template.custom_days,
         custom_month_days: template.custom_month_days,
         customPeriod: template.customPeriod ?? null,
@@ -352,7 +354,7 @@ export async function reconcileHabitLinkedTasks(
 
     if (scheduled) {
       if (existingTask) {
-        if (existingTask.completed === true) {
+        if (existingTask.completed === true || existingTask.completed_at) {
           continue;
         }
 
@@ -387,7 +389,7 @@ export async function reconcileHabitLinkedTasks(
       continue;
     }
 
-    if (existingTask && existingTask.completed !== true) {
+    if (existingTask && existingTask.completed !== true && !existingTask.completed_at) {
       deletedTasks.push(existingTask);
     }
   }

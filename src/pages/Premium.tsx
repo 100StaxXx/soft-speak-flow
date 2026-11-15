@@ -6,14 +6,14 @@ import { useAccessStatus } from "@/hooks/useAccessStatus";
 import { AccessCheckError } from "@/components/AccessCheckError";
 
 export default function Premium() {
-  const { hasAccess, loading, error, retry, gateReason } = useAccessStatus();
+  const { hasEntitlement, loading, error, retry, gateReason } = useAccessStatus();
 
   if (loading) {
     return <PageLoader message="Checking your Cosmiq access..." />;
   }
 
-  if (hasAccess) {
-    return <Navigate to="/profile" replace />;
+  if (hasEntitlement) {
+    return <Navigate to="/profile" state={{ openTab: "account" }} replace />;
   }
 
   if (error) return <AccessCheckError retry={retry} />;

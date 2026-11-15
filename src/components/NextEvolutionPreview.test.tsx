@@ -8,9 +8,25 @@ vi.mock("@/hooks/useCompanionMemories", () => ({
   }),
 }));
 
+import { HABIT_XP_REWARDS, QUEST_XP_REWARDS, SYSTEM_XP_REWARDS, MAIN_QUEST_XP_MULTIPLIER } from "@/config/xpRewards";
 import { NextEvolutionPreview } from "./NextEvolutionPreview";
 
 describe("NextEvolutionPreview", () => {
+  it("keeps level progress but removes ready-form reminders when evolution is deferred", () => {
+    render(<NextEvolutionPreview currentStage={1} currentXP={100} nextEvolutionXP={240} progressPercent={100} evolutionDeferred showBondProgress={false} />);
+    expect(screen.getByText("Next Level")).toBeInTheDocument();
+    expect(screen.queryByText(/New form ready|Next form:/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("next-evolution-progress")).not.toHaveClass("motion-safe:animate-pulse");
+  });
+  it("draws truthful base XP tips from reward configuration instead of stale ranges", () => {
+    render(<NextEvolutionPreview currentStage={1} currentXP={39} nextEvolutionXP={60} progressPercent={30} showBondProgress={false} />);
+    expect(screen.getByText(`${HABIT_XP_REWARDS.EASY}–${HABIT_XP_REWARDS.HARD} base XP`)).toBeInTheDocument();
+    expect(screen.getByText(`+${SYSTEM_XP_REWARDS.ALL_HABITS_COMPLETE} base XP bonus`)).toBeInTheDocument();
+    expect(screen.getByText(`${QUEST_XP_REWARDS.EASY}–${QUEST_XP_REWARDS.HARD} base XP`)).toBeInTheDocument();
+    expect(screen.getByText(`Main Quests earn ${MAIN_QUEST_XP_MULTIPLIER}× base XP. Streak boosts and daily limits can change the final award.`)).toBeInTheDocument();
+    expect(screen.queryByText("7-24 XP")).not.toBeInTheDocument();
+    expect(screen.queryByText("8-28 XP (Main Quest 1.5x)")).not.toBeInTheDocument();
+  });
   it("applies near-evolution pulse accent at 97% when not ready", () => {
     render(
       <NextEvolutionPreview

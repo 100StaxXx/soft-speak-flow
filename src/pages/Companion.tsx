@@ -1,8 +1,9 @@
+import { useCompanionEvolutionPreference } from "@/hooks/useCompanionEvolutionPreference";
+import { CompanionSkeleton } from "@/components/CompanionSkeleton";
 import { CompanionErrorBoundary } from "@/components/CompanionErrorBoundary";
 import { PageTransition } from "@/components/PageTransition";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TrendingUp, BookOpen, Package, Sparkles, Timer, Settings } from "lucide-react";
-import { MemoryWhisper } from "@/components/companion/MemoryWhisper";
 import { useCompanion } from "@/hooks/useCompanion";
 import { useAuth } from "@/hooks/useAuth";
 import { usePostOnboardingMentorGuidance } from "@/hooks/usePostOnboardingMentorGuidance";
@@ -10,10 +11,6 @@ import {
   fetchCompanionStoriesAll,
   getCompanionStoriesAllQueryKey,
 } from "@/hooks/useCompanionStory";
-import {
-  fetchCompanionPostcards,
-  getCompanionPostcardsQueryKey,
-} from "@/hooks/useCompanionPostcards";
 import { CinematicPageBackground } from "@/components/CinematicPageBackground";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,11 +27,9 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { ParallaxCard } from "@/components/ui/parallax-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Companion as CompanionData } from "@/hooks/useCompanion";
 import { useMainTabVisibility } from "@/contexts/MainTabVisibilityContext";
-import { outerShellCardClassName } from "@/components/ui/card";
 import {
   useCompanionLayoutMode,
   type CompanionLayoutMode,
@@ -111,24 +106,25 @@ const OverviewTab = memo(({
   isActive: boolean;
 }) => {
   const isDesktop = layoutMode === "desktop";
+  const { deferred } = useCompanionEvolutionPreference(companion?.user_id, companion?.id);
 
   if (isDesktop) {
     return (
       <div className="space-y-6 pt-1">
-        <div className={cn("rounded-2xl border p-4", outerShellCardClassName)}>
-          <MemoryWhisper chance={0.2} className="px-0" />
-        </div>
-
         <div className="grid gap-6 xl:grid-cols-2">
           <div data-tour="companion-progress-area">
-            <LazyNextEvolutionPreview
-              currentXP={companion?.current_xp || 0}
-              nextEvolutionXP={nextEvolutionXP || 0}
-              currentStage={companion?.current_stage || 0}
-              progressPercent={progressToNext}
-            />
+            <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
+              <LazyNextEvolutionPreview
+                evolutionDeferred={deferred && (companion?.current_stage ?? 0) > 0}
+                currentXP={companion?.current_xp || 0}
+                nextEvolutionXP={nextEvolutionXP || 0}
+                currentStage={companion?.current_stage || 0}
+                progressPercent={progressToNext}
+                progressionContext={companion ?? undefined}
+              />
+            </Suspense>
           </div>
-          <LazyXPBreakdown />
+          <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}><LazyXPBreakdown /></Suspense>
         </div>
 
       </div>
@@ -137,23 +133,26 @@ const OverviewTab = memo(({
 
   return (
     <div className="space-y-6 mt-6">
-      <MemoryWhisper chance={0.2} className="px-2" />
 
       <ParallaxCard offset={30}>
-        <LazyCompanionDisplay isVisible={isActive} />
+        <Suspense fallback={<CompanionSkeleton />}><LazyCompanionDisplay isVisible={isActive} /></Suspense>
       </ParallaxCard>
       <ParallaxCard offset={22}>
         <div data-tour="companion-progress-area">
-          <LazyNextEvolutionPreview
-            currentXP={companion?.current_xp || 0}
-            nextEvolutionXP={nextEvolutionXP || 0}
-            currentStage={companion?.current_stage || 0}
-            progressPercent={progressToNext}
-          />
+          <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}>
+            <LazyNextEvolutionPreview
+                evolutionDeferred={deferred && (companion?.current_stage ?? 0) > 0}
+              currentXP={companion?.current_xp || 0}
+              nextEvolutionXP={nextEvolutionXP || 0}
+              currentStage={companion?.current_stage || 0}
+              progressPercent={progressToNext}
+              progressionContext={companion ?? undefined}
+            />
+          </Suspense>
         </div>
       </ParallaxCard>
       <ParallaxCard offset={12}>
-        <LazyXPBreakdown />
+        <Suspense fallback={<Skeleton className="h-48 w-full rounded-xl" />}><LazyXPBreakdown /></Suspense>
       </ParallaxCard>
     </div>
   );
@@ -162,8 +161,8 @@ OverviewTab.displayName = 'OverviewTab';
 
 // Lazy load heavy tab content
 const loadCompanionStoryJournal = () =>
-  import("@/components/CompanionStoryJournal").then((module) => ({
-    default: module.CompanionStoryJournal,
+  import("@/features/storybook/Storybook").then((module) => ({
+    default: module.Storybook,
   }));
 
 const LazyCompanionStoryJournal = lazy(loadCompanionStoryJournal);
@@ -231,7 +230,7 @@ const CompanionTabBar = ({
         onFocus={onStoriesPrefetch}
       >
         <BookOpen className="h-4 w-4" />
-        <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Stories</span>
+        <span className={cn(isDesktop ? "inline" : "hidden sm:inline")}>Storybook</span>
       </TabsTrigger>
       <TabsTrigger
         value="collection"
@@ -247,7 +246,6 @@ const CompanionTabBar = ({
 };
 
 const Companion = () => {
-  const prefersReducedMotion = useReducedMotion();
   const layoutMode = useCompanionLayoutMode();
   const isDesktop = layoutMode === "desktop";
   const { isTabActive } = useMainTabVisibility();
@@ -267,9 +265,17 @@ const Companion = () => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<CompanionTab>("overview");
+  const [focusRequest, setFocusRequest] = useState<{ key: string; mode: "focus" | "resist"; questId?: string }>();
   const [mountedTabs, setMountedTabs] = useState<Record<CompanionTab, boolean>>(() => INITIAL_MOUNTED_TABS);
   const prefetchedResourceKeyRef = useRef<string | null>(null);
   const location = useLocation();
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.has("episode") || params.get("tab") === "stories") {
+      setActiveTab("stories");
+      setMountedTabs(previous => ({ ...previous, stories: true }));
+    }
+  }, [location.search]);
   const previousPathRef = useRef(location.pathname);
   const tutorialRefetchStepRef = useRef<string | null>(null);
   const navigate = useNavigate();
@@ -311,38 +317,14 @@ const Companion = () => {
     return Promise.allSettled(tasks);
   }, [companion?.id, isTabActive, queryClient]);
 
-  const prefetchPostcards = useCallback(() => {
-    if (!isTabActive) {
-      return Promise.resolve([]);
-    }
-    const tasks: Promise<unknown>[] = [];
-
-    if (user?.id) {
-      tasks.push(
-        queryClient.prefetchQuery({
-          queryKey: getCompanionPostcardsQueryKey(user.id),
-          queryFn: () => fetchCompanionPostcards(user.id),
-        }),
-      );
-    }
-
-    return Promise.allSettled(tasks);
-  }, [isTabActive, queryClient, user?.id]);
-
   const prefetchJourneyTabs = useCallback(() => {
     void prefetchStories();
-    void prefetchPostcards();
-  }, [prefetchPostcards, prefetchStories]);
+  }, [prefetchStories]);
 
   const handleStoriesTriggerPrefetch = useCallback(() => {
     if (!isTabActive) return;
     void prefetchStories();
   }, [isTabActive, prefetchStories]);
-
-  const handleCollectionTriggerPrefetch = useCallback(() => {
-    if (!isTabActive) return;
-    void prefetchPostcards();
-  }, [isTabActive, prefetchPostcards]);
 
   const handleTabChange = useCallback(
     (value: string) => {
@@ -359,19 +341,28 @@ const Companion = () => {
 
       if (value === "stories") {
         void prefetchStories();
-      } else if (value === "collection") {
-        void prefetchPostcards();
       }
     },
-    [isTabActive, markTabMounted, prefetchPostcards, prefetchStories],
+    [isTabActive, markTabMounted, prefetchStories],
   );
 
   useEffect(() => {
-    if (location.pathname === "/companion" && previousPathRef.current !== "/companion") {
-      setActiveTab("overview");
+    if (location.pathname === "/companion") {
+      const requestedTab = new URLSearchParams(location.search).get("tab");
+      if (requestedTab && isCompanionTab(requestedTab)) {
+        setActiveTab(requestedTab);
+        markTabMounted(requestedTab);
+        if (requestedTab === "focus") setFocusRequest({
+          key: location.key ?? location.search,
+          mode: new URLSearchParams(location.search).get("mode") === "resist" ? "resist" : "focus",
+          questId: new URLSearchParams(location.search).get("quest") || undefined,
+        });
+      } else if (previousPathRef.current !== "/companion") {
+        setActiveTab("overview");
+      }
     }
     previousPathRef.current = location.pathname;
-  }, [location.pathname]);
+  }, [location.pathname, location.search, location.key, markTabMounted]);
 
   useEffect(() => {
     const shouldRefreshForTutorial =
@@ -428,23 +419,9 @@ const Companion = () => {
   }, [companion?.id, isTabActive, prefetchJourneyTabs, user?.id]);
 
   const renderTabPanels = (contentClassName?: string) => (
-    <AnimatePresence mode="wait">
-      {isLoading ? (
-        <motion.div
-          key="skeleton"
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: prefersReducedMotion ? 0 : 0.15 }}
-        >
-          <OverviewSkeleton />
-        </motion.div>
-      ) : (
-        <motion.div
-          key="content"
-          initial={prefersReducedMotion ? false : { opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-        >
+    isLoading ? <OverviewSkeleton /> : (
+        // Keep real content visible even if iOS suspends animation frames.
+        <div data-testid="companion-tab-panels">
           <TabsContent
             value="overview"
             forceMount
@@ -470,7 +447,7 @@ const Companion = () => {
           >
             {mountedTabs.focus && (
               <Suspense fallback={<TabLoadingFallback />}>
-                <LazyFocusTab layoutMode={layoutMode} />
+                <LazyFocusTab layoutMode={layoutMode} focusRequestKey={focusRequest?.key} requestedMode={focusRequest?.mode} questId={focusRequest?.questId} />
               </Suspense>
             )}
           </TabsContent>
@@ -482,7 +459,7 @@ const Companion = () => {
           >
             {mountedTabs.stories && (
               <Suspense fallback={<TabLoadingFallback />}>
-                <LazyCompanionStoryJournal layoutMode={layoutMode} />
+                <LazyCompanionStoryJournal layoutMode={layoutMode} isActive={isTabActive && activeTab === "stories"} />
               </Suspense>
             )}
           </TabsContent>
@@ -498,9 +475,8 @@ const Companion = () => {
               </Suspense>
             )}
           </TabsContent>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        </div>
+      )
   );
 
   const renderContent = () => {
@@ -534,14 +510,14 @@ const Companion = () => {
             <Sparkles className="h-16 w-16 mx-auto text-primary" />
             <h2 className="text-2xl font-bold">No Companion Found</h2>
             <p className="text-muted-foreground max-w-md">
-              It looks like you haven't created your companion yet. Please complete the onboarding process to get started.
+              Your companion setup wasn't saved. Choose your companion to continue—you don't need to repeat the rest of onboarding.
             </p>
             <Button
               variant="default"
-              onClick={() => navigate('/onboarding')}
+              onClick={() => navigate('/onboarding?repair=companion')}
               className="mt-4 h-11 px-6"
             >
-              Start Onboarding
+              Choose my companion
             </Button>
           </div>
         </div>
@@ -592,7 +568,7 @@ const Companion = () => {
                 <CompanionTabBar
                   layoutMode={layoutMode}
                   onStoriesPrefetch={handleStoriesTriggerPrefetch}
-                  onCollectionPrefetch={handleCollectionTriggerPrefetch}
+                  onCollectionPrefetch={undefined}
                 />
               </div>
 
@@ -613,7 +589,7 @@ const Companion = () => {
         <CompanionTabBar
           layoutMode={layoutMode}
           onStoriesPrefetch={handleStoriesTriggerPrefetch}
-          onCollectionPrefetch={handleCollectionTriggerPrefetch}
+          onCollectionPrefetch={undefined}
         />
 
         {renderTabPanels()}

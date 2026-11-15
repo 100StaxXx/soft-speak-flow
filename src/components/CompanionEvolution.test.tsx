@@ -186,6 +186,11 @@ class MockPreloadImage {
   }
 }
 
+const presentFrame = (video: HTMLVideoElement) => {
+  video.requestVideoFrameCallback = vi.fn(callback => { callback(0, {} as VideoFrameCallbackMetadata); return 1; });
+  fireEvent.playing(video);
+};
+
 const originalImage = globalThis.Image;
 const originalMediaPlay = HTMLMediaElement.prototype.play;
 const originalMediaPause = HTMLMediaElement.prototype.pause;
@@ -300,7 +305,7 @@ describe("CompanionEvolution", () => {
 
     await flushTimers(FULL_SEQUENCE_MS.apex);
     expect(dialog).toHaveAttribute("data-phase", "reveal");
-    expect(screen.getByText("Evolved!")).toBeInTheDocument();
+    expect(screen.getByText("Growing together")).toBeInTheDocument();
     expect(screen.getByTestId("evolution-reveal-rings")).toBeInTheDocument();
     expect(screen.getByTestId("evolution-stage-transition")).toHaveTextContent("Form 1 • Hatchling");
     expect(screen.getByTestId("evolution-stage-transition")).toHaveTextContent("Form 2 • Initiate");
@@ -418,7 +423,7 @@ describe("CompanionEvolution", () => {
     expect(mocks.hapticsMediumMock).not.toHaveBeenCalled();
   });
 
-  it("plays a ready evolution animation video after the flash reveal", async () => {
+  it("plays the cinematic directly without a legacy flash reveal", async () => {
     const props = {
       ...buildProps(),
       animationVideoUrl: "https://example.com/evolution.mp4",
@@ -432,16 +437,15 @@ describe("CompanionEvolution", () => {
     const primedVideo = screen.getByTestId("evolution-animation-video");
     expect(primedVideo).toHaveAttribute("data-animation-visible", "false");
     expect(primedVideo).toHaveStyle({ opacity: "0" });
-    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
-
-    await flushTimers(
-      FULL_SEQUENCE_MS.hold +
-      FULL_SEQUENCE_MS.charge +
-      FULL_SEQUENCE_MS.conceal +
-      FULL_SEQUENCE_MS.strobe +
-      FULL_SEQUENCE_MS.apex,
-    );
-
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("evolution-art-stage")).toHaveAttribute("data-strobe-enabled", "false");
+    expect(screen.queryByTestId("evolution-hatching-overlay")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("evolution-convergence-particles")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("companion-motion-layer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Growing together")).not.toBeInTheDocument();
+    expect(dialog).toHaveAttribute("aria-describedby", "evolution-description");
+    expect(document.getElementById("evolution-description")).toHaveTextContent("Your companion is evolving.");
+    expect(screen.getByTestId("evolution-reveal-art")).toHaveAttribute("aria-hidden", "true");
     expect(dialog).toHaveAttribute("data-phase", "reveal");
     const video = screen.getByTestId("evolution-animation-video") as HTMLVideoElement;
     expect(video).toHaveAttribute("src", props.animationVideoUrl);
@@ -449,6 +453,8 @@ describe("CompanionEvolution", () => {
     expect(video.playsInline).toBe(true);
     expect(video).toHaveAttribute("data-animation-ready", "true");
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(video).toHaveStyle({ opacity: "0" });
+    presentFrame(video);
     expect(video).toHaveStyle({ opacity: "1" });
     expect(screen.getByTestId("evolution-reveal-art")).toHaveAttribute("data-hold-for-animation", "true");
 
@@ -462,9 +468,38 @@ describe("CompanionEvolution", () => {
     });
 
     expect(video).toHaveAttribute("data-animation-ended", "true");
+    expect(screen.getByTestId("evolution-reveal-art").querySelector('[data-testid="companion-habitat"]')).toBeInTheDocument();
+    expect(screen.getByAltText(`Companion after evolving at stage ${props.newStage}`)).not.toHaveClass("bg-black");
     expect(video).toHaveAttribute("data-animation-visible", "false");
     expect(screen.getByTestId("evolution-reveal-art")).toHaveAttribute("data-hold-for-animation", "false");
     expect(screen.getByText("Tap anywhere to continue")).toBeInTheDocument();
+  });
+
+  it("replays the hatch after closing the app on the final frame before Continue", async () => {
+    const props = { ...buildFirstHatchProps(), animationVideoUrl: "https://example.com/hatch.mp4" };
+    const firstRender = render(<CompanionEvolution {...props} />);
+    await prepareEvolution();
+    const firstVideo = screen.getByTestId("evolution-animation-video") as HTMLVideoElement;
+    presentFrame(firstVideo);
+    fireEvent.ended(firstVideo);
+    expect(screen.getByText("Tap anywhere to continue")).toBeInTheDocument();
+    expect(props.onComplete).not.toHaveBeenCalled();
+
+    firstRender.unmount();
+    render(<CompanionEvolution {...props} />);
+    await prepareEvolution();
+    const resumedVideo = screen.getByTestId("evolution-animation-video") as HTMLVideoElement;
+    expect(resumedVideo).toHaveAttribute("data-animation-ended", "false");
+    expect(screen.queryByText("Tap anywhere to continue")).not.toBeInTheDocument();
+    expect(screen.getByTestId("evolution-reveal-art")).toHaveAttribute("data-hold-for-animation", "true");
+    fireEvent.click(screen.getByRole("alertdialog"));
+    expect(props.onComplete).not.toHaveBeenCalled();
+
+    presentFrame(resumedVideo);
+    fireEvent.ended(resumedVideo);
+    fireEvent.click(screen.getByRole("alertdialog"));
+    fireEvent.click(screen.getByRole("alertdialog"));
+    expect(props.onComplete).toHaveBeenCalledTimes(1);
   });
 
   it("does not fall back to a still reveal when the evolution animation video fails", async () => {
@@ -492,6 +527,22 @@ describe("CompanionEvolution", () => {
     expect(props.onAnimationError).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed movie once when both the media event and play promise fail", async () => {
+    let rejectPlayback!: (error: Error) => void;
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {configurable:true,writable:true,
+      value:vi.fn(() => new Promise<void>((_, reject) => { rejectPlayback=reject; }))});
+    const props={...buildProps(),animationVideoUrl:"https://example.com/unavailable.mp4",onPlaybackInterrupted:vi.fn()};
+    render(<CompanionEvolution {...props}/>);
+    await prepareEvolution();
+    await act(async()=>{
+      fireEvent.error(screen.getByTestId("evolution-animation-video"));
+      rejectPlayback(new Error("Media load failed"));
+      await Promise.resolve();
+    });
+    expect(props.onPlaybackInterrupted).toHaveBeenCalledOnce();
+    expect(props.onComplete).not.toHaveBeenCalled();
   });
 
   it("does not fall back to a still reveal when evolution animation playback is rejected", async () => {
@@ -533,7 +584,7 @@ describe("CompanionEvolution", () => {
     expect(props.onAnimationError).not.toHaveBeenCalled();
     expect(props.onComplete).not.toHaveBeenCalled();
     const video = screen.getByTestId("evolution-animation-video");
-    expect(video).toHaveAttribute("data-animation-visible", "true");
+    expect(video).toHaveAttribute("data-animation-visible", "false");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Play animation" })); });
     expect(play).toHaveBeenCalledTimes(2);
     fireEvent.playing(video);
@@ -566,6 +617,7 @@ describe("CompanionEvolution", () => {
       REDUCED_SEQUENCE_MS.apex,
     );
 
+    presentFrame(screen.getByTestId("evolution-animation-video") as HTMLVideoElement);
     expect(screen.getByTestId("evolution-animation-video")).toHaveAttribute(
       "data-animation-visible",
       "true",
@@ -599,7 +651,7 @@ describe("CompanionEvolution", () => {
     expect(artStage).toHaveAttribute("data-strobe-enabled", "true");
     expect(screen.getByTestId("evolution-previous-art")).toBeInTheDocument();
     expect(screen.getByTestId("evolution-reveal-art")).toBeInTheDocument();
-    expect(screen.getByTestId("evolution-reveal-art").querySelector("img")).toHaveAttribute(
+    expect(screen.getByTestId("evolution-reveal-art").querySelector("img[data-companion-image-fit]")).toHaveAttribute(
       "data-companion-image-fit",
       "contain",
     );
@@ -629,7 +681,9 @@ describe("CompanionEvolution", () => {
     expect(videoStage).toBeInTheDocument();
     expect(videoStage.style.height).toBe("");
     expect(videoStage.style.aspectRatio).toContain(String(HATCH_VIDEO_FALLBACK_ASPECT_RATIO));
-    expect(screen.getByTestId("evolution-hatch-video-backdrop")).toBeInTheDocument();
+    expect(screen.queryByTestId("evolution-hatch-video-backdrop")).not.toBeInTheDocument();
+    expect(screen.getByTestId("evolution-hatch-video-layer")).toHaveClass("bg-black");
+    expect(video).toHaveClass("bg-black", "object-contain");
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
     expect(screen.queryByTestId("evolution-hatching-overlay")).not.toBeInTheDocument();
     expect(screen.queryByTestId("evolution-art-stage")).not.toBeInTheDocument();
@@ -687,6 +741,8 @@ describe("CompanionEvolution", () => {
     expect(dialog).toHaveAttribute("data-phase", "reveal");
     const video = screen.getByTestId("evolution-animation-video") as HTMLVideoElement;
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    expect(video).toHaveStyle({ opacity: "0" });
+    presentFrame(video);
     expect(video).toHaveStyle({ opacity: "1" });
   });
 
@@ -768,7 +824,7 @@ describe("CompanionEvolution", () => {
     const dialog = screen.getByRole("alertdialog");
     expect(screen.queryByTestId("evolution-hatch-video")).not.toBeInTheDocument();
     expect(screen.getByTestId("evolution-art-stage")).toHaveAttribute("data-strobe-enabled", "true");
-    const revealArtImage = screen.getByTestId("evolution-reveal-art").querySelector("img");
+    const revealArtImage = screen.getByTestId("evolution-reveal-art").querySelector("img[data-companion-image-fit]");
     expect(revealArtImage).toHaveAttribute("data-companion-image-fit", "contain");
 
     await flushTimers(FULL_SEQUENCE_MS.hold + FULL_SEQUENCE_MS.charge);
@@ -853,6 +909,7 @@ describe("CompanionEvolution", () => {
     const props = {
       ...buildProps(),
       animationVideoUrl: "https://example.com/never-ending-evolution.mp4",
+      onPlaybackInterrupted: vi.fn(),
     };
     render(<CompanionEvolution {...props} />);
     await prepareEvolution();
@@ -861,7 +918,8 @@ describe("CompanionEvolution", () => {
 
     expect(screen.queryByRole("button", { name: "Tap anywhere to continue" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close evolution modal" }));
-    expect(props.onComplete).toHaveBeenCalledTimes(1);
+    expect(props.onComplete).not.toHaveBeenCalled();
+    expect(props.onPlaybackInterrupted).toHaveBeenCalledOnce();
   });
 
   it("plays animation side effects only once across rerenders", async () => {

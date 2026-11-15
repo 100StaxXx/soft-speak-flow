@@ -1,3 +1,6 @@
+import type { QuestCreditFields } from "@/components/calendar/QuestCredit";
+import { materializeQuests } from './materializeQuests';
+import { shiftCommitmentDate } from '../../supabase/functions/_shared/commitmentSchedule';
 import { supabase } from "@/integrations/supabase/client";
 import type { TaskAttachment } from "@/types/questAttachments";
 import { createQuestAttachmentSignedUrlMap } from "@/utils/questAttachmentUrls";
@@ -9,8 +12,16 @@ export interface DailySubtask {
   sort_order: number | null;
 }
 
-export interface DailyTask {
+export interface DailyTask extends QuestCreditFields {
+  session_outcome?: string | null;
+  session_series_anchor?: string | null;
   id: string;
+  schedule_timezone?: string | null;
+  schedule_end_time?: string | null;
+  schedule_source_date?: string | null;
+  schedule_source_time?: string | null;
+  recurrence_override?: boolean;
+  manual_series_id?: string | null;
   user_id: string;
   task_text: string;
   difficulty: string | null;
@@ -78,6 +89,14 @@ const DAILY_TASKS_SELECT_WITHOUT_ATTACHMENTS = `
   contact:contacts!contact_id(id, name, avatar_url),
   subtasks(id, title, completed, sort_order)
 `;
+
+export async function selectWithAgendaCredit<T extends { error: { message?: string } | null }>(
+  select: string, fetch: (columns: string) => PromiseLike<T>,
+): Promise<T> {
+  const result = await fetch(select + ", agenda_milestone_credit");
+  if (result.error?.message?.includes("agenda_milestone_credit")) return fetch(select);
+  return result;
+}
 
 export const NETWORK_TASK_FETCH_ERROR_MESSAGE = "Network error. Please check your connection and try again.";
 
@@ -168,20 +187,21 @@ function throwDailyTasksFetchError(error: { message?: string } | null, label: st
 }
 
 export async function fetchDailyTasksRemote(userId: string, taskDate: string): Promise<DailyTask[]> {
+  await materializeQuests(taskDate);
   const fetchWithSelect = (selectClause: string) =>
     supabase
       .from("daily_tasks")
       .select(selectClause)
       .eq("user_id", userId)
-      .eq("task_date", taskDate)
+      .or(`task_date.eq.${taskDate},and(schedule_timezone.not.is.null,task_date.gte.${shiftCommitmentDate(taskDate,-1)},task_date.lte.${shiftCommitmentDate(taskDate,1)})`)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: false });
 
-  let { data, error } = await fetchWithSelect(DAILY_TASKS_SELECT_WITH_ATTACHMENTS);
+  let { data, error } = await selectWithAgendaCredit(DAILY_TASKS_SELECT_WITH_ATTACHMENTS, fetchWithSelect);
 
   if (isTaskAttachmentsRelationError(error)) {
     console.warn("daily_tasks query could not embed task_attachments, retrying without attachments relation");
-    ({ data, error } = await fetchWithSelect(DAILY_TASKS_SELECT_WITHOUT_ATTACHMENTS));
+    ({ data, error } = await selectWithAgendaCredit(DAILY_TASKS_SELECT_WITHOUT_ATTACHMENTS, fetchWithSelect));
   }
 
   if (error) {
@@ -200,11 +220,11 @@ export async function fetchDailyTaskByIdRemote(userId: string, taskId: string): 
       .eq("id", taskId)
       .maybeSingle();
 
-  let { data, error } = await fetchWithSelect(DAILY_TASKS_SELECT_WITH_ATTACHMENTS);
+  let { data, error } = await selectWithAgendaCredit(DAILY_TASKS_SELECT_WITH_ATTACHMENTS, fetchWithSelect);
 
   if (isTaskAttachmentsRelationError(error)) {
     console.warn("daily_tasks by id query could not embed task_attachments, retrying without attachments relation");
-    ({ data, error } = await fetchWithSelect(DAILY_TASKS_SELECT_WITHOUT_ATTACHMENTS));
+    ({ data, error } = await selectWithAgendaCredit(DAILY_TASKS_SELECT_WITHOUT_ATTACHMENTS, fetchWithSelect));
   }
 
   if (error) {

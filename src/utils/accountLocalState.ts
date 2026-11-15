@@ -44,6 +44,8 @@ export const clearUserAccountLocalState = (userId: string | null | undefined): v
   for (const key of getLocalStorageKeys()) {
     if (
       key.startsWith(userRecapPrefix)
+      || key === `cosmiq-care-choices:${userId}`
+      || key.startsWith(`cosmiq-evolution-deferred:${userId}:`)
       || key === encounterKey
       || key === guidedTutorialKey
       || key === questDraftKey

@@ -2,8 +2,9 @@
 import { createClient, processLock } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import type { Database } from './types';
-import { authSessionStorage } from '@/utils/authSessionStorage';
+import { authSessionStorage, COSMIQ_AUTH_STORAGE_KEY } from '@/utils/authSessionStorage';
 import { createAuthRecoveryFetch } from '@/utils/authRecovery';
+import { withCompanionProgressionHeader } from '@/utils/companionProgressionFetch';
 import { createRecoverableAuthStorage } from '@/utils/authSignInRecovery';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -58,9 +59,12 @@ const authLock = Capacitor.isNativePlatform() ? processLock : undefined;
 // import { supabase } from "@/integrations/supabase/client";
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  global: { fetch: createAuthRecoveryFetch(SUPABASE_URL) },
+  global: {
+    fetch: withCompanionProgressionHeader(createAuthRecoveryFetch(SUPABASE_URL), SUPABASE_URL),
+  },
   auth: {
     storage: createRecoverableAuthStorage(authSessionStorage),
+    storageKey: COSMIQ_AUTH_STORAGE_KEY,
     persistSession: true,
     autoRefreshToken: true,
     lock: authLock,

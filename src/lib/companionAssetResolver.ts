@@ -20,8 +20,7 @@ import {
 import { getCompanionPresetImageAssetKey } from "@/lib/companionImageFocal";
 import { isPresetEggCompanion } from "@/lib/companionPredicates";
 
-const UNIVERSAL_EGG_ASSET_DIR = "companion-eggs/v2";
-const UNIVERSAL_EGG_CUTOUT_ASSET_DIR = "companion-eggs";
+const UNIVERSAL_EGG_ASSET_DIR = "companion-eggs/v3";
 const COMPANION_PRESET_PUBLIC_PATH_SEGMENT = `/storage/v1/object/public/${COMPANION_PRESET_BUCKET}/`;
 
 interface CompanionAssetSource {
@@ -52,7 +51,7 @@ export const resolveUniversalEggCutoutAssetPath = ({
   element: string;
 }): string => {
   const normalizedElement = coerceCompanionElementId(element);
-  return `${UNIVERSAL_EGG_CUTOUT_ASSET_DIR}/egg__t0_egg__normal__${normalizedElement}.png`;
+  return resolveUniversalEggAssetPath({ element: normalizedElement });
 };
 
 export const getUniversalEggCutoutAssetUrl = (element: string): string =>

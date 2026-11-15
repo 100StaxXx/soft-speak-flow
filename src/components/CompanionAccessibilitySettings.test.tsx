@@ -59,6 +59,7 @@ import { CompanionAccessibilitySettings } from "./CompanionAccessibilitySettings
 
 describe("CompanionAccessibilitySettings", () => {
   beforeEach(() => {
+    localStorage.clear();
     mocks.user = { id: "user-1" };
     mocks.profile = { readable_quest_cards_enabled: false };
     mocks.autoplayVoice = false;
@@ -68,23 +69,16 @@ describe("CompanionAccessibilitySettings", () => {
     vi.clearAllMocks();
   });
 
-  it("enables spoken replies from the accessibility setting", () => {
-    render(<CompanionAccessibilitySettings />);
-
-    fireEvent.click(screen.getByRole("switch", { name: "Read companion replies aloud" }));
-
-    expect(mocks.setMuteSpokenReplies).toHaveBeenCalledWith(false);
-    expect(mocks.setAutoplayVoice).toHaveBeenCalledWith(true);
-  });
-
-  it("turns spoken replies off from the accessibility setting", () => {
+  it("does not expose retired companion voice controls even with old preferences", () => {
     mocks.autoplayVoice = true;
-
     render(<CompanionAccessibilitySettings />);
-
-    fireEvent.click(screen.getByRole("switch", { name: "Read companion replies aloud" }));
-
-    expect(mocks.setAutoplayVoice).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole("switch", { name: "Read companion replies aloud" })).not.toBeInTheDocument();
+    const readAloud=screen.getByRole("switch",{name:"Read Agenda replies aloud"});
+    expect(readAloud).not.toBeChecked();
+    fireEvent.click(readAloud);
+    expect(readAloud).toBeChecked();
+    expect(localStorage.getItem("cosmiq-agenda-read-aloud:user-1")).toBe("true");
+    expect(mocks.setAutoplayVoice).not.toHaveBeenCalled();
     expect(mocks.setMuteSpokenReplies).not.toHaveBeenCalled();
   });
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { removeLightBorderBackgroundFromCompanionImageData } from "@/lib/companionImageBackgroundRemoval";
+import { companionVisibleBounds, removeLightBorderBackgroundFromCompanionImageData } from "@/lib/companionImageBackgroundRemoval";
 
 type CompanionImageCutoutStatus = "idle" | "processing" | "ready" | "skipped" | "failed";
 
@@ -95,7 +95,9 @@ export const useCompanionImageBackgroundCutout = (
         const { imageData, removedPixels } = removeLightBorderBackgroundFromCompanionImageData(sourceImageData);
         const removedRatio = removedPixels / Math.max(1, canvas.width * canvas.height);
 
-        if (removedRatio < MIN_REMOVED_PIXEL_RATIO) {
+        const bounds = companionVisibleBounds(imageData);
+        const hasEmptyMargin = bounds && (bounds.width < canvas.width || bounds.height < canvas.height);
+        if (removedRatio < MIN_REMOVED_PIXEL_RATIO && !hasEmptyMargin) {
           cutoutCache.set(normalizedSrc, { cutoutSrc: null, status: "skipped" });
           setResult({ cutoutSrc: null, status: "skipped" });
           return;
@@ -103,7 +105,13 @@ export const useCompanionImageBackgroundCutout = (
 
         context.putImageData(imageData, 0, 0);
 
-        const cutoutSrc = canvas.toDataURL("image/png");
+        let output = canvas;
+        if (bounds && hasEmptyMargin) {
+          output = document.createElement('canvas');
+          output.width = bounds.width; output.height = bounds.height;
+          output.getContext('2d')!.drawImage(canvas,bounds.x,bounds.y,bounds.width,bounds.height,0,0,bounds.width,bounds.height);
+        }
+        const cutoutSrc = output.toDataURL("image/png");
         cutoutCache.set(normalizedSrc, { cutoutSrc, status: "ready" });
         setResult({ cutoutSrc, status: "ready" });
       } catch {

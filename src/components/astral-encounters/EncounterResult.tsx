@@ -1,3 +1,4 @@
+import { ResistCheckInResult } from './ResistCheckInResult';
 import { motion } from 'framer-motion';
 import { Trophy, Star, Sparkles, XCircle, RefreshCw, Brain, Heart, Dumbbell, Skull, Shield } from 'lucide-react';
 import { Adversary, EncounterResult as ResultType } from '@/types/astralEncounters';
@@ -14,6 +15,7 @@ import {
 interface EncounterResultProps {
   adversary: Adversary;
   result: ResultType;
+  resisted?: boolean;
   accuracy: number;
   xpEarned: number;
   xpCapApplied?: boolean;
@@ -114,7 +116,15 @@ const FallingEmbers = () => {
   );
 };
 
-export const EncounterResultScreen = ({ 
+export const EncounterResultScreen = (props: EncounterResultProps) => {
+  if (typeof props.resisted === 'boolean') {
+    return <ResistCheckInResult resisted={props.resisted} xpEarned={props.xpEarned}
+      xpCapApplied={props.xpCapApplied} onClose={props.onClose} />;
+  }
+  return <GameEncounterResultScreen {...props} />;
+};
+
+const GameEncounterResultScreen = ({
   adversary, 
   result, 
   accuracy, 

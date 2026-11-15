@@ -1,7 +1,11 @@
+vi.mock('@/features/campaign-plan/CampaignPlanPanel',()=>({CampaignPlanPanel:({renderRituals}:any)=> <div data-testid="campaign-plan-panel">{renderRituals?.(null)}</div>}));
+vi.mock("@/features/joint-campaigns/JointCampaignPanel", () => ({ JointCampaignPanel: () => <div data-testid="joint-campaign-panel" /> }));
 import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getCompanionFrostedThemeStyle } from "@/lib/companionFrostedTheme";
+
+vi.mock("@/hooks/useRitualHistory", () => ({ useRitualHistory: () => ({ completions: [], historyReady: false }) }));
 
 const mocks = vi.hoisted(() => ({
   companion: null as { favorite_color: string } | null,
@@ -195,6 +199,21 @@ describe("CampaignCard rename", () => {
     );
   });
 
+  it("shows milestones directly instead of hiding rituals and milestones in one dropdown", () => {
+    render(<CampaignCard campaign={baseJourney} />);
+    expect(screen.getByRole("region", {name:"Campaign milestones"})).toBeVisible();
+    expect(screen.getByRole("button", {name:"Manage milestones"})).toBeVisible();
+    expect(screen.queryByText("Milestones & recurring routines")).not.toBeInTheDocument();
+    expect(screen.queryByText("Today’s Quests")).not.toBeInTheDocument();
+  });
+
+  it("keeps organizer actions off a member’s campaign card", () => {
+    render(<CampaignCard campaign={{ ...baseJourney, user_id: "member", owner_user_id: "owner", progress_percentage: 100 }} onRename={vi.fn()} onAbandon={vi.fn()} onComplete={vi.fn()} />);
+    expect(screen.queryByLabelText("Rename campaign")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("Abandon campaign")).not.toBeInTheDocument();
+    expect(screen.getByTestId("joint-campaign-panel")).toBeInTheDocument();
+  });
+
   it("passes the resolved companion tint to campaign action portals", () => {
     const companionFrostedThemeStyle = getCompanionFrostedThemeStyle("#9b6bff");
 
@@ -356,4 +375,37 @@ describe("CampaignCard rename", () => {
     });
     expect(webShareMock).not.toHaveBeenCalled();
   });
+});
+
+it('shows only title and star path in Journey, then reveals existing campaign tools', () => {
+  render(<CampaignCard compact campaign={baseJourney} onRename={vi.fn()} />);
+  expect(screen.getByText('Campaign Alpha')).toBeInTheDocument();
+  expect(screen.queryByText('A meaningful campaign')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('joint-campaign-panel')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Rename campaign' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Open campaign: Campaign Alpha' }));
+  expect(screen.getByTestId('joint-campaign-panel')).toBeInTheDocument();
+  expect(screen.getByTestId('epic-check-in-drawer')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Rename campaign' })).toBeInTheDocument();
+});
+
+ it("separates destructive management from the title and uses a readable status", () => {
+    const onAbandon=vi.fn();
+    render(<CampaignCard campaign={baseJourney} onRename={vi.fn()} onAbandon={onAbandon} />);
+    expect(screen.getByTestId('campaign-card-shell')).toHaveClass('companion-frosted-planner-dark');
+    expect(screen.getByText('Active')).toHaveClass('bg-emerald-950','text-emerald-100');
+    const abandon=screen.getByRole('button',{name:'Abandon campaign'});
+    expect(screen.getByTestId('campaign-detail-header')).not.toContainElement(abandon);
+    expect(screen.getByTestId('campaign-management-footer')).toContainElement(abandon);
+    fireEvent.click(abandon);
+    expect(onAbandon).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Abandon'}));
+    expect(onAbandon).toHaveBeenCalledOnce();
+ });
+
+it('opens the newly created campaign once when the parent hands off after celebration',()=>{
+ const handled=vi.fn();const {rerender}=render(<CampaignCard compact campaign={baseJourney} openRequest onOpenRequestHandled={handled}/>);
+ expect(handled).toHaveBeenCalledOnce();expect(screen.getByTestId('campaign-plan-panel')).toBeInTheDocument();
+ rerender(<CampaignCard compact campaign={baseJourney} openRequest={false} onOpenRequestHandled={handled}/>);
+ expect(handled).toHaveBeenCalledOnce();expect(screen.getByTestId('campaign-plan-panel')).toBeInTheDocument();
 });

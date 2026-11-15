@@ -5,6 +5,7 @@ import "./index.css";
 import { initializeCapacitor } from "./utils/capacitor";
 import { logger } from "./utils/logger";
 import { isMacDesignedForIPadIOSApp } from "./utils/platformTargets";
+import { installNativeInteractionGuards } from "./utils/nativeInteractionGuards";
 import App from "./App";
 
 // Initialize Sentry error tracking (only in production with valid DSN)
@@ -48,13 +49,7 @@ document.getElementById('debug-indicator')?.remove();
 if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
   document.documentElement.classList.add("platform-native-ios");
   document.body.classList.add("platform-native-ios");
-  document.addEventListener("contextmenu", (event) => {
-    const target = event.target;
-    if (target instanceof Element && target.closest('[data-native-text-selection="allow"], .allow-text-select')) {
-      return;
-    }
-    event.preventDefault();
-  }, { capture: true });
+  installNativeInteractionGuards(document);
 
   if (isMacDesignedForIPadIOSApp()) {
     document.documentElement.classList.add("platform-mac-hosted-ios");

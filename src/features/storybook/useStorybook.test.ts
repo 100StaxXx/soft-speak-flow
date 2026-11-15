@@ -1,0 +1,10 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+const mocks=vi.hoisted(()=>({rpc:vi.fn(),read:vi.fn()}));
+vi.mock('@/integrations/supabase/client',()=>({supabase:{rpc:()=>({abortSignal:mocks.rpc}),from:()=>{const q={select:()=>q,eq:()=>q,abortSignal:()=>q,maybeSingle:mocks.read};return q;}}}));
+vi.mock('@/hooks/useAuth',()=>({useAuth:()=>({user:null})}));
+import { storyAction } from './useStorybook';
+beforeEach(()=>{vi.clearAllMocks();mocks.rpc.mockResolvedValue({data:{preferences:{}},error:null});});
+it.each(['queued','writing','illustrating','ready'])('confirms retry state %s',async status=>{mocks.read.mockResolvedValue({data:{status},error:null});await expect(storyAction('retry',{id:'episode'})).resolves.toEqual({preferences:{}});});
+it.each([{data:{status:'error'},error:null},{data:null,error:null},{data:null,error:new Error('offline')}])('rejects a no-op or unreadable retry %#',async result=>{mocks.read.mockResolvedValue(result);await expect(storyAction('retry',{id:'episode'})).rejects.toThrow('Episode retry was not confirmed');});
+it('keeps RPC failures visible',async()=>{mocks.rpc.mockResolvedValue({error:new Error('offline')});await expect(storyAction('retry',{id:'episode'})).rejects.toThrow('offline');expect(mocks.read).not.toHaveBeenCalled();});
+it('does not add a confirmation request for other story actions',async()=>{await storyAction('load');expect(mocks.read).not.toHaveBeenCalled();});

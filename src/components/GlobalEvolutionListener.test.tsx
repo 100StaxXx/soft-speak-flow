@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { markEvolutionPresentedLocally } from "@/lib/evolutionPresentation";
 import {
   COMPANION_EVOLUTION_REVEAL_REQUESTED_EVENT,
   COMPANION_HATCH_STARTED_EVENT,
@@ -29,8 +30,9 @@ const mocks = vi.hoisted(() => {
   const toastInfoMock = vi.fn();
   const toastErrorMock = vi.fn();
   const rpcMock = vi.fn();
+  const bundleReadyMock = vi.fn().mockResolvedValue(true);
   const companionMemoriesInsertMock = vi.fn();
-  const queryClientMock = { invalidateQueries: invalidateQueriesMock };
+  const queryClientMock = { invalidateQueries: invalidateQueriesMock, setQueryData: vi.fn() };
   const checkCompanionAchievementsMock = vi.fn().mockResolvedValue(undefined);
   const userMock = { id: "user-1" };
   const refreshConnectionMock = vi.fn();
@@ -51,6 +53,7 @@ const mocks = vi.hoisted(() => {
     pendingEvolutionReveal: null as null | Record<string, unknown>,
     userCompanionLookup: null as null | Record<string, unknown>,
     userCompanionError: null as null | { message: string },
+    userCompanionRead: null as null | (() => Promise<{ data: unknown; error: unknown }>),
   };
   const setPendingEvolutionReveal = (next: unknown) => {
     state.pendingEvolutionReveal =
@@ -59,6 +62,7 @@ const mocks = vi.hoisted(() => {
         : next;
     setPendingEvolutionRevealMock(state.pendingEvolutionReveal);
   };
+  const evolutionStageReads: number[] = [];
   const companionEvolutionLookupResponses: Array<{
     data: unknown;
     error: unknown;
@@ -86,6 +90,7 @@ const mocks = vi.hoisted(() => {
     toastInfoMock,
     toastErrorMock,
     rpcMock,
+    bundleReadyMock,
     companionMemoriesInsertMock,
     queryClientMock,
     checkCompanionAchievementsMock,
@@ -94,11 +99,14 @@ const mocks = vi.hoisted(() => {
     setPendingEvolutionReveal,
     functionsInvokeMock,
     state,
+    evolutionStageReads,
     companionEvolutionLookupResponses,
     animationJobLookupResponses,
     evolutionJobLookupResponses,
   };
 });
+
+vi.mock("@/services/evolutionRevealBundle", () => ({ isEvolutionRevealBundleReady: mocks.bundleReadyMock }));
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => mocks.queryClientMock,
@@ -148,6 +156,7 @@ vi.mock("@/components/CompanionEvolution", () => ({
     newImageUrl: string;
     animationVideoUrl?: string | null;
     onAnimationError?: () => void;
+    onPlaybackInterrupted?: () => void;
     onComplete?: () => void;
   }) => {
     mocks.companionEvolutionPropsMock(props);
@@ -163,7 +172,7 @@ vi.mock("@/components/CompanionEvolution", () => ({
         <button type="button" onClick={props.onComplete}>
           Complete evolution
         </button>
-        <button type="button" onClick={props.onAnimationError}>
+        <button type="button" onClick={props.onPlaybackInterrupted ?? props.onAnimationError}>
           Fail evolution
         </button>
       </div>
@@ -207,9 +216,10 @@ vi.mock("@/integrations/supabase/client", () => ({
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({
-              eq: vi.fn(() => ({
-                maybeSingle: maybeSingleMock,
-              })),
+              eq: vi.fn((_column: string, stage: number) => {
+                mocks.evolutionStageReads.push(stage);
+                return { maybeSingle: maybeSingleMock };
+              }),
             })),
           })),
         };
@@ -263,12 +273,12 @@ vi.mock("@/integrations/supabase/client", () => ({
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({
-              maybeSingle: vi.fn().mockResolvedValue({
+              maybeSingle: vi.fn(() => mocks.state.userCompanionRead?.() ?? Promise.resolve({
                 data: mocks.state.userCompanionLookup ?? {
                   core_element: "fire",
                 },
                 error: mocks.state.userCompanionError,
-              }),
+              })),
             })),
           })),
         };
@@ -373,8 +383,25 @@ const flushMicrotasks = async () => {
   await Promise.resolve();
 };
 
+const evolutionJobRow = (overrides: Record<string, unknown> = {}) => ({
+  id: "evolution-job-1",
+  companion_id: "companion-1",
+  requested_stage: 5,
+  status: "queued",
+  retry_count: 0,
+  next_retry_at: null,
+  requested_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+  ...overrides,
+});
+
+const evolutionWorkerCalls = () => mocks.functionsInvokeMock.mock.calls.filter(
+  ([name]) => name === "process-companion-evolution-job",
+);
+
 describe("GlobalEvolutionListener", () => {
   beforeEach(() => {
+  mocks.bundleReadyMock.mockResolvedValue(true);
     vi.clearAllMocks();
     mocks.state.callback = null;
     mocks.state.jobCallback = null;
@@ -384,7 +411,10 @@ describe("GlobalEvolutionListener", () => {
     mocks.state.pendingEvolutionReveal = null;
     mocks.state.userCompanionLookup = null;
     mocks.state.userCompanionError = null;
+    mocks.state.userCompanionRead = null;
+    mocks.userMock.id = "user-1";
     mocks.companionEvolutionLookupResponses.length = 0;
+    mocks.evolutionStageReads.length = 0;
     mocks.animationJobLookupResponses.length = 0;
     mocks.evolutionJobLookupResponses.length = 0;
     mocks.rpcMock.mockResolvedValue({ data: [], error: null });
@@ -510,7 +540,8 @@ describe("GlobalEvolutionListener", () => {
         await flushMicrotasks();
       });
 
-      expect(mocks.state.pendingEvolutionReveal).toEqual(
+      await preloadPlayablePendingAnimation();
+    expect(mocks.state.pendingEvolutionReveal).toEqual(
         expect.objectContaining({
           status: "ready",
           animationVideoUrl: "https://example.com/evolution.mp4",
@@ -521,7 +552,7 @@ describe("GlobalEvolutionListener", () => {
     }
   });
 
-  it("does not let a stale processing event disable a ready custom hatch", async () => {
+  it.each(["queued", "processing"])("does not let a stale %s event disable or kick a ready custom hatch", async (status) => {
     mocks.state.pendingEvolutionReveal = {
       status: "ready", companionId: "companion-1", evolutionId: "evo-1",
       previousStage: 0, newStage: 1,
@@ -536,11 +567,12 @@ describe("GlobalEvolutionListener", () => {
     await act(async () => {
       await mocks.state.jobCallback?.({ new: {
         id: "hatch-job", companion_id: "companion-1",
-        requested_stage: 1, status: "processing",
+        requested_stage: 1, status,
       } });
     });
 
     expect(mocks.setIsEvolvingLoadingMock).not.toHaveBeenCalledWith(true);
+    expect(evolutionWorkerCalls()).toHaveLength(0);
     expect(mocks.state.pendingEvolutionReveal?.status).toBe("ready");
     await act(async () => {
       window.dispatchEvent(new CustomEvent(COMPANION_HATCH_STARTED_EVENT, {
@@ -579,6 +611,8 @@ describe("GlobalEvolutionListener", () => {
       animation_presented_at: null,
     }, error: null });
     renderListener();
+    await screen.findByTestId("evolution-animation-preloader");
+    await preloadPlayablePendingAnimation();
     await waitFor(() => expect(mocks.state.pendingEvolutionReveal).toEqual(
       expect.objectContaining({ status: "ready", newImageUrl: "https://example.com/hatchling.png" }),
     ));
@@ -648,6 +682,197 @@ describe("GlobalEvolutionListener", () => {
     expect(mocks.toastErrorMock).toHaveBeenCalledWith(
       "Unable to evolve your companion. Please try again.",
     );
+  });
+
+  it("honors hydrated retry deadlines across repeated realtime, focus, and polling updates", async () => {
+    vi.useFakeTimers();
+    const queued = evolutionJobRow({ next_retry_at: new Date(Date.now() + 30_000).toISOString() });
+    mocks.state.userCompanionLookup = {
+      id: "companion-1", current_stage: 4, current_image_url: "https://example.com/stage-4.png",
+    };
+    mocks.evolutionJobLookupResponses.push({ data: queued, error: null });
+    const listener = renderListener();
+    try {
+      await act(async () => { await flushMicrotasks(); });
+      expect(mocks.state.pendingEvolutionReveal?.status).toBe("preparing");
+      await act(async () => {
+        for (let i = 0; i < 5; i++) await mocks.state.jobCallback?.({ new: queued });
+        mocks.evolutionJobLookupResponses.push({ data: queued, error: null });
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(29_999);
+      });
+      expect(evolutionWorkerCalls()).toHaveLength(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(evolutionWorkerCalls()).toEqual([
+        ["process-companion-evolution-job", { body: { jobId: "evolution-job-1" } }],
+      ]);
+      await act(async () => {
+        await mocks.state.jobCallback?.({ new: { ...queued, updated_at: new Date().toISOString() } });
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(evolutionWorkerCalls()).toHaveLength(1);
+    } finally {
+      listener.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["rate_limited", "rate_limit_exceeded"])("reports terminal %s as cooldown only once", async (errorCode) => {
+    renderListener();
+    const failed = evolutionJobRow({ status: "failed", error_code: errorCode });
+    await act(async () => {
+      await mocks.state.jobCallback?.({ new: failed });
+      await mocks.state.jobCallback?.({ new: failed });
+    });
+    expect(mocks.toastErrorMock).toHaveBeenCalledExactlyOnceWith(
+      "Evolution is on cooldown. Please try again in a little while.",
+    );
+    expect(mocks.setIsEvolvingLoadingMock).toHaveBeenLastCalledWith(false);
+    expect(evolutionWorkerCalls()).toHaveLength(0);
+  });
+
+  it("reports a queued cooldown without leaving a preparing spinner or kicking early", async () => {
+    vi.useFakeTimers();
+    const listener = renderListener();
+    try {
+      const queued = evolutionJobRow({
+        error_code: "rate_limit_exceeded",
+        next_retry_at: new Date(Date.now() + 60_000).toISOString(),
+      });
+      await act(async () => {
+        await mocks.state.jobCallback?.({ new: queued });
+        await mocks.state.jobCallback?.({ new: queued });
+        await vi.advanceTimersByTimeAsync(59_999);
+      });
+      expect(mocks.setIsEvolvingLoadingMock).toHaveBeenLastCalledWith(false);
+      expect(mocks.state.pendingEvolutionReveal).toBeNull();
+      expect(mocks.toastInfoMock).toHaveBeenCalledExactlyOnceWith(
+        "Evolution is on cooldown. We'll try again when the cooldown ends.",
+      );
+      expect(mocks.toastErrorMock).not.toHaveBeenCalled();
+      expect(evolutionWorkerCalls()).toHaveLength(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(evolutionWorkerCalls()).toHaveLength(1);
+    } finally {
+      listener.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("identifies queued cinema preparation separately from failure and cooldown", async () => {
+    mocks.state.userCompanionLookup = {
+      id: "companion-1", current_stage: 4, current_image_url: "https://example.com/stage-4.png",
+    };
+    renderListener();
+    const queued = evolutionJobRow({
+      error_code: "cinema_event_preparing",
+      next_retry_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    await act(async () => {
+      await mocks.state.jobCallback?.({ new: queued });
+      await mocks.state.jobCallback?.({ new: queued });
+    });
+    expect(mocks.state.pendingEvolutionReveal?.status).toBe("preparing");
+    expect(mocks.toastInfoMock).toHaveBeenCalledExactlyOnceWith(
+      "Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.",
+    );
+    expect(mocks.toastErrorMock).not.toHaveBeenCalled();
+    expect(evolutionWorkerCalls()).toHaveLength(0);
+  });
+
+  it("does not call terminal cinema preparation a generic failure or promise automatic retries", async () => {
+    renderListener();
+    await act(async () => {
+      await mocks.state.jobCallback?.({ new: evolutionJobRow({
+        status: "failed", error_code: "cinema_event_preparing",
+      }) });
+    });
+    expect(mocks.toastInfoMock).toHaveBeenCalledExactlyOnceWith(
+      "Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.",
+    );
+    expect(mocks.toastErrorMock).not.toHaveBeenCalled();
+    expect(evolutionWorkerCalls()).toHaveLength(0);
+  });
+
+  it("does not restore preparing state when a companion read completes after job failure", async () => {
+    renderListener();
+    await act(async () => { await flushMicrotasks(); });
+    let resolveRead!: (value: { data: unknown; error: unknown }) => void;
+    mocks.state.userCompanionRead = () => new Promise((resolve) => { resolveRead = resolve; });
+    const queued = evolutionJobRow();
+    let preparing: void | Promise<void>;
+    await act(async () => {
+      preparing = mocks.state.jobCallback?.({ new: queued });
+      await flushMicrotasks();
+      await mocks.state.jobCallback?.({ new: { ...queued, status: "failed" } });
+      resolveRead({
+        data: { id: "companion-1", current_stage: 4, current_image_url: "https://example.com/stage-4.png" },
+        error: null,
+      });
+      await preparing;
+    });
+    expect(mocks.state.pendingEvolutionReveal).toBeNull();
+    expect(mocks.setIsEvolvingLoadingMock).toHaveBeenLastCalledWith(false);
+  });
+
+  it.each(["preparing", "ready"])("clears the previous account's %s hatch on account change", async (status) => {
+    mocks.state.pendingEvolutionReveal = {
+      companionId: "old-companion", previousStage: 0, newStage: 1,
+      previousImageUrl: "https://example.com/old-egg.png",
+      newImageUrl: "https://example.com/old-hatchling.png", status,
+    };
+    const listener = renderListener();
+    await act(async () => { await flushMicrotasks(); });
+    mocks.userMock.id = "fresh-user";
+    listener.rerender(<MemoryRouter><GlobalEvolutionListener /></MemoryRouter>);
+    await waitFor(() => expect(mocks.state.pendingEvolutionReveal).toBeNull());
+    expect(mocks.setIsEvolvingLoadingMock).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId("companion-evolution")).not.toBeInTheDocument();
+  });
+
+  it.each(["preloading", "playing"])("removes the old account's movie while %s", async (phase) => {
+    const listener = renderListener();
+    mocks.companionEvolutionLookupResponses.push({data:{
+      id:"evo-1",animation_video_url:"https://example.com/hatch.mp4",
+      animation_status:"succeeded",animation_presented_at:null,
+    },error:null});
+    await act(async()=>{await mocks.state.callback?.({eventType:"UPDATE",
+      new:{id:"companion-1",current_stage:1,current_image_url:"https://example.com/hatchling.png"},
+      old:{id:"companion-1",current_stage:0,current_image_url:"https://example.com/egg.png"},
+    });});
+    expect(screen.getByTestId("evolution-animation-preloader")).toBeInTheDocument();
+    if(phase==="playing")await openPlayablePendingAnimation();
+    mocks.userMock.id="fresh-user";
+    listener.rerender(<MemoryRouter><GlobalEvolutionListener/></MemoryRouter>);
+    await waitFor(()=>expect(mocks.state.pendingEvolutionReveal).toBeNull());
+    expect(screen.queryByTestId("evolution-animation-preloader")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("companion-evolution")).not.toBeInTheDocument();
+  });
+
+  it.each(["unmount", "account change"])("cancels scheduled evolution kicks on %s", async (cleanup) => {
+    vi.useFakeTimers();
+    const listener = renderListener();
+    const oldJobCallback = mocks.state.jobCallback;
+    try {
+      await act(async () => {
+        await mocks.state.jobCallback?.({ new: evolutionJobRow({
+          next_retry_at: new Date(Date.now() + 60_000).toISOString(),
+        }) });
+      });
+      if (cleanup === "unmount") listener.unmount();
+      else {
+        mocks.userMock.id = "user-2";
+        listener.rerender(<MemoryRouter><GlobalEvolutionListener /></MemoryRouter>);
+      }
+      await act(async () => {
+        await oldJobCallback?.({ new: evolutionJobRow({ id: "late-old-account-job" }) });
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(evolutionWorkerCalls()).toHaveLength(0);
+    } finally {
+      listener.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("hydrates a missed queued evolution job when the app resumes", async () => {
@@ -721,7 +946,7 @@ describe("GlobalEvolutionListener", () => {
       },
       {
         data: {
-          image_url: "https://example.com/stage-4.png",
+          image_url: "https://example.com/stage-1.png",
         },
         error: null,
       },
@@ -758,6 +983,7 @@ describe("GlobalEvolutionListener", () => {
         screen.getByTestId("evolution-animation-preloader"),
       ).toBeInTheDocument();
     });
+    await preloadPlayablePendingAnimation();
     expect(mocks.state.pendingEvolutionReveal).toEqual(
       expect.objectContaining({
         status: "ready",
@@ -774,9 +1000,9 @@ describe("GlobalEvolutionListener", () => {
 
     expect(mocks.companionEvolutionPropsMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        previousStage: 4,
+        previousStage: 1,
         newStage: 5,
-        previousImageUrl: "https://example.com/stage-4.png",
+        previousImageUrl: "https://example.com/stage-1.png",
         newImageUrl: "https://example.com/stage-5.png",
         animationVideoUrl: "https://example.com/evolution.mp4",
       }),
@@ -916,7 +1142,8 @@ describe("GlobalEvolutionListener", () => {
         await flushMicrotasks();
       });
 
-      expect(mocks.state.pendingEvolutionReveal).toEqual(
+      await preloadPlayablePendingAnimation();
+    expect(mocks.state.pendingEvolutionReveal).toEqual(
         expect.objectContaining({
           status: "ready",
           companionId: "companion-1",
@@ -1063,7 +1290,20 @@ describe("GlobalEvolutionListener", () => {
       }),
     );
 
+    const callsBeforeInterrupt = mocks.functionsInvokeMock.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Fail evolution" }));
+    expect(mocks.state.pendingEvolutionReveal).toEqual(expect.objectContaining({status:"ready",animationVideoUrl:"https://example.com/evolution.mp4"}));
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith("mark_companion_evolution_animation_presented", expect.anything());
+    expect(mocks.onEvolutionCompleteMock).not.toHaveBeenCalled();
+    expect(mocks.functionsInvokeMock.mock.calls.length).toBe(callsBeforeInterrupt);
+    await act(async () => { window.dispatchEvent(new CustomEvent(COMPANION_EVOLUTION_REVEAL_REQUESTED_EVENT,
+      {detail:{companionId:"companion-1",stage:5}})); });
+    expect(screen.getByTestId("companion-evolution")).toBeInTheDocument();
+
+    mocks.invalidateQueriesMock.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Complete evolution" }));
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({queryKey:["companion"]});
+    expect(mocks.invalidateQueriesMock).toHaveBeenCalledWith({queryKey:["companion-animation-package"]});
 
     await waitFor(() => {
       expect(mocks.rpcMock).toHaveBeenCalledWith(
@@ -1071,6 +1311,14 @@ describe("GlobalEvolutionListener", () => {
         { p_evolution_id: "evo-1" },
       );
     });
+    expect(mocks.queryClientMock.setQueryData).toHaveBeenCalledWith(["companion", "user-1"], expect.any(Function));
+    const updateAppearance = mocks.queryClientMock.setQueryData.mock.calls.at(-1)![1];
+    const oldAppearance = {id:"companion-1",user_id:"user-1",current_stage:4,current_image_url:"old.png",current_xp:500};
+    expect(updateAppearance(oldAppearance)).toMatchObject({current_stage:5,current_image_url:"https://example.com/stage-5.png",current_xp:500});
+    const newerAppearance = {...oldAppearance,current_stage:13};
+    expect(updateAppearance(newerAppearance)).toBe(newerAppearance);
+    const otherAccount = {...oldAppearance,user_id:"other-user"};
+    expect(updateAppearance(otherAccount)).toBe(otherAccount);
     expect(mocks.state.pendingEvolutionReveal).toBeNull();
     expect(mocks.onEvolutionCompleteMock).toHaveBeenCalledTimes(1);
   });
@@ -1107,11 +1355,12 @@ describe("GlobalEvolutionListener", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("uses a local presented guard when the mark-presented RPC fails", async () => {
-    mocks.rpcMock.mockResolvedValueOnce({
-      data: null,
-      error: { message: "network down" },
-    });
+  it.each(["returned error", "rejected request"])("keeps the watched receipt after a cold restart when marking presented has a %s", async (failureMode) => {
+    if (failureMode === "rejected request") {
+      mocks.rpcMock.mockRejectedValueOnce(new Error("network down"));
+    } else {
+      mocks.rpcMock.mockResolvedValueOnce({ data: null, error: { message: "network down" } });
+    }
     const firstRender = renderListener();
 
     await act(async () => {
@@ -1141,6 +1390,8 @@ describe("GlobalEvolutionListener", () => {
     });
 
     firstRender.unmount();
+    // A cold restart loses the in-memory guard; only the durable receipt remains.
+    clearLocalEvolutionPresentationGuardsForTest();
     mocks.state.pendingEvolutionReveal = null;
     mocks.setPendingEvolutionRevealMock.mockClear();
     mocks.toastInfoMock.mockClear();
@@ -1242,6 +1493,9 @@ describe("GlobalEvolutionListener", () => {
       });
     });
 
+    expect(mocks.state.pendingEvolutionReveal).toEqual(expect.objectContaining({status:"ready"}));
+    // Readiness must not wait for a hidden canplay event on iOS.
+    await preloadPlayablePendingAnimation();
     expect(mocks.state.pendingEvolutionReveal).toEqual(
       expect.objectContaining({
         status: "ready",
@@ -1678,7 +1932,7 @@ describe("GlobalEvolutionListener", () => {
         screen.queryByTestId("evolution-animation-preloader"),
       ).not.toBeInTheDocument();
       expect(mocks.state.pendingEvolutionReveal).toBeNull();
-      expect(mocks.rpcMock).toHaveBeenCalledWith(
+      expect(mocks.rpcMock).not.toHaveBeenCalledWith(
         "mark_companion_evolution_animation_presented",
         { p_evolution_id: "evo-1" },
       );
@@ -1747,7 +2001,7 @@ describe("GlobalEvolutionListener", () => {
       screen.queryByTestId("evolution-animation-preloader"),
     ).not.toBeInTheDocument();
     expect(mocks.state.pendingEvolutionReveal).toBeNull();
-    expect(mocks.rpcMock).toHaveBeenCalledWith(
+    expect(mocks.rpcMock).not.toHaveBeenCalledWith(
       "mark_companion_evolution_animation_presented",
       { p_evolution_id: "evo-5" },
     );
@@ -1941,6 +2195,43 @@ describe("GlobalEvolutionListener", () => {
     );
   });
 
+  it("clears a stale ready hatch when the persisted movie was already viewed", async () => {
+    mocks.state.userCompanionLookup = {
+      id: "companion-1",
+      current_stage: 1,
+      current_image_url: "https://example.com/hatchling.png",
+      preset_id: "dragon",
+      core_element: "fire",
+      initial_image_url: "https://example.com/egg.png",
+    };
+    mocks.state.pendingEvolutionReveal = {
+      companionId: "companion-1",
+      evolutionId: "evo-1",
+      status: "ready",
+      previousStage: 0,
+      newStage: 1,
+      previousImageUrl: "https://example.com/egg.png",
+      newImageUrl: "https://example.com/hatchling.png",
+      animationVideoUrl: "https://example.com/hatch.mp4",
+    };
+    mocks.companionEvolutionLookupResponses.push({
+      data: {
+        id: "evo-1",
+        image_url: "https://example.com/hatchling.png",
+        animation_video_url: "https://example.com/hatch.mp4",
+        animation_status: "succeeded",
+        animation_presented_at: "2026-10-30T00:59:11Z",
+      },
+      error: null,
+    });
+
+    renderListener();
+
+    await waitFor(() => expect(mocks.state.pendingEvolutionReveal).toBeNull());
+    expect(mocks.companionEvolutionPropsMock).not.toHaveBeenCalled();
+    expect(mocks.toastInfoMock).not.toHaveBeenCalled();
+  });
+
   it("hydrates an unpresented ready evolution after app reload", async () => {
     mocks.state.userCompanionLookup = {
       id: "companion-1",
@@ -1963,7 +2254,7 @@ describe("GlobalEvolutionListener", () => {
       },
       {
         data: {
-          image_url: "https://example.com/stage-4.png",
+          image_url: "https://example.com/stage-1.png",
         },
         error: null,
       },
@@ -1990,13 +2281,60 @@ describe("GlobalEvolutionListener", () => {
 
     expect(mocks.companionEvolutionPropsMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        previousStage: 4,
+        previousStage: 1,
         newStage: 5,
-        previousImageUrl: "https://example.com/stage-4.png",
+        previousImageUrl: "https://example.com/stage-1.png",
         newImageUrl: "https://example.com/stage-5.png",
         animationVideoUrl: "https://example.com/evolution.mp4",
       }),
     );
+  });
+
+  it.each([[5, 1], [13, 5], [21, 13]])("resumes form at level %s using the saved previous form at level %s", async (stage, previousStage) => {
+    mocks.state.userCompanionLookup = {
+      id: "companion-1", current_stage: stage,
+      current_image_url: `https://example.com/form-${stage}.png`,
+      initial_image_url: "https://example.com/egg.png", core_element: "ice",
+    };
+    mocks.companionEvolutionLookupResponses.push(
+      { data: { id: `evo-${stage}`, image_url: `https://example.com/form-${stage}.png`,
+        animation_video_url: "https://example.com/evolution.mp4", animation_status: "succeeded",
+        animation_presented_at: null }, error: null },
+      { data: { image_url: `https://example.com/form-${previousStage}.png` }, error: null },
+    );
+    renderListener();
+    await waitFor(() => expect(screen.getByTestId("evolution-animation-preloader")).toBeInTheDocument());
+    await preloadPlayablePendingAnimation();
+    expect(mocks.evolutionStageReads.slice(0, 2)).toEqual([stage, previousStage]);
+    expect(mocks.state.pendingEvolutionReveal).toMatchObject({
+      previousStage, newStage: stage, previousImageUrl: `https://example.com/form-${previousStage}.png`,
+    });
+    expect(mocks.functionsInvokeMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late bundle check after the cinematic has already completed", async () => {
+    let finishBundle!: (ready: boolean) => void;
+    mocks.bundleReadyMock.mockImplementationOnce(() => new Promise<boolean>(resolve => { finishBundle = resolve; }));
+    mocks.state.userCompanionLookup = {
+      id: "companion-1", current_stage: 1,
+      current_image_url: "https://example.com/hatchling.png",
+      initial_image_url: "https://example.com/egg.png", core_element: "ice",
+    };
+    mocks.companionEvolutionLookupResponses.push({ data: {
+      id: "evo-1", image_url: "https://example.com/hatchling.png",
+      animation_video_url: "https://example.com/hatch.mp4", animation_status: "succeeded",
+      animation_presented_at: null,
+    }, error: null });
+    renderListener();
+    await waitFor(() => expect(mocks.bundleReadyMock).toHaveBeenCalled());
+    await act(async () => {
+      markEvolutionPresentedLocally("user-1", "evo-1");
+      finishBundle(true);
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId("evolution-animation-preloader")).not.toBeInTheDocument();
+    expect(mocks.state.pendingEvolutionReveal).toBeNull();
+    expect(mocks.functionsInvokeMock).not.toHaveBeenCalled();
   });
 
   it("does not hydrate intermediate level rows into a pending reveal", async () => {
@@ -2086,6 +2424,7 @@ describe("GlobalEvolutionListener", () => {
         },
       );
     });
+    await preloadPlayablePendingAnimation();
     expect(mocks.state.pendingEvolutionReveal).toEqual(
       expect.objectContaining({
         status: "ready",
@@ -2095,11 +2434,7 @@ describe("GlobalEvolutionListener", () => {
         animationVideoUrl: "https://example.com/recovered-evolution.mp4",
       }),
     );
-    expect(screen.getByTestId("evolution-animation-preloader")).toHaveAttribute(
-      "src",
-      "https://example.com/recovered-evolution.mp4",
-    );
-    await preloadPlayablePendingAnimation();
+    expect(screen.queryByTestId("evolution-animation-preloader")).not.toBeInTheDocument();
     expect(mocks.state.pendingEvolutionReveal).toEqual(
       expect.objectContaining({
         status: "ready",
@@ -2190,4 +2525,37 @@ describe("GlobalEvolutionListener", () => {
       }),
     );
   });
+
+it("does not preload or announce a reveal before the server confirms the transformation is ready", async () => {
+  mocks.bundleReadyMock.mockResolvedValue(false);
+  renderListener();
+  await act(async () => { await mocks.state.callback?.({eventType:"UPDATE",
+    new:{id:"companion-1",current_stage:5,current_image_url:"https://example.com/stage-5.png"},
+    old:{id:"companion-1",current_stage:4,current_image_url:"https://example.com/stage-4.png"}}); });
+  expect(screen.queryByTestId("evolution-animation-preloader")).not.toBeInTheDocument();
+  expect(mocks.state.pendingEvolutionReveal).toEqual(expect.objectContaining({status:"preparing"}));
+  expect(mocks.toastInfoMock).not.toHaveBeenCalledWith("Your companion's evolution is ready.", expect.anything());
+});
+
+  it.each(["timeout", "error"])("keeps the completed hatch available when hidden preload reports %s", async (reason) => {
+    vi.useFakeTimers();
+    const listener = renderListener();
+    try {
+      await act(async () => {
+        await mocks.state.callback?.({eventType:"UPDATE",
+          new:{id:"companion-1",current_stage:1,current_image_url:"https://example.com/hatchling.png"},
+          old:{id:"companion-1",current_stage:0,current_image_url:"https://example.com/egg.png"}});
+      });
+      expect(mocks.state.pendingEvolutionReveal?.status).toBe("ready");
+      const preloader = screen.getByTestId("evolution-animation-preloader");
+      if (reason === "error") fireEvent.error(preloader);
+      else await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(mocks.state.pendingEvolutionReveal?.status).toBe("ready");
+      expect(screen.queryByTestId("evolution-animation-preloader")).not.toBeInTheDocument();
+      expect(mocks.rpcMock).not.toHaveBeenCalledWith("mark_companion_evolution_animation_presented",expect.anything());
+      await requestReadyEvolutionReveal();
+      expect(screen.getByTestId("companion-evolution")).toBeInTheDocument();
+    } finally { listener.unmount(); vi.useRealTimers(); }
+  });
+
 });

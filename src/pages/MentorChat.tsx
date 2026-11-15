@@ -3,10 +3,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useProfile } from "@/hooks/useProfile";
 import { AskMentorChat } from "@/components/AskMentorChat";
-import { MentorAvatar } from "@/components/MentorAvatar";
+import { TutorialMentorPortrait } from "@/features/storybook/TutorialMentorPortrait";
 import { MentorSwitcher } from "@/components/MentorSwitcher";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import "./MentorChat.css";
 import { ArrowLeft } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { PageInfoButton } from "@/components/PageInfoButton";
@@ -192,89 +193,55 @@ export default function MentorChat() {
 
   return (
     <PageTransition>
-      <div className="min-h-screen bg-background pb-nav-safe pt-safe relative z-10">
-        {/* Hero Banner - Pokemon TCG Pocket Style */}
-        <div className="relative h-48 md:h-64 overflow-hidden">
-          {/* Animated gradient background */}
-          <div className="absolute inset-0 bg-gradient-to-br from-primary/30 via-accent/20 to-background animate-gradient-shift" />
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-primary/40 via-transparent to-transparent" />
-          
-          {/* Floating particles */}
-          <div className="absolute inset-0">
-            <div className="absolute top-1/4 left-1/4 w-2 h-2 bg-primary/60 rounded-full animate-float-slow" />
-            <div className="absolute top-1/3 right-1/3 w-3 h-3 bg-accent/60 rounded-full animate-float-medium" style={{ animationDelay: '0.5s' }} />
-            <div className="absolute bottom-1/4 left-1/3 w-2 h-2 bg-primary/40 rounded-full animate-float-fast" style={{ animationDelay: '1s' }} />
-            <div className="absolute top-1/2 right-1/4 w-2 h-2 bg-accent/50 rounded-full animate-float-slow" style={{ animationDelay: '1.5s' }} />
-          </div>
-          
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="relative">
-              <div className="absolute inset-0 rounded-full bg-primary/30 blur-3xl animate-pulse" />
-              <MentorAvatar
-                mentorSlug={mentor.slug || mentor.name}
-                mentorName={mentor.name}
-                primaryColor={mentor.primary_color || "#7c3aed"}
-                avatarUrl={mentor.avatar_url || undefined}
-                size="md"
-                className="relative !h-24 !w-24 md:!h-32 md:!w-32 border-4 border-background shadow-glow-lg"
-              />
-            </div>
-          </div>
-          
-          {/* Buttons Container */}
-          <div className="absolute top-4 left-4 right-4 z-10 flex items-center justify-between safe-area-top">
-            <Button 
-              variant="ghost" 
-              size="icon" 
-              onClick={() => navigate('/mentor')} 
+      <div className="mentor-conversation min-h-screen pb-nav-safe pt-safe relative z-10">
+        <header className="mentor-conversation__header">
+          <nav className="mentor-conversation__toolbar" aria-label="Guide conversation controls">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => navigate('/mentor')}
               aria-label="Back to mentor"
-              className="bg-background/80 backdrop-blur-sm hover:bg-background/90 rounded-full shadow-soft"
+              className="mentor-conversation__icon"
             >
               <ArrowLeft className="w-5 h-5" />
             </Button>
             <div className="flex items-center gap-2">
-              <MentorSwitcher variant="button" />
-              <PageInfoButton onClick={() => {
+              <MentorSwitcher variant="button" className="mentor-conversation__consult" />
+              <PageInfoButton className="mentor-conversation__icon" onClick={() => {
                 haptics.tap();
                 setShowPageInfo(true);
               }} />
             </div>
-          </div>
-          
-          {/* Title overlay */}
-          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-background via-background/95 to-transparent p-6 pb-4">
-            <h1 className="text-2xl md:text-3xl font-heading font-black text-foreground text-center">
+          </nav>
+
+          <div className="mentor-conversation__identity">
+            <div className="mentor-conversation__portrait">
+              <TutorialMentorPortrait key={mentor.id} slug={mentor.slug || mentor.name} />
+            </div>
+            <div className="mentor-conversation__intro">
+            <p className="mentor-conversation__eyebrow">{isConsultMode ? "A fresh perspective" : "Your guiding voice"}</p>
+            <h1 className="mentor-conversation__title">
               {isConsultMode ? `Consult ${mentor.name}` : `Ask ${mentor.name}`}
             </h1>
-            <p className="text-sm text-muted-foreground text-center">
+            <p className="mentor-conversation__subtitle">
               {isConsultMode && primaryMentor?.name
                 ? `${primaryMentor.name} remains your primary guide`
-                : "Get guidance from your motivator"}
+                : "A little clarity for your next step."}
             </p>
+            </div>
           </div>
-        </div>
+        </header>
 
-        <div className="container max-w-4xl mx-auto p-4 md:p-6 space-y-6">
-          <div className="flex flex-wrap items-center gap-2">
-            {resolvedMentorId && (
-              <Badge variant="gold">
-                Primary: {isConsultMode ? primaryMentor?.name || "Your guide" : mentor.name}
-              </Badge>
-            )}
-            {isConsultMode && (
-              <>
-                <Badge variant="info">Consulting: {mentor.name}</Badge>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleReturnToPrimary}
-                >
-                  Return to {primaryMentor?.name || "primary guide"}
-                </Button>
-              </>
-            )}
-          </div>
+        <div className="mentor-conversation__content">
+          {isConsultMode && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="gold">Primary: {primaryMentor?.name || "Your guide"}</Badge>
+              <Badge variant="info">Consulting: {mentor.name}</Badge>
+              <Button type="button" variant="outline" size="sm" onClick={handleReturnToPrimary}>
+                Return to {primaryMentor?.name || "primary guide"}
+              </Button>
+            </div>
+          )}
 
           {isConsultMode && (
             <div className="rounded-2xl border border-primary/25 bg-card/45 p-4 backdrop-blur-xl">

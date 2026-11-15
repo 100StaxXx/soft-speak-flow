@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { useDailyPlanOptimization, DailyInsight } from '@/hooks/useDailyPlanOptimization';
+import { useTasksQuery } from '@/hooks/useTasksQuery';
+import { useLocalDay } from '@/hooks/useLocalDay';
+import { guideQuestInsights, type GuideQuestInsight as DailyInsight } from '@/utils/guideQuestInsights';
 
 interface DailyInsightCardProps {
   insight: DailyInsight;
@@ -114,18 +116,16 @@ export const DailyCoachPanel = memo(function DailyCoachPanel({
   maxInsights = 3,
   onInsightAction,
 }: DailyCoachPanelProps) {
-  const { 
-    insights, 
-    isLoading,
-    error,
-  } = useDailyPlanOptimization();
+  const date=useLocalDay();
+  const { tasks,isLoading,error }=useTasksQuery(new Date(`${date}T12:00:00`));
+  const insights=guideQuestInsights(tasks,date);
 
   if (isLoading) {
     return (
       <div className="rounded-2xl bg-card/25 backdrop-blur-2xl border border-white/[0.08] p-4">
         <div className="flex items-center gap-2 text-muted-foreground">
           <Sparkles className="h-4 w-4 animate-pulse" />
-          <span className="text-sm">Analyzing your day...</span>
+          <span className="text-sm">Checking today’s quests…</span>
         </div>
       </div>
     );
@@ -138,7 +138,7 @@ export const DailyCoachPanel = memo(function DailyCoachPanel({
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-500" />
           <div className="space-y-1">
             <p className="text-sm font-medium text-foreground">Couldn't load coach guidance</p>
-            <p className="text-xs leading-relaxed">{error}</p>
+            <p className="text-xs leading-relaxed">Your quests could not be read. Open Agenda to retry.</p>
           </div>
         </div>
       </div>

@@ -1,0 +1,43 @@
+.evening-reflection-sheet {
+  --foreground: 42 55% 94%; --muted-foreground: 222 23% 76%;
+  color: #f5efdf; border: 1px solid #e7cf8a55; border-radius: 28px 28px 0 0;
+  background: radial-gradient(ellipse at 8% 2%, #61438b66, transparent 52%), radial-gradient(ellipse at 100% 38%, #23647e38, transparent 58%), linear-gradient(155deg, #20223d, #10172b 65%, #16152b);
+  box-shadow: 0 -12px 70px #070b2199, inset 0 1px 0 #fff1c933;
+  overflow: hidden;
+}
+.evening-reflection-stars { position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: .55;
+  background-image: radial-gradient(circle at 9% 7%, #fff2c5 0 1px, transparent 1.8px), radial-gradient(circle at 87% 11%, #fff2c5 0 1px, transparent 1.8px), radial-gradient(circle at 74% 3%, #fff2c5 0 1px, transparent 1.8px), radial-gradient(circle at 94% 51%, #c8eaff 0 1px, transparent 1.8px), radial-gradient(circle at 3% 72%, #c8eaff 0 1px, transparent 1.8px), radial-gradient(circle at 92% 88%, #fff2c5 0 1px, transparent 1.8px);
+}
+.evening-reflection-header { display: flex; align-items: center; gap: 14px; flex-shrink: 0; width: 100%; max-width: 540px; margin: 0 auto; padding: 18px 22px 20px; text-align: left; border-bottom: 1px solid #e7cf8a25; }
+.evening-reflection-emblem { position: relative; display: grid; place-items: center; flex: 0 0 54px; width: 54px; height: 54px; border: 1px solid #e4c77c88; border-radius: 50%; color: #f0d893; background: radial-gradient(circle at 35% 25%, #7761a355, #11172e); box-shadow: 0 0 28px #aa85e32b, inset 0 0 0 5px #e8ce8f0c; }
+.evening-reflection-emblem > svg:first-child { width: 26px; height: 26px; }
+.evening-reflection-emblem > svg:last-child { position: absolute; right: 7px; top: 7px; width: 12px; height: 12px; }
+.evening-reflection-eyebrow { color: #dfc98d; font-size: 9px; letter-spacing: .2em; line-height: 1.5; text-transform: uppercase; margin-bottom: 6px; }
+.evening-reflection-title { font-family: Georgia, 'Times New Roman', serif; color: #fff5db; font-size: clamp(23px, 5.6vw, 29px); line-height: 1.15; font-weight: 600; letter-spacing: -.02em; }
+.evening-reflection-description { margin-top: 6px; font-size: 12px; line-height: 1.5; color: #c4c9dc; }
+.evening-reflection-close { display: grid; place-items: center; flex-shrink: 0; align-self: flex-start; width: 44px; height: 44px; margin: -5px -12px 0 auto; color: #c4c9dc; border-radius: 50%; }
+.evening-reflection-close:hover { background: #ffffff0a; color: #fff5db; }
+.evening-reflection-scroll { position: relative; flex: 1 1 auto; min-height: 0; padding: 20px 16px max(24px, env(safe-area-inset-bottom)); scroll-padding-block: 16px; scrollbar-width: thin; scrollbar-color: #9f91bc66 transparent; }
+.evening-reflection-panel { padding: 16px; border-radius: 20px; border: 1px solid #bbb9ee25; background: linear-gradient(135deg, #ffffff06, #9ebcfa04), #141b30c9; box-shadow: inset 0 1px 0 #ffffff05; }
+.evening-reflection-panel label { display: block; line-height: 1.6; }
+.evening-reflection-moods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.evening-reflection-mood { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 2px; min-height: 64px; border: 1px solid #c0bdd825; border-radius: 15px; background: #0e142a7a; transition: background-color .2s, border-color .2s, box-shadow .2s; }
+.evening-reflection-mood-label { font-size: 11px; color: #cbd0e2; }
+.evening-reflection-mood[aria-pressed="true"] { border-color: #e9d18b; background: linear-gradient(145deg, #62518480, #40365a99); box-shadow: 0 0 16px #d5b77718, inset 0 1px 0 #fff3c533; }
+.evening-reflection-mood[aria-pressed="true"] .evening-reflection-mood-label { color: #fff1c8; }
+.evening-reflection-input { border-radius: 16px; border: 1px solid #a2abd435; padding: 12px 14px; background: #0c1325e8; color: #f5efdf; font-size: 16px; line-height: 1.6; box-shadow: inset 0 2px 8px #00000018; }
+.evening-reflection-input::placeholder { color: #99a5be; }
+.evening-reflection-input:focus-visible { border-color: #dcc78e; outline: 2px solid #dcc78e55; outline-offset: 2px; --tw-ring-color: transparent; }
+.evening-reflection-deeper { border-radius: 20px; border: 1px solid #dfc98d40; background: linear-gradient(135deg, #78629e16, #1b253799); }
+.evening-reflection-deeper-toggle { display: flex; width: 100%; align-items: center; gap: 12px; padding: 16px; text-align: left; border-radius: 20px; }
+.evening-reflection-deeper-toggle:hover { background: #fff4cf06; }
+.evening-reflection-deeper-content { padding: 0 16px 16px; }
+.evening-reflection-deeper-content .evening-reflection-panel { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.evening-reflection-submit { min-height: 52px; border-radius: 17px; border: 1px solid #ddc58d80; color: #fff6df; background: linear-gradient(110deg, #6550a0, #49356f 70%, #53416b); box-shadow: 0 5px 22px #080a1d55, inset 0 1px 0 #ffedbf30; }
+.evening-reflection-submit:hover { background: linear-gradient(110deg, #7560b0, #59457f 70%, #63517b); }
+.evening-reflection-sheet button:focus-visible { outline: 2px solid #efd590; outline-offset: 3px; }
+@media (max-width: 360px) { .evening-reflection-header { padding-inline: 16px; gap: 10px; } .evening-reflection-emblem { width: 44px; height: 44px; flex-basis: 44px; } .evening-reflection-eyebrow { font-size: 8px; letter-spacing: .12em; } .evening-reflection-panel { padding: 12px; } }
+
+.evening-reflection-scroll::-webkit-scrollbar { width: 5px; }
+.evening-reflection-scroll::-webkit-scrollbar-track { background: transparent; }
+.evening-reflection-scroll::-webkit-scrollbar-thumb { background: #9f91bc66; border-radius: 10px; }

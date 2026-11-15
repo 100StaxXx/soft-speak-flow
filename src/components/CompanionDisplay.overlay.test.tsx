@@ -1,9 +1,24 @@
+vi.mock("@/hooks/useCompanionCinemaStatus",()=>({useCompanionCinemaStatus:()=>({data:mocks.cinemaStatus,refetch:mocks.cinemaRefetch})}));
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FROSTWING_PILOT_PORTRAIT, IGNIRATH_PILOT_PORTRAIT } from "@/shared/companionForegroundVideo";
+import type { CompanionForegroundClip } from "@/shared/companionForegroundVideo";
+const packageMocks = vi.hoisted(() => ({ clip: null as CompanionForegroundClip | null, resolving: false }));
+vi.mock("@/hooks/useCompanionAnimationPackage", () => ({
+  useCompanionAnimationPackage: () => packageMocks.clip,
+  useCompanionAnimationPackageState: () => ({ clip: packageMocks.clip, isResolving: packageMocks.resolving }),
+}));
 
 const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  cinemaStatus: null as string|null,
+  cinemaRefetch: vi.fn(),
+  availabilityStatus: "available",
+  availabilityRefetch: vi.fn(),
+  availabilityOptions: vi.fn(),
   companion: {
     id: "companion-1",
+    user_id: "user-1",
     current_xp: 510,
     current_stage: 8,
     current_image_url: "/companion-presets/phoenix/t2_guardian/normal/phoenix__t2_guardian__normal__fire.png",
@@ -74,12 +89,20 @@ const mocks = vi.hoisted(() => ({
     isEventDriven: false,
   },
   companionInteract: vi.fn(),
+  activeBehaviorClassName: "",
+  useRealInteractions: false,
   answerCompanionPrompt: vi.fn(),
   dismissCompanionBubble: vi.fn(),
+  prefersReducedMotion: false,
+  isBackgrounded: false,
+  isLowPowerMode: false,
 }));
 
 vi.mock("@/components/companion/DailyAdventurePanel", () => ({
   DailyAdventurePanel: () => <div data-testid="daily-adventure-panel" />,
+}));
+vi.mock("@/components/companion/DailyCelebrationCard", () => ({
+  DailyCelebrationCard: () => <button>Celebrate today</button>,
 }));
 vi.mock("@/components/companion/CompanionWellbeing", () => ({
   CompanionWellbeing: () => <div data-testid="companion-wellbeing" />,
@@ -103,6 +126,18 @@ vi.mock("@/hooks/useReferrals", () => ({
   useReferrals: () => ({
     unlockedSkins: [],
   }),
+}));
+
+vi.mock("@/hooks/useCompanionEvolutionAvailability", () => ({
+  useCompanionEvolutionAvailability: (options: { enabled: boolean }) => {
+    mocks.availabilityOptions(options);
+    return {
+      status: options.enabled ? mocks.availabilityStatus : "available",
+      message: "Evolution is temporarily paused. Your XP and earned form are safe.",
+      isChecking: false,
+      refetch: mocks.availabilityRefetch,
+    };
+  },
 }));
 
 vi.mock("@/hooks/useCompanionHealth", () => ({
@@ -204,9 +239,9 @@ vi.mock("@/hooks/useMotionProfile", () => ({
       hapticsMode: "web" as const,
     },
     signals: {
-      prefersReducedMotion: false,
-      isLowPowerMode: false,
-      isBackgrounded: false,
+      prefersReducedMotion: mocks.prefersReducedMotion,
+      isLowPowerMode: mocks.isLowPowerMode,
+      isBackgrounded: mocks.isBackgrounded,
     },
   }),
 }));
@@ -220,16 +255,20 @@ vi.mock("@/hooks/useCompanionExpressionState", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useCompanionInteractions", () => ({
-  useCompanionInteractions: () => ({
+vi.mock("@/hooks/useCompanionInteractions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/useCompanionInteractions")>();
+  return {
+  useCompanionInteractions: (options: Parameters<typeof actual.useCompanionInteractions>[0]) => mocks.useRealInteractions
+    ? actual.useCompanionInteractions(options) : ({
     activeBehaviorId: null,
-    activeBehaviorClassName: "",
+    activeBehaviorClassName: mocks.activeBehaviorClassName,
     bubble: null,
     interact: mocks.companionInteract,
     answerPrompt: mocks.answerCompanionPrompt,
     dismissBubble: mocks.dismissCompanionBubble,
   }),
-}));
+  };
+});
 
 vi.mock("@/contexts/CompanionMotionContext", () => ({
   useCompanionMotionSafe: () => ({
@@ -273,6 +312,7 @@ vi.mock("@/components/ui/dialog", () => ({
     open ? <>{children}</> : null,
   DialogContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DialogHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>,
   DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
@@ -356,9 +396,35 @@ import { CompanionDisplay } from "./CompanionDisplay";
 import { resolveCompanionExpressiveAssetUrl } from "@/lib/companionAssetResolver";
 import { COMPANION_EVOLUTION_REVEAL_REQUESTED_EVENT } from "@/lib/companionEvolutionEvents";
 import { resolveCompanionName } from "@/lib/companionName";
+import { MainTabVisibilityProvider } from "@/contexts/MainTabVisibilityContext";
+import { supabase } from "@/integrations/supabase/client";
+
+const fakeAnimationClock = () => {
+  vi.useFakeTimers();
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+    window.setTimeout(() => callback(performance.now()), 16));
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+};
 
 describe("CompanionDisplay overlay stack", () => {
   beforeEach(() => {
+    localStorage.clear();
+    // Several media scenarios intentionally disable expressive art. Reset the
+    // implementation too, so randomized runs test the intended fallback path.
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReset().mockImplementation((companion, options) =>
+      (companion?.current_stage ?? 0) <= 0 ? null
+        : `/companion-presets/phoenix/t2_guardian/${options.mood}/phoenix__t2_guardian__${options.mood}__v${options.variant}__${String(companion?.core_element ?? "fire").toLowerCase()}.png`);
+    mocks.cinemaStatus=null;
+    mocks.availabilityStatus = "available";
+    mocks.availabilityRefetch.mockReset();
+    mocks.availabilityOptions.mockClear();
+    packageMocks.clip = null;
+    packageMocks.resolving = false;
+    mocks.prefersReducedMotion = false;
+    mocks.isBackgrounded = false;
+    mocks.isLowPowerMode = false;
+    mocks.activeBehaviorClassName = "";
+    mocks.useRealInteractions = false;
     window.history.pushState({}, "", "/companion");
     mocks.resetProgress.mockClear();
     mocks.regenerate.mockClear();
@@ -379,6 +445,7 @@ describe("CompanionDisplay overlay stack", () => {
     mocks.pendingEvolutionReveal = null;
     mocks.companion = {
       id: "companion-1",
+      user_id: "user-1",
       current_xp: 510,
       current_stage: 8,
       current_image_url: "/companion-presets/phoenix/t2_guardian/normal/phoenix__t2_guardian__normal__fire.png",
@@ -409,6 +476,7 @@ describe("CompanionDisplay overlay stack", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     window.history.pushState({}, "", "/");
     vi.useRealTimers();
     vi.clearAllMocks();
@@ -420,10 +488,10 @@ describe("CompanionDisplay overlay stack", () => {
     const surface = screen.getByTestId("companion-motion-surface");
     const outerShell = screen.getByTestId("companion-outer-shell");
     expect(await screen.findByText("Nova")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Form 2 • Initiate");
+    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Initiate");
     expect(screen.getByTestId("companion-level-chip")).toHaveTextContent("Level 8");
     expect(screen.getByText("Bond")).toBeInTheDocument();
-    expect(screen.getByText("Dialogue Panel")).toBeInTheDocument();
+    expect(screen.queryByText("Dialogue Panel")).not.toBeInTheDocument();
     expect(outerShell.className).toContain("bg-white/[0.03]");
     expect(outerShell.className).toContain("backdrop-blur-none");
     expect(outerShell.className).toContain("border-white/10");
@@ -443,7 +511,7 @@ describe("CompanionDisplay overlay stack", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders generated companion page art with the same contained media framing as evolution replays", async () => {
+  it.each(["mobile", "desktop"] as const)("widens generated companion scenes without cropping on %s", async (layoutMode) => {
     mocks.isDormant = false;
     mocks.isRegenerating = false;
     mocks.companion = {
@@ -459,7 +527,7 @@ describe("CompanionDisplay overlay stack", () => {
     };
     vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValueOnce(null);
 
-    render(<CompanionDisplay />);
+    render(<CompanionDisplay layoutMode={layoutMode} />);
 
     await screen.findByText("Nova");
 
@@ -470,11 +538,13 @@ describe("CompanionDisplay overlay stack", () => {
     const shell = screen.getByTestId("companion-image-shell");
     expect(shell).toHaveAttribute("data-companion-frame-mode", "generated-scene");
     expect(shell).toHaveStyle({ aspectRatio: "1.5" });
-    expect(shell).toHaveClass("w-64");
+    expect(shell).toHaveClass("w-full");
+    expect(shell).not.toHaveClass("w-64", "w-72");
+    expect(shell.parentElement).toHaveClass("w-[calc(100%+2rem)]", "max-w-md");
     expect(shell).not.toHaveClass("h-64");
     expect(imageFrame.style.backgroundImage).toBe("");
     expect(imageFrame).not.toHaveClass("bg-black");
-    expect(screen.getByTestId("companion-habitat")).toHaveAttribute("data-element", "fire");
+    expect(screen.queryByTestId("companion-habitat")).not.toBeInTheDocument();
     expect(image).toHaveAttribute("data-companion-image-fit", "contain");
     expect(image).toHaveClass("object-contain");
 
@@ -484,9 +554,31 @@ describe("CompanionDisplay overlay stack", () => {
 
     await waitFor(() => {
       expect(image).toHaveStyle({ objectPosition: "center center" });
-      expect(shell).toHaveStyle({ aspectRatio: `${1600 / 900}` });
+      expect(shell).toHaveStyle({ aspectRatio: "1.5" });
     });
     expect(image.style.transform).toBe("");
+    expect(screen.getByTestId("companion-motion-surface")).toHaveClass("absolute", "inset-0");
+  });
+
+  it("keeps framing stable across delayed remote packages and image failure", async () => {
+    mocks.companion.current_image_url="https://assets.example.com/generated-scene.png";
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+    const view=render(<CompanionDisplay />);
+    await screen.findByText("Nova");
+    const shell=screen.getByTestId("companion-image-shell");
+    expect(shell).toHaveStyle({aspectRatio:"1.5"});
+    const portrait=screen.getByAltText(/companion at level 8/i);
+    Object.defineProperty(portrait,"naturalWidth",{configurable:true,value:1024});
+    Object.defineProperty(portrait,"naturalHeight",{configurable:true,value:1024});
+    fireEvent.load(portrait);
+    expect(shell).toHaveStyle({aspectRatio:"1.5"});
+    packageMocks.clip={id:"late-package",poster:"https://assets.example.com/neutral.webp",hevc:"https://assets.example.com/actions.mov",webm:"https://assets.example.com/actions.webm",duration:919/24};
+    view.rerender(<CompanionDisplay layoutMode="desktop" />);
+    expect(shell).toHaveAttribute("data-companion-frame-mode","habitat-landscape");
+    expect(shell).toHaveStyle({aspectRatio:"1.5"});
+    expect(shell).not.toHaveClass("h-64","h-72");
+    fireEvent.error(screen.getByAltText(/companion at level 8/i));
+    expect(shell).toHaveStyle({aspectRatio:"1.5"});
   });
 
   it("renders the stats analysis trigger directly below the stat grid", async () => {
@@ -498,7 +590,7 @@ describe("CompanionDisplay overlay stack", () => {
     const trigger = screen.getByTestId("companion-stats-analysis-trigger");
 
     expect(attributes.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(trigger).toHaveTextContent("Analyze My Stats");
+    expect(trigger).toHaveTextContent("Analyze my stats");
   });
 
   it("opens the stats analysis surface from the companion card", async () => {
@@ -508,9 +600,32 @@ describe("CompanionDisplay overlay stack", () => {
     fireEvent.click(screen.getByTestId("companion-stats-analysis-trigger"));
 
     expect(await screen.findByTestId("companion-stats-analysis-surface")).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalled();
   });
 
-  it("enables generated idle clips after the portrait loads, without image deformation", async () => {
+  it.each(["ice", "fire", "nature", "storm", "light", "void"].flatMap(element =>
+    [5, 13, 21].map(stage => [element, stage] as const)))("keeps one continuous habitat for %s at visual boundary %s", async (element, stage) => {
+      mocks.companion.core_element = element;
+      mocks.companion.current_stage = stage;
+      mocks.companion.current_image_url = "https://assets.example.com/current-form.png";
+      mocks.companion.launcher_image_source_url = mocks.companion.current_image_url;
+      mocks.companion.launcher_image_url = "https://assets.example.com/current_launcher_validated_transparent_stage.png";
+      vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+      const view = render(<CompanionDisplay />);
+      fireEvent.load(screen.getByAltText(/companion at level/i));
+      const background = screen.getByTestId("companion-habitat-video-player");
+      expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+      (background as HTMLVideoElement).requestVideoFrameCallback = vi.fn(callback => {
+        callback(0, {} as VideoFrameCallbackMetadata);
+        return 1;
+      });
+      fireEvent.playing(background);
+      view.rerender(<CompanionDisplay />);
+      expect(screen.getByTestId("companion-habitat-video-player")).toBe(background);
+      expect(background).toHaveStyle({opacity: "1"});
+    });
+
+  it("keeps opaque idle scenes out of the continuous habitat, without image deformation", async () => {
     mocks.isRegenerating = false;
     mocks.isDormant = false;
 
@@ -519,12 +634,12 @@ describe("CompanionDisplay overlay stack", () => {
     const shell = screen.getByTestId("companion-image-shell");
     const image = screen.getByAltText(/companion at level 8/i);
 
-    expect(screen.getByTestId("idle-video-controller")).toHaveAttribute("data-active", "false");
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
 
     fireEvent.load(image);
 
     await waitFor(() => {
-      expect(screen.getByTestId("idle-video-controller")).toHaveAttribute("data-active", "true");
+      expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
     });
 
     expect(shell).not.toHaveClass("animate-companion-idle-drift");
@@ -532,10 +647,348 @@ describe("CompanionDisplay overlay stack", () => {
     expect(screen.getByTestId("companion-habitat")).not.toHaveClass("animate-companion-idle-drift");
   });
 
+  it("starts the egg habitat independently of portrait loading and errors", () => {
+    mocks.companion.current_stage = 0;
+    render(<CompanionDisplay />);
+    expect(screen.getByTestId("companion-habitat-video")).toHaveAttribute("data-active", "true");
+    fireEvent.error(screen.getByAltText(/egg companion/i));
+    expect(screen.getByTestId("companion-habitat-video")).toHaveAttribute("data-active", "true");
+  });
+
+  it("allows the egg pedestal to animate before hatching", () => {
+    mocks.companion.current_stage = 0;
+    mocks.companion.current_xp = 10;
+    render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/egg companion/i));
+    expect(screen.getByTestId("companion-habitat-video")).toHaveAttribute("data-active", "true");
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+  });
+
+  it.each(["ice", "fire", "nature", "storm", "light", "void"])("keeps a fresh %s hatch on one habitat while its transparent pack finishes", (element) => {
+    mocks.companion.current_stage = 1;
+    mocks.companion.core_element = element;
+    mocks.companion.current_image_url = "https://assets.example.com/storage/v1/object/public/evolution-cards/user/evolutions/pet_stage_1_cinema_12345678-1234-1234-1234-123456789abc.png";
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+    const view = render(<CompanionDisplay />);
+    const portrait = screen.getByAltText(/companion at level/i);
+    fireEvent.load(portrait);
+    expect(portrait).toHaveAttribute("src", mocks.companion.current_image_url);
+    const habitatSrc = `/companion-habitat-videos/${element}-hatchling-${element === "ice" ? "v3" : "v1"}.mp4`;
+    expect(screen.getByTestId("companion-habitat-video-player")).toHaveAttribute("src", habitatSrc);
+    expect(screen.getByTestId("companion-image-shell")).toHaveStyle({aspectRatio: "1.5"});
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    // Power transitions previously uncovered the new habitat between legacy clips.
+    mocks.isLowPowerMode = true;
+    view.rerender(<CompanionDisplay layoutMode="desktop" />);
+    expect(screen.getByTestId("companion-habitat-video-poster")).toHaveAttribute("src", habitatSrc.replace(".mp4", ".webp"));
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    mocks.isLowPowerMode = false;
+    packageMocks.clip = { id: "fresh-pack", poster: "https://assets.example.com/fresh.webp",
+      hevc: "https://assets.example.com/fresh.mov", webm: "https://assets.example.com/fresh.webm", duration: 919 / 24 };
+    view.rerender(<CompanionDisplay layoutMode="mobile" />);
+    fireEvent.load(screen.getByAltText(/companion at level/i));
+    expect(screen.getByTestId("companion-habitat-video-player")).toHaveAttribute("src", habitatSrc);
+    expect(screen.getByTestId("companion-foreground-poster")).toHaveAttribute("src", packageMocks.clip.poster);
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+  });
+
+  it("waits for animation selection before exposing an older scene or starting legacy movies", () => {
+    mocks.companion.current_image_url = "https://example.com/new-hatch.png";
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+    packageMocks.resolving = true;
+    const view = render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(screen.getByTestId("companion-primary-image-frame")).toHaveClass("opacity-0");
+    expect(screen.getByRole("status", { name: "Loading companion image" })).toBeInTheDocument();
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    packageMocks.clip = {id:"resolved",poster:"https://assets.example.com/new.webp",hevc:"https://assets.example.com/new.mov",webm:"https://assets.example.com/new.webm",duration:919/24};
+    packageMocks.resolving = false;
+    view.rerender(<CompanionDisplay layoutMode="desktop" />);
+    expect(screen.getByAltText(/companion at level 8/i)).toHaveAttribute("src", packageMocks.clip.poster);
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(screen.getByTestId("companion-primary-image-frame")).toHaveClass("opacity-100");
+  });
+
+  it("releases the original scene after animation lookup fails or confirms no package", () => {
+    mocks.companion.current_image_url = "https://example.com/new-hatch.png";
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+    packageMocks.resolving = true;
+    const view = render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    packageMocks.resolving = false;
+    view.rerender(<CompanionDisplay layoutMode="desktop" />);
+    expect(screen.getByTestId("companion-primary-image-frame")).toHaveClass("opacity-100");
+    expect(screen.getByTestId("idle-video-controller")).toHaveAttribute("data-active", "true");
+  });
+
+  it("plays ready full-scene clips when a custom companion has no transparent package", () => {
+    mocks.companion.current_image_url = "https://example.com/new-hatch.png";
+    vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValueOnce(null);
+    render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(screen.queryByTestId("companion-habitat-video")).not.toBeInTheDocument();
+    expect(screen.getByTestId("idle-video-controller")).toHaveAttribute("data-active", "true");
+  });
+
+  it.each(["ice", "fire", "nature", "storm", "light", "void"])("animates the %s habitat on the main portrait, above idle media", (element) => {
+    mocks.companion.core_element = element;
+    render(<CompanionDisplay />);
+    const atmosphere = screen.getByTestId("celebration-habitat-atmosphere");
+    expect(atmosphere).toHaveAttribute("data-active", "false");
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(atmosphere).toHaveAttribute("data-element", element);
+    expect(atmosphere).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("companion-habitat-video")).toHaveAttribute("data-active", "true");
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    expect(screen.getByTestId("companion-habitat-atmosphere-layer")).toHaveClass("pointer-events-none", "z-10");
+    fireEvent.error(screen.getByAltText(/companion at level 8/i));
+    expect(atmosphere).toHaveAttribute("data-active", "false");
+  });
+
+  it.each(["fire", "nature", "storm", "light", "void"])("can layer an approved remote character over the %s habitat", async element => {
+    packageMocks.clip = { id:"approved-remote",poster:"https://assets.example.com/approved.webp",
+      hevc:"https://assets.example.com/approved.mov",webm:"https://assets.example.com/approved.webm",duration:919/24 };
+    mocks.companion.core_element=element;
+    render(<CompanionDisplay />);await screen.findByText("Nova");
+    const portrait=screen.getByAltText(/companion at level 8/i);
+    expect(portrait).toHaveAttribute("src",packageMocks.clip.poster);
+    expect(screen.getByTestId("companion-image-shell")).toHaveAttribute("data-companion-frame-mode","habitat-landscape");
+    expect(screen.getByTestId("celebration-habitat-atmosphere")).toHaveAttribute("data-element",element);
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    expect(screen.getByTestId("companion-foreground-poster")).toHaveAttribute("src",packageMocks.clip.poster);
+    fireEvent.load(portrait);
+    expect(screen.getByTestId("companion-habitat-video-player")).toHaveAttribute("src", `/companion-habitat-videos/${element}-initiate-v1.mp4`);
+    fireEvent.error(portrait);
+    expect(screen.getByAltText(/companion at level 8/i)).not.toHaveAttribute("src",packageMocks.clip.poster);
+    expect(screen.queryByTestId("companion-foreground")).not.toBeInTheDocument();
+  });
+
+  describe("Ignirath layered fire habitat", () => {
+    beforeEach(() => {
+      mocks.companion.current_stage = 1;
+      mocks.companion.current_xp = 10;
+      mocks.companion.current_image_url = IGNIRATH_PILOT_PORTRAIT;
+      vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.mocked(resolveCompanionExpressiveAssetUrl).mockImplementation((companion, options) =>
+        (companion?.current_stage ?? 0) <= 0 ? null
+          : `/companion-presets/phoenix/t2_guardian/${options.mood}/phoenix__t2_guardian__${options.mood}__v${options.variant}__${String(companion?.core_element ?? "fire").toLowerCase()}.png`);
+    });
+    it("uses the new fire video with the same persistent character player as Frostwing", async () => {
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fakeAnimationClock();
+      const shell = screen.getByTestId("companion-image-shell");
+      expect(shell).toHaveStyle({ aspectRatio: "1.5" });
+      expect(shell).toHaveAttribute("data-companion-frame-mode", "habitat-landscape");
+      const image = screen.getByAltText(/companion at level 1/i);
+      expect(image).toHaveAttribute("src", "/companion-foreground-videos/ignirath-actions-v1.webp");
+      fireEvent.load(image);
+      const background = screen.getByTestId("companion-habitat-video-player");
+      expect(background).toHaveAttribute("src", "/companion-habitat-videos/fire-hatchling-v1.mp4");
+      fireEvent.load(screen.getByTestId("companion-foreground-poster"));
+      act(() => vi.advanceTimersByTime(3000));
+      expect(screen.getByTestId("companion-foreground-video")).toHaveAttribute("src", "/companion-foreground-videos/ignirath-actions-v1.mov");
+      expect(screen.getByTestId("companion-habitat-video-player")).toBe(background);
+      expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+      expect(shell).toHaveStyle({ aspectRatio: "1.5" });
+    });
+    it("keeps the habitat consistent if the bundled character poster fails", async () => {
+      render(<CompanionDisplay />); await screen.findByText("Nova");
+      fireEvent.error(screen.getByAltText(/companion at level 1/i));
+      expect(screen.getByAltText(/companion at level 1/i)).toHaveAttribute("src", IGNIRATH_PILOT_PORTRAIT);
+      expect(screen.queryByTestId("idle-video-controller")).toBeInTheDocument();
+      expect(screen.queryByTestId("companion-habitat-video")).not.toBeInTheDocument();
+      expect(screen.getByTestId("companion-image-shell")).toHaveStyle({ aspectRatio: "1.5" });
+    });
+    it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("keeps the matching fire poster without loading movies for %s", async signal => {
+      mocks[signal] = true;
+      render(<CompanionDisplay />); await screen.findByText("Nova");
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      fireEvent.load(screen.getByTestId("companion-foreground-poster"));
+      expect(screen.getByTestId("companion-habitat-video-poster")).toHaveAttribute("src", "/companion-habitat-videos/fire-hatchling-v1.webp");
+      expect(screen.queryByTestId("companion-habitat-video-player")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("companion-foreground-video")).not.toBeInTheDocument();
+    });
+    it("keeps other companions on one habitat while awaiting a transparent animation", async () => {
+      mocks.companion.current_image_url = "https://assets.example.com/different-generated-scene.png";
+      mocks.companion.launcher_image_source_url = mocks.companion.current_image_url;
+      mocks.companion.launcher_image_url = "https://assets.example.com/other_launcher_validated_transparent_stage1.png";
+      render(<CompanionDisplay />); await screen.findByText("Nova");
+      expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("companion-foreground")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("companion-habitat-video")).toBeInTheDocument();
+    });
+  });
+
+  describe("generated ice habitat prototype", () => {
+    beforeEach(() => {
+      mocks.companion.current_stage = 1;
+      mocks.companion.current_xp = 10;
+      mocks.companion.core_element = "ice";
+      mocks.companion.current_image_url = "https://assets.example.com/ice_cinema_scene.png";
+      mocks.companion.launcher_image_source_url = mocks.companion.current_image_url;
+      mocks.companion.launcher_image_url = "https://assets.example.com/companion_launcher_validated_transparent_stage1.png";
+      vi.mocked(resolveCompanionExpressiveAssetUrl).mockReturnValue(null);
+      vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+      vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.mocked(resolveCompanionExpressiveAssetUrl).mockImplementation((companion, options) =>
+        (companion?.current_stage ?? 0) <= 0 ? null
+          : `/companion-presets/phoenix/t2_guardian/${options.mood}/phoenix__t2_guardian__${options.mood}__v${options.variant}__${String(companion?.core_element ?? "fire").toLowerCase()}.png`);
+    });
+    it("puts the exact matching cutout above the video without an opaque scene overlay", async () => {
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      const portrait = screen.getByAltText(/companion at level 1/i);
+      expect(portrait).toHaveAttribute("src", mocks.companion.launcher_image_url);
+      expect(portrait).toHaveAttribute("data-companion-image-fit", "contain");
+      const shell = screen.getByTestId("companion-image-shell");
+      expect(shell).toHaveAttribute("data-companion-frame-mode", "habitat-landscape");
+      expect(shell).toHaveClass("w-full", "h-64");
+      expect(shell).not.toHaveClass("w-64");
+      expect(shell.style.aspectRatio).toBe("");
+      expect(shell.parentElement).toHaveClass("w-[calc(100%+2rem)]", "max-w-md");
+      expect(screen.queryByTestId("companion-habitat-video-player")).not.toBeInTheDocument();
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+      fireEvent.load(portrait);
+      expect(shell).toHaveAttribute("data-companion-idle-motion", "layered");
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+      expect(shell).not.toHaveClass("animate-companion-idle-drift");
+      expect(screen.getByTestId("companion-habitat-video")).not.toHaveClass("animate-companion-idle-drift");
+      expect(screen.getByTestId("companion-habitat-video-player")).toHaveAttribute("src", "/companion-habitat-videos/ice-hatchling-v3.mp4");
+      expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    });
+    it.each(["companion-behavior-breathe", "companion-behavior-hatchling-hop", "companion-behavior-nuzzle"])("never stretches the still for %s", async (behaviorClass) => {
+      mocks.activeBehaviorClassName = behaviorClass;
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass(behaviorClass);
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+      expect(screen.queryByTestId("companion-foreground")).not.toBeInTheDocument();
+      expect(screen.getByTestId("companion-habitat-video-player")).toBeInTheDocument();
+    });
+    it("plays the matching foreground above an uninterrupted habitat and hides the old still", async () => {
+      mocks.companion.current_image_url = FROSTWING_PILOT_PORTRAIT;
+      mocks.companion.launcher_image_source_url = FROSTWING_PILOT_PORTRAIT;
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fakeAnimationClock();
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      const background = screen.getByTestId("companion-habitat-video-player");
+      fireEvent.load(screen.getByTestId("companion-foreground-poster"));
+      expect(screen.getByTestId("companion-animal-motion")).toHaveStyle({ opacity: "0" });
+      act(() => vi.advanceTimersByTime(3000));
+      expect(screen.getByTestId("companion-foreground-video")).toHaveAttribute("src", "/companion-foreground-videos/frostwing-actions-v3.mov");
+      expect(screen.getByTestId("companion-habitat-video-player")).toBe(background);
+      fireEvent.error(screen.getByTestId("companion-foreground-poster"));
+      expect(screen.getByTestId("companion-animal-motion")).toHaveStyle({ opacity: "1" });
+    });
+    it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("does not load foreground video for %s", async (signal) => {
+      mocks[signal] = true;
+      mocks.companion.current_image_url = FROSTWING_PILOT_PORTRAIT;
+      mocks.companion.launcher_image_source_url = FROSTWING_PILOT_PORTRAIT;
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fakeAnimationClock();
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      fireEvent.load(screen.getByTestId("companion-foreground-poster"));
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(screen.queryByTestId("companion-foreground-video")).not.toBeInTheDocument();
+    });
+    it("widens the desktop habitat while preserving its existing character height", async () => {
+      render(<CompanionDisplay layoutMode="desktop" />);
+      await screen.findByText("Nova");
+      const shell = screen.getByTestId("companion-image-shell");
+      expect(shell).toHaveAttribute("data-companion-frame-mode", "habitat-landscape");
+      expect(shell).toHaveClass("w-full", "h-72");
+      expect(shell).not.toHaveClass("w-72");
+      expect(shell.parentElement).toHaveClass("max-w-md");
+      expect(screen.getByAltText(/companion at level 1/i)).toHaveAttribute("data-companion-image-fit", "contain");
+    });
+    it("restores the original scene if the cutout fails", async () => {
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fireEvent.error(screen.getByAltText(/companion at level 1/i));
+      expect(screen.getByAltText(/companion at level 1/i)).toHaveAttribute("src", mocks.companion.current_image_url);
+      expect(screen.queryByTestId("companion-habitat-video")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("idle-video-controller")).toBeInTheDocument();
+      expect(screen.getByTestId("companion-image-shell")).not.toHaveAttribute("data-companion-frame-mode", "habitat-landscape");
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+
+    });
+    it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("keeps video unloaded for %s", async (signal) => {
+      mocks[signal] = true;
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      expect(screen.getByTestId("companion-habitat-video")).toBeInTheDocument();
+      expect(screen.queryByTestId("companion-habitat-video-player")).not.toBeInTheDocument();
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+    });
+    it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("suppresses character reactions for %s", async (signal) => {
+      mocks[signal] = true;
+      mocks.activeBehaviorClassName = "companion-behavior-hatchling-hop";
+      render(<CompanionDisplay />);
+      await screen.findByText("Nova");
+      fireEvent.load(screen.getByAltText(/companion at level 1/i));
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("companion-behavior-hatchling-hop");
+      expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
+    });
+  });
+
+  it.each(["prefersReducedMotion", "isBackgrounded", "isLowPowerMode"] as const)("pauses all portrait scenery for %s", (signal) => {
+    mocks[signal] = true;
+    render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    expect(screen.getByTestId("celebration-habitat-atmosphere")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("companion-habitat-video")).toHaveAttribute("data-active", "false");
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+  });
+
+  it("pauses and resumes with main-tab visibility", () => {
+    const view = render(<MainTabVisibilityProvider isTabActive><CompanionDisplay /></MainTabVisibilityProvider>);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    const atmosphere = screen.getByTestId("celebration-habitat-atmosphere");
+    expect(atmosphere).toHaveAttribute("data-active", "true");
+    view.rerender(<MainTabVisibilityProvider isTabActive={false}><CompanionDisplay /></MainTabVisibilityProvider>);
+    expect(atmosphere).toHaveAttribute("data-active", "false");
+    view.rerender(<MainTabVisibilityProvider isTabActive><CompanionDisplay /></MainTabVisibilityProvider>);
+    expect(atmosphere).toHaveAttribute("data-active", "true");
+  });
+
+  it("pauses when scrolled out of view and cleans up the observer", () => {
+    let onIntersection: IntersectionObserverCallback;
+    const disconnect = vi.fn();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback) { onIntersection = callback; }
+      observe = vi.fn(); disconnect = disconnect;
+    });
+    const view = render(<CompanionDisplay />);
+    fireEvent.load(screen.getByAltText(/companion at level 8/i));
+    const atmosphere = screen.getByTestId("celebration-habitat-atmosphere");
+    act(() => onIntersection([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(atmosphere).toHaveAttribute("data-active", "false");
+    act(() => onIntersection([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(atmosphere).toHaveAttribute("data-active", "true");
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
   it("pauses portrait motion when the companion tab is hidden", () => {
     render(<CompanionDisplay isVisible={false} />);
     fireEvent.load(screen.getByAltText(/companion at level 8/i));
-    expect(screen.getByTestId("idle-video-controller")).toHaveAttribute("data-active", "false");
+    expect(screen.queryByTestId("idle-video-controller")).not.toBeInTheDocument();
+    expect(screen.getByTestId("celebration-habitat-atmosphere")).toHaveAttribute("data-active", "false");
     expect(screen.getByTestId("companion-animal-motion")).not.toHaveClass("animate-companion-idle-drift");
   });
 
@@ -589,96 +1042,25 @@ describe("CompanionDisplay overlay stack", () => {
     expect(mocks.companionInteract).toHaveBeenCalledWith("hold");
   });
 
-  it("replays the latest evolution from its visible control", async () => {
+
+
+
+
+
+
+
+
+  it("keeps Mind Body Soul check-offs below the portrait without retired celebration controls", async () => {
     mocks.isRegenerating = false;
     mocks.isDormant = false;
-    mocks.currentEvolutionReplay = {
-      stage: 5,
-      videoUrl: "https://example.com/stage-5.mp4",
-      imageUrl: "https://example.com/stage-5.png",
-    };
-
     render(<CompanionDisplay />);
-    await screen.findByText("Nova");
-
-    const trigger = screen.getByRole("button", { name: /replay latest evolution/i });
-    expect(trigger).toHaveTextContent("Replay evolution");
+    const button = await screen.findByTestId("companion-wellbeing");
+    expect(screen.queryByRole("button", { name: "Celebrate today" })).not.toBeInTheDocument();
     const shell = screen.getByTestId("companion-image-shell");
-
-    expect(shell).not.toContainElement(trigger);
-    expect(shell.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    fireEvent.click(trigger);
-
-    const replay = within(shell).getByTestId("companion-inline-evolution-replay");
-    const video = within(shell).getByTestId("companion-inline-evolution-video");
-
-    expect(replay).toBeInTheDocument();
-    expect(video).toHaveAttribute("src", "https://example.com/stage-5.mp4");
-    expect(video).toHaveAttribute("poster", "https://example.com/stage-5.png");
-    expect(video).toHaveAttribute("autoplay");
-    expect(video).toHaveAttribute("playsinline");
-    expect(screen.queryByTestId("companion-chat-modal")).not.toBeInTheDocument();
-  });
-
-  it("restores the image without forcing chat after a replay ends", async () => {
-    mocks.isRegenerating = false;
-    mocks.isDormant = false;
-    mocks.currentEvolutionReplay = {
-      stage: 5,
-      videoUrl: "https://example.com/stage-5.mp4",
-      imageUrl: "https://example.com/stage-5.png",
-    };
-
-    render(<CompanionDisplay />);
-    await screen.findByText("Nova");
-
-    fireEvent.click(screen.getByRole("button", { name: /replay latest evolution/i }));
-
-    const video = await screen.findByTestId("companion-inline-evolution-video");
-    fireEvent.ended(video);
-
-    expect(screen.queryByTestId("companion-chat-modal")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("companion-inline-evolution-video")).not.toBeInTheDocument();
-    expect(screen.getByAltText(/companion at level 8/i)).toBeInTheDocument();
-  });
-
-  it("restores the image without forcing chat if replay video cannot play", async () => {
-    mocks.isRegenerating = false;
-    mocks.isDormant = false;
-    mocks.currentEvolutionReplay = {
-      stage: 5,
-      videoUrl: "https://example.com/broken-stage-5.mp4",
-      imageUrl: "https://example.com/stage-5.png",
-    };
-
-    render(<CompanionDisplay />);
-    await screen.findByText("Nova");
-
-    fireEvent.click(screen.getByRole("button", { name: /replay latest evolution/i }));
-
-    fireEvent.error(await screen.findByTestId("companion-inline-evolution-video"));
-
-    expect(screen.queryByTestId("companion-chat-modal")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("companion-inline-evolution-video")).not.toBeInTheDocument();
-  });
-
-  it("reports when no current-stage replay exists without forcing chat", async () => {
-    mocks.isRegenerating = false;
-    mocks.isDormant = false;
-    mocks.currentEvolutionReplay = null;
-    mocks.refetchCurrentEvolutionReplay.mockResolvedValue({ data: null });
-
-    render(<CompanionDisplay />);
-    await screen.findByText("Nova");
-
-    fireEvent.click(screen.getByRole("button", { name: /replay latest evolution/i }));
-
-    await waitFor(() => {
-      expect(mocks.toastInfo).toHaveBeenCalledWith("No evolution replay is available yet.");
-    });
-    expect(screen.queryByTestId("companion-chat-modal")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("companion-inline-evolution-video")).not.toBeInTheDocument();
+    expect(shell).not.toContainElement(button);
+    expect(shell.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("Tap to connect")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /replay latest evolution/i })).not.toBeInTheDocument();
   });
 
   it("does not advertise a replay before the egg has hatched", async () => {
@@ -695,7 +1077,7 @@ describe("CompanionDisplay overlay stack", () => {
     };
 
     render(<CompanionDisplay />);
-    await screen.findByText("Form 0 • Egg");
+    await screen.findByRole("heading", { name: "Egg" });
 
     expect(screen.queryByRole("button", { name: /replay latest evolution/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId("companion-habitat")).not.toBeInTheDocument();
@@ -703,17 +1085,25 @@ describe("CompanionDisplay overlay stack", () => {
     expect(screen.queryByTestId("companion-inline-evolution-video")).not.toBeInTheDocument();
   });
 
-  it("reports a replay lookup failure and lets the user retry", async () => {
-    mocks.currentEvolutionReplay = null;
-    mocks.refetchCurrentEvolutionReplay.mockResolvedValue({ data: null, error: new Error("offline") });
-    render(<CompanionDisplay />);
-    fireEvent.click(screen.getByRole("button", { name: /replay latest evolution/i }));
-    await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith("Couldn't load your animation. Check your connection and try again."));
-    expect(screen.getByRole("button", { name: /replay latest evolution/i })).not.toBeDisabled();
-    expect(screen.queryByTestId("companion-inline-evolution-video")).not.toBeInTheDocument();
+
+
+  it("shows a cached portrait even when no load event is delivered", async () => {
+    mocks.isRegenerating = false;
+    mocks.isDormant = false;
+    const complete = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+    const width = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(900);
+    const height = vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(600);
+    try {
+      render(<CompanionDisplay isVisible />);
+      await screen.findByText("Nova");
+      expect(screen.getByTestId("companion-primary-image-frame")).toHaveClass("opacity-100");
+      expect(screen.queryByRole("status", { name: "Loading companion image" })).not.toBeInTheDocument();
+    } finally {
+      complete.mockRestore(); width.mockRestore(); height.mockRestore();
+    }
   });
 
-  it("remounts the companion art when a hidden overview tab becomes visible again", async () => {
+  it("keeps the loaded companion art when returning to overview", async () => {
     mocks.isRegenerating = false;
     mocks.isDormant = false;
 
@@ -728,8 +1118,21 @@ describe("CompanionDisplay overlay stack", () => {
     rerender(<CompanionDisplay isVisible />);
 
     await waitFor(() => {
-      expect(screen.getByAltText(/companion at level 8/i)).not.toBe(initialImage);
+      expect(screen.getByAltText(/companion at level 8/i)).toBe(initialImage);
+      expect(initialImage).toHaveAttribute("loading", "eager");
+      expect(initialImage).toHaveAttribute("fetchpriority", "high");
     });
+  });
+
+  it("still retries failed companion art when returning to overview", async () => {
+    mocks.isRegenerating = false;
+    mocks.isDormant = false;
+    const { rerender } = render(<CompanionDisplay isVisible />);
+    const initialImage = await screen.findByAltText(/companion at level 8/i);
+    fireEvent.error(initialImage);
+    rerender(<CompanionDisplay isVisible={false} />);
+    rerender(<CompanionDisplay isVisible />);
+    await waitFor(() => expect(screen.getByAltText(/companion at level 8/i)).not.toBe(initialImage));
   });
 
   it("uses expressive portraits when available and exposes the active expression metadata", async () => {
@@ -784,6 +1187,41 @@ describe("CompanionDisplay overlay stack", () => {
     });
   });
 
+  it("shows an earned-form pause instead of a failing evolve button and only refreshes status", async () => {
+    mocks.canEvolve = true;
+    mocks.companion.current_xp = 1200;
+    mocks.availabilityStatus = "paused";
+    render(<CompanionDisplay />);
+    await screen.findByText("Nova");
+    expect(screen.getByTestId("evolution-availability-notice")).toHaveTextContent("Your XP and earned form are safe");
+    expect(screen.queryByRole("button", { name: "EVOLVE" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("New form earned · waiting for evolution availability").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Check availability" }));
+    expect(mocks.availabilityRefetch).toHaveBeenCalledOnce();
+    expect(mocks.triggerManualEvolution).not.toHaveBeenCalled();
+  });
+
+  it.each(["available", "paused"])("lets the player defer an %s evolution without claiming it", async status => {
+    mocks.canEvolve = true; mocks.companion.current_xp = 1200; mocks.availabilityStatus = status;
+    const view = render(<CompanionDisplay />);
+    await screen.findByText("Nova");
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("button", { name: "EVOLVE" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check availability" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Growing in your current form/).length).toBeGreaterThan(0);
+    expect(mocks.triggerManualEvolution).not.toHaveBeenCalled();
+    view.unmount(); render(<CompanionDisplay />);
+    await screen.findByText("Nova");
+    expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+    act(() => {
+      localStorage.setItem("cosmiq-evolution-deferred:user-1:companion-1", "false");
+      window.dispatchEvent(new Event("cosmiq-evolution-preference-changed"));
+    });
+    expect(screen.getByRole("button", { name: "Not now" })).toBeInTheDocument();
+    expect(mocks.triggerManualEvolution).not.toHaveBeenCalled();
+  });
+
   it("shows a direct HATCH action for preset-backed stage 0 eggs", async () => {
     mocks.canEvolve = true;
     mocks.companion = {
@@ -811,6 +1249,27 @@ describe("CompanionDisplay overlay stack", () => {
     expect(screen.queryByText("Hatch chooser")).not.toBeInTheDocument();
   });
 
+  it("shows a recoverable failure instead of endless hatch preparation", () => {
+    mocks.canEvolve = true;
+    mocks.cinemaStatus = "failed";
+    mocks.companion = { ...mocks.companion, current_stage: 0, current_xp: 14, preset_id: "dragon", cached_creature_name: null };
+    render(<CompanionDisplay />);
+    expect(screen.getByText("Your companion’s animation couldn’t finish")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", {name:"Check again"}));
+    expect(mocks.cinemaRefetch).toHaveBeenCalledOnce();
+    expect(mocks.triggerManualEvolution).not.toHaveBeenCalled();
+  });
+
+  it("checks preset egg availability too because hatching uses the cinema pipeline", () => {
+    mocks.canEvolve = true;
+    mocks.availabilityStatus = "paused";
+    mocks.companion = { ...mocks.companion, current_stage: 0, current_xp: 14, preset_id: "dragon", cached_creature_name: null };
+    render(<CompanionDisplay />);
+    expect(mocks.availabilityOptions).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, claimedStage: 0 }));
+    expect(screen.queryByRole("button", { name: "HATCH" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("evolution-availability-notice")).toBeInTheDocument();
+  });
+
   it("keeps the hatch chooser for legacy presetless eggs", async () => {
     mocks.canEvolve = true;
     mocks.requiresHatchSelection = true;
@@ -833,7 +1292,7 @@ describe("CompanionDisplay overlay stack", () => {
     expect(await screen.findByText("Hatch chooser")).toBeInTheDocument();
   });
 
-  it("forces stale stage 1 companion data back to a stage 0 egg during the companion intro step", async () => {
+  it("keeps a hatched companion visible when the companion intro checkpoint is stale", async () => {
     mocks.guidedStep = "companion_tab_intro";
     mocks.isPreHatchCompanionStep = true;
     mocks.companion = {
@@ -850,27 +1309,15 @@ describe("CompanionDisplay overlay stack", () => {
 
     render(<CompanionDisplay />);
 
-    expect(screen.getByText("Ember Egg")).toBeInTheDocument();
-    expect(screen.queryByText("Nova")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Ready to hatch").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "HATCH" })).toBeInTheDocument();
-    const hatchButton = screen.getByRole("button", { name: "HATCH" });
-    const readiness = document.getElementById("xp-progress-label")!;
-    expect(readiness).toHaveTextContent("Ready to hatch");
-    expect(readiness.compareDocumentPosition(hatchButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(hatchButton.compareDocumentPosition(screen.getByText("Color")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Form 0 • Egg");
-    expect(screen.getByTestId("companion-level-chip")).toHaveTextContent("Level 0");
-
-    const image = screen.getByAltText(/egg companion at level 0/i);
-    expect(image).toHaveAttribute(
-      "src",
-      expect.stringContaining("/companion-eggs/v2/egg__t0_egg__normal__fire.webp"),
-    );
-    expect(image).toHaveAttribute("data-companion-image-fit", "cover");
+    expect(await screen.findByText("Nova")).toBeInTheDocument();
+    expect(screen.queryByText("Ember Egg")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "HATCH" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Hatchling");
+    expect(screen.getByAltText(/hatchling companion at level 1/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("companion-egg-pedestal")).not.toBeInTheDocument();
   });
 
-  it("keeps the evolve tutorial step visually pre-hatch until hatch actually starts", async () => {
+  it("keeps the saved hatchling when the evolve tutorial checkpoint is stale", async () => {
     mocks.guidedStep = "evolve_companion";
     mocks.isPreHatchCompanionStep = true;
     mocks.companion = {
@@ -887,9 +1334,9 @@ describe("CompanionDisplay overlay stack", () => {
 
     render(<CompanionDisplay />);
 
-    expect(screen.getByText("Ember Egg")).toBeInTheDocument();
-    expect(screen.queryByText("Nova")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "HATCH" })).toBeInTheDocument();
+    expect(await screen.findByText("Nova")).toBeInTheDocument();
+    expect(screen.queryByText("Ember Egg")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "HATCH" })).not.toBeInTheDocument();
   });
 
   it("renders the normal stage 1 reveal after hatch succeeds", async () => {
@@ -908,7 +1355,7 @@ describe("CompanionDisplay overlay stack", () => {
 
     expect(await screen.findByText("Nova")).toBeInTheDocument();
     expect(screen.queryByText("Ember Egg")).not.toBeInTheDocument();
-    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Form 1 • Hatchling");
+    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Hatchling");
     expect(screen.getByTestId("companion-level-chip")).toHaveTextContent("Level 1");
     expect(screen.getByText(/XP to Level 2/)).toBeInTheDocument();
     const image = screen.getByAltText(/hatchling companion at level 1/i);
@@ -934,13 +1381,13 @@ describe("CompanionDisplay overlay stack", () => {
     render(<CompanionDisplay />);
 
     expect(await screen.findByText("Nova")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Form 1 • Hatchling");
+    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Hatchling");
     expect(screen.getByTestId("companion-level-chip")).toHaveTextContent("Level 2");
     expect(screen.getByText("Next form at Level 5 • Initiate")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "EVOLVE" })).not.toBeInTheDocument();
   });
 
-  it("holds the previous companion look while a claimed evolution reveal is preparing", async () => {
+  it("keeps the previous companion form while its cinematic reveal is preparing", async () => {
     mocks.isRegenerating = false;
     mocks.isDormant = false;
     mocks.companion = {
@@ -970,11 +1417,12 @@ describe("CompanionDisplay overlay stack", () => {
     const image = screen.getByAltText(/companion at level 6/i);
     expect(image).toHaveAttribute("src", "https://example.com/stage-4.png");
     expect(screen.getByRole("button", { name: "PREPARING..." })).toBeDisabled();
-    expect(screen.getByText("Rendering the reveal video. This can take a few minutes.")).toBeInTheDocument();
+    expect(screen.getByText("Your companion is getting ready for their next chapter. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.")).toBeInTheDocument();
     expect(resolveCompanionName).not.toHaveBeenCalled();
   });
 
   it("dispatches a reveal request when the held evolution is ready", async () => {
+    mocks.availabilityStatus = "paused";
     mocks.isRegenerating = false;
     mocks.isDormant = false;
     mocks.companion = {
@@ -1024,8 +1472,23 @@ describe("CompanionDisplay overlay stack", () => {
     render(<CompanionDisplay />);
 
     expect(await screen.findByText("Nova")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Form 7 • Ascended");
+    expect(screen.getByTestId("companion-visual-stage")).toHaveTextContent("Ascended");
     expect(screen.getByTestId("companion-level-chip")).toHaveTextContent("Level 100");
     expect(screen.getByText("Level 100 maxed")).toBeInTheDocument();
   });
+});
+
+vi.mock('react-router-dom',()=>({useNavigate:()=>mocks.navigate}));
+vi.mock('@/features/storybook/CompanionGrowthPaths',()=>({CompanionGrowthPaths:()=> <p>Optional story direction choices</p>}));
+it('offers story direction before claiming an earned evolution and allows cancel',()=>{
+ localStorage.clear();mocks.triggerManualEvolution.mockClear();mocks.canEvolve=true;mocks.companion.current_stage=8;mocks.companion.current_xp=1200;mocks.pendingEvolutionReveal=null;mocks.isEvolvingLoading=false;mocks.isRegenerating=false;mocks.availabilityStatus='available';
+ render(<CompanionDisplay/>);
+ fireEvent.click(screen.getByRole('button',{name:'EVOLVE'}));
+ expect(screen.getByText('Your earned evolution')).toBeInTheDocument();
+ expect(mocks.triggerManualEvolution).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Keep my current form for now'}));
+ expect(screen.queryByText('Your earned evolution')).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'EVOLVE'}));
+ fireEvent.click(screen.getByRole('button',{name:'Continue evolution'}));
+ expect(mocks.triggerManualEvolution).toHaveBeenCalledOnce();
 });

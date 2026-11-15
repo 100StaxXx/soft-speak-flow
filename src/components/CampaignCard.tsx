@@ -1,4 +1,14 @@
+import { campaignRitualSuggestions } from '@/features/campaign-plan/ritualSuggestions';
+import type { CampaignPlan } from '@/features/campaign-plan/model';
+import { CampaignPlanPanel } from '@/features/campaign-plan/CampaignPlanPanel';
+import { JointCampaignPanel } from "@/features/joint-campaigns/JointCampaignPanel";
+import { MilestoneActivity, OutcomeAfterPractice } from "@/features/campaign-plan/MilestoneActivity";
+import { CampaignRitualTransition } from "@/features/campaign-plan/CampaignRitualTransition";
+import { milestonePathPositions, sortGoalMilestones } from "@/utils/goalMilestones";
+import { GoalNextStep } from "./journey/GoalNextStep";
+import { useRitualHistory } from "@/hooks/useRitualHistory";
 import { memo, useState, useMemo, useCallback, useEffect, useRef, type CSSProperties } from "react";
+import { ManualCampaignTasks } from "@/features/epics/components/ManualCampaignTasks";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
 import { Badge } from "@/components/ui/badge";
@@ -22,15 +32,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Trophy, Flame, Target, Calendar, Zap, Share2, Check, X, Flag, Star, Pencil, Loader2 } from "lucide-react";
-import type { StorySeed } from "@/types/narrativeTypes";
+import { Trophy, Flame, Target, Calendar, Share2, Check, Flag, Pencil, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "@/components/ui/sonner";
 import { ConstellationTrail } from "./ConstellationTrail";
 import { EpicCheckInDrawer } from "./EpicCheckInDrawer";
 import { SmartAdjustPlanDrawer } from "./SmartAdjustPlanDrawer";
 import { JourneyDetailDrawer } from "./JourneyDetailDrawer";
-import { MilestonePostcardPreview } from "./journey/MilestonePostcardPreview";
 import { cn } from "@/lib/utils";
 import {
   COMPANION_FROSTED_PLANNER_DARK_CLASS,
@@ -44,7 +52,6 @@ import { plannerPathfinderTheme } from "@/components/companion/plannerPathfinder
 import { getEpicDaysRemaining, resolveEpicEndDate } from "@/utils/epicDates";
 import { safeClipboardWrite, getClipboardErrorMessage } from "@/utils/clipboard";
 import { buildEpicInviteLink, buildEpicInviteShareText } from "@/utils/epicInviteShare";
-import { getStoredCompanionCustomName } from "@/lib/companionName";
 
 const CAMPAIGN_SHARE_CANCEL_PATTERNS = ["abort", "cancel", "canceled", "cancelled", "dismiss"];
 
@@ -64,8 +71,10 @@ const isCampaignShareCancelled = (error: unknown): boolean => {
 };
 
 interface Campaign {
+  planning_mode?: "rituals" | "manual";
   id: string;
   user_id: string;
+  owner_user_id?: string | null;
   title: string;
   description?: string;
   target_days: number;
@@ -74,6 +83,7 @@ interface Campaign {
   status: string;
   xp_reward?: number | null;
   progress_percentage: number;
+  milestone_progress_mode?: string;
   is_public?: boolean;
   invite_code?: string;
   theme_color?: string;
@@ -85,6 +95,12 @@ interface Campaign {
     habit_id: string;
     habits: {
       id: string;
+      preferred_time?: string | null;
+      category?: string | null;
+      reminder_enabled?: boolean | null;
+      reminder_minutes_before?: number | null;
+      created_at?: string | null;
+      ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
       title: string;
       difficulty: string;
       description?: string;
@@ -97,6 +113,9 @@ interface Campaign {
 }
 
 interface CampaignCardProps {
+  openRequest?: boolean;
+  onOpenRequestHandled?: () => void;
+  compact?: boolean;
   campaign: Campaign;
   onRename?: (nextTitle: string) => Promise<void> | void;
   onComplete?: () => void;
@@ -105,15 +124,21 @@ interface CampaignCardProps {
 }
 
 export const CampaignCard = memo(function CampaignCard({
+  compact = false,
+  openRequest = false,
+  onOpenRequestHandled,
   campaign,
   onRename,
   onComplete,
   onAbandon,
   companionFrostedThemeStyle,
 }: CampaignCardProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEffect(() => { if (openRequest && compact) { setDetailsOpen(true); onOpenRequestHandled?.(); } }, [openRequest, compact, onOpenRequestHandled]);
   const [copied, setCopied] = useState(false);
   const [showAbandonDialog, setShowAbandonDialog] = useState(false);
   const [showAdjustDialog, setShowAdjustDialog] = useState(false);
+  const ritualHistory = useRitualHistory(campaign.planning_mode !== "manual");
   const [showRenameDialog, setShowRenameDialog] = useState(false);
   const [renameTitle, setRenameTitle] = useState(campaign.title);
   const [isRenaming, setIsRenaming] = useState(false);
@@ -128,7 +153,7 @@ export const CampaignCard = memo(function CampaignCard({
   const { 
     milestones,
     isLoading: milestonesLoading,
-    getProgressToNextPostcard,
+    completeMilestone,
     getJourneyHealth,
     backfillLegacyMilestones,
     isBackfilling,
@@ -146,6 +171,7 @@ export const CampaignCard = memo(function CampaignCard({
   );
   const isCompleted = campaign.status === "completed";
   const isActive = campaign.status === "active";
+  const canManageCampaign = !campaign.owner_user_id || campaign.owner_user_id === campaign.user_id;
   
   // Track if we've attempted backfill to prevent duplicate calls
   const backfillAttempted = useRef(false);
@@ -169,24 +195,14 @@ export const CampaignCard = memo(function CampaignCard({
     }
   }, [campaign.id, campaign.story_type_slug, campaign.target_days, campaign.start_date, milestones?.length, isActive, milestonesLoading, isBackfilling, backfillLegacyMilestones]);
   
-  const postcardProgress = getProgressToNextPostcard();
   const campaignHealth = getJourneyHealth(campaign.start_date, resolvedEndDate ?? undefined);
-  const companionDisplayName = useMemo(() => {
-    const customName = getStoredCompanionCustomName(companion);
-    if (customName) return customName;
-    if ((companion?.current_stage ?? 0) <= 0) return undefined;
-    const rawName = companion?.cached_creature_name;
-    if (typeof rawName !== "string") return undefined;
-    const trimmed = rawName.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  }, [companion]);
-  
   const trailMilestones = useMemo(() => {
     if (!milestones || milestones.length === 0) return undefined;
+    const positions = milestonePathPositions(milestones, campaign.milestone_progress_mode === "weighted" ? "weighted" : "legacy_checkpoint");
     return milestones.map(m => ({
       id: m.id,
       title: m.title,
-      milestone_percent: m.milestone_percent,
+      milestone_percent: positions.get(m.id) ?? m.milestone_percent,
       is_postcard_milestone: m.is_postcard_milestone,
       completed_at: m.completed_at,
       description: m.description,
@@ -194,7 +210,7 @@ export const CampaignCard = memo(function CampaignCard({
       target_date: m.target_date,
       chapter_number: m.chapter_number,
     }));
-  }, [milestones]);
+  }, [milestones, campaign.milestone_progress_mode]);
   const trailCompanionMarkers = useMemo(
     () => sharedPathMarkers.length > 0 ? sharedPathMarkers : undefined,
     [sharedPathMarkers],
@@ -293,79 +309,105 @@ export const CampaignCard = memo(function CampaignCard({
   const trimmedRenameTitle = renameTitle.trim();
   const isRenameSaveDisabled = isRenaming || trimmedRenameTitle.length === 0 || trimmedRenameTitle === campaign.title;
 
+  const nextMilestone = sortGoalMilestones(milestones ?? []).find(m => !m.completed_at);
+  const campaignRituals = (campaign.epic_habits ?? []).flatMap(link => link.habits ? [{...link.habits,id:link.habit_id}] : []);
+  const outcomeMilestones = sortGoalMilestones(milestones ?? []).filter(m => m.measure_kind === "manual" && (!!m.linked_habit_ids?.length || !!m.linked_task_ids?.length));
+  const measuredActivity = (m: NonNullable<typeof nextMilestone>) => <MilestoneActivity key={m.id} m={m} rituals={campaignRituals} start={campaign.start_date} canSchedule={isActive && canManageCampaign}/>;
+  const renderRituals = (plan: CampaignPlan | null, suggestionsReady = true) => campaign.planning_mode !== "manual" ? (
+            <EpicCheckInDrawer key={`rituals-${campaign.id}`}
+              epicId={campaign.id}
+              habits={(campaign.epic_habits ?? [])
+                .filter(eh => eh.habits)
+                .map(eh => ({
+                  id: eh.habit_id,
+                  title: eh.habits?.title || 'Untitled',
+                  difficulty: eh.habits?.difficulty || 'medium',
+                  description: eh.habits?.description,
+                  frequency: eh.habits?.frequency,
+                  estimated_minutes: eh.habits?.estimated_minutes,
+                  custom_days: eh.habits?.custom_days,
+                  custom_month_days: eh.habits?.custom_month_days,
+                  preferred_time: eh.habits?.preferred_time,
+                  category: eh.habits?.category as "mind" | "body" | "soul" | null,
+                  reminder_enabled: eh.habits?.reminder_enabled,
+                  ritual_settings: eh.habits?.ritual_settings,
+                  created_at: eh.habits?.created_at,
+                  reminder_minutes_before: eh.habits?.reminder_minutes_before,
+                }))}
+              isActive={isActive}
+              showAdjustPlan={isActive && canManageCampaign}
+              onAdjustPlan={() => setShowAdjustDialog(true)}
+              companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle}
+              inline
+              suggestions={canManageCampaign && suggestionsReady ? campaignRitualSuggestions(plan, campaign.title, nextMilestone?.title, (campaign.epic_habits ?? []).filter(link => link.habits).map(link => link.habits.title)) : []}
+            />
+  ) : null;
+
+  if (compact) return <>
+    <section className={cn(COMPANION_FROSTED_THEME_SCOPE_CLASS, "overflow-hidden rounded-2xl border border-white/15 bg-background/30")} style={resolvedCompanionFrostedThemeStyle}>
+      <h3 className="px-4 pt-4 text-lg font-semibold">{campaign.title}</h3>
+      <div className="relative p-3">
+        <div aria-hidden="true" {...{ inert: '' }}>
+          <ConstellationTrail progress={campaign.progress_percentage} targetDays={campaign.target_days}
+            companionImageUrl={companion?.current_image_url} companionImageFocalX={companion?.current_image_focal_x ?? null}
+            companionImageFocalY={companion?.current_image_focal_y ?? null} companionMood={companion?.current_mood}
+            showCompanion companionMarkers={trailCompanionMarkers} milestones={trailMilestones} epicId={campaign.id} />
+        </div>
+        <button type="button" aria-label={`Open campaign: ${campaign.title}`} onClick={() => setDetailsOpen(true)}
+          className="absolute inset-0 z-40 rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+          <span className="absolute bottom-5 right-5 rounded-full bg-slate-950/80 px-3 py-1.5 text-xs text-white">Explore campaign →</span>
+        </button>
+      </div>
+    </section>
+    <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+      <DialogContent className={cn(COMPANION_FROSTED_PLANNER_DARK_CLASS, plannerPathfinderTheme.portalSurface, "campaign-adventure max-h-[88dvh] overflow-y-auto p-3 pt-10 sm:max-w-xl")} style={resolvedCompanionFrostedThemeStyle}>
+        <DialogTitle className="sr-only">{campaign.title}</DialogTitle>
+        <DialogDescription className="sr-only">Milestones, rituals, invitations, and campaign settings.</DialogDescription>
+        {detailsOpen && <CampaignCard campaign={campaign} onRename={onRename} onComplete={onComplete} onAbandon={onAbandon} companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle} />}
+      </DialogContent>
+    </Dialog>
+  </>;
+
   return (
     <>
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
         data-testid="campaign-card-shell"
         className={cn(
           COMPANION_FROSTED_THEME_SCOPE_CLASS,
-          "bg-card/30 backdrop-blur-sm border border-border/30 rounded-2xl p-4",
+          COMPANION_FROSTED_PLANNER_DARK_CLASS,
+          "campaign-adventure backdrop-blur-sm border border-border/30 rounded-2xl p-4",
         )}
         style={resolvedCompanionFrostedThemeStyle}
       >
         <div className="space-y-4">
-          <div className="flex items-start justify-between mb-3">
-            <div className="flex-1">
-              <div className="flex items-center gap-2 mb-1">
-                {isCompleted ? (
-                  <Trophy className="w-5 h-5 text-yellow-400" />
-                ) : (
-                  <Target className="w-5 h-5 text-primary" />
-                )}
-                <h3 className="text-lg font-bold">{campaign.title}</h3>
-                {campaign.invite_code && campaign.is_public && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-primary hover:text-primary hover:bg-primary/10"
-                    onClick={handleShareCampaign}
-                    disabled={isSharingCampaign}
-                    aria-label="Share campaign invite"
-                  >
-                    {copied ? (
-                      <Check className="w-3.5 h-3.5" />
-                    ) : (
-                      <Share2 className="w-3.5 h-3.5" />
-                    )}
-                  </Button>
-                )}
-              </div>
-              {campaign.description && (
-                <p className="text-xs text-muted-foreground line-clamp-2">
-                  {campaign.description}
-                </p>
+          <header className="space-y-3" data-testid="campaign-detail-header">
+            <Badge variant="outline" className={cn("w-fit text-xs", isCompleted
+              ? "border-amber-300/40 bg-amber-950 text-amber-100"
+              : isActive ? "border-emerald-300/40 bg-emerald-950 text-emerald-100"
+              : "border-slate-400/40 bg-slate-800 text-slate-100")}>
+              {isCompleted ? "Legendary" : isActive ? "Active" : "Abandoned"}
+            </Badge>
+            <div className="flex items-start gap-2">
+              {isCompleted ? <Trophy className="mt-1 h-5 w-5 shrink-0 text-yellow-400" /> : <Target className="mt-1 h-5 w-5 shrink-0 text-primary" />}
+              <h3 className="min-w-0 break-words text-lg font-bold">{campaign.title}</h3>
+            </div>
+            {campaign.description && <p className="text-sm text-muted-foreground">{campaign.description}</p>}
+            <div className="flex flex-wrap gap-2">
+              {isActive && canManageCampaign && onRename && (
+                <Button type="button" variant="ghost" size="icon" onClick={openRenameDialog}
+                  className="h-11 w-11 text-muted-foreground" title="Rename campaign" aria-label="Rename campaign">
+                  <Pencil className="h-4 w-4" />
+                </Button>
+              )}
+              {campaign.invite_code && campaign.is_public && (
+                <Button type="button" variant="ghost" size="icon" className="h-11 w-11 text-muted-foreground" title={copied ? "Copied" : "Share campaign"}
+                  onClick={handleShareCampaign} disabled={isSharingCampaign} aria-label="Share campaign invite">
+                  {copied ? <Check className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
+                </Button>
               )}
             </div>
-            <div className="flex items-center gap-2 ml-2">
-              <Badge variant={isCompleted ? "default" : "secondary"} className="text-xs">
-                {isCompleted ? "Legendary" : isActive ? "Active" : "Abandoned"}
-              </Badge>
-              {isActive && onRename && (
-                <button
-                  type="button"
-                  onClick={openRenameDialog}
-                  className="h-5 w-5 rounded-full hover:bg-primary/10 flex items-center justify-center text-muted-foreground/50 hover:text-primary transition-colors"
-                  title="Rename campaign"
-                  aria-label="Rename campaign"
-                >
-                  <Pencil className="h-3 w-3" />
-                </button>
-              )}
-              {isActive && onAbandon && (
-                <button
-                  type="button"
-                  onClick={() => setShowAbandonDialog(true)}
-                  className="h-5 w-5 rounded-full hover:bg-destructive/10 flex items-center justify-center text-muted-foreground/40 hover:text-destructive transition-colors"
-                  title="Abandon campaign"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
+          </header>
 
           {/* Constellation Trail Progress */}
           <ConstellationTrail 
@@ -395,126 +437,44 @@ export const CampaignCard = memo(function CampaignCard({
             {isCompleted ? "Done!" : daysRemaining === null ? "Timeline pending" : `${daysRemaining}d left`}
           </span>
           <span className="text-muted-foreground/30">•</span>
-          {campaignHealth ? (
-            <span className="flex items-center gap-1">
-              <span className={cn(
-                "text-xs font-bold",
-                campaignHealth.score === 'A' && "text-green-500",
-                campaignHealth.score === 'B' && "text-celestial-blue",
-                campaignHealth.score === 'C' && "text-amber-500",
-                campaignHealth.score === 'D' && "text-orange-500",
-                campaignHealth.score === 'F' && "text-red-500",
-              )}>
-                {campaignHealth.score}
-              </span>
-              <span>({campaignHealth.progressDelta > 0 ? '+' : ''}{Math.round(campaignHealth.progressDelta)}%)</span>
-            </span>
-          ) : (
-            <span className="flex items-center gap-1">
-              <Zap className="w-3 h-3 text-stardust-gold" />
-              <span className="text-stardust-gold font-medium">{campaign.xp_reward ?? 0} XP</span>
-            </span>
-          )}
+          {isActive && canManageCampaign && campaignHealth && campaignHealth.progressDelta < -10 ? <button type="button" className="min-h-11 text-left text-amber-200 underline underline-offset-4" onClick={()=>setShowAdjustDialog(true)}>Review your timeline</button> : <span className="text-sky-100">One step at a time</span>}
+
           </div>
 
-          {/* Action Buttons Grid - 2 column layout with fun kid-friendly styling */}
-          <div className="grid grid-cols-2 gap-3 mb-3">
-          {/* Chapter/Postcard Tile - Expandable */}
-          {postcardProgress && isActive && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="col-span-2"
-            >
-              <MilestonePostcardPreview
-                currentProgress={campaign.progress_percentage}
-                targetPercent={postcardProgress.target}
-                milestoneTitle={postcardProgress.milestone.title}
-                chapterNumber={postcardProgress.milestone.chapter_number || 1}
-                storySeed={campaign.story_seed as StorySeed | null}
-                totalChapters={campaign.total_chapters}
-                companionDisplayName={companionDisplayName}
-                isExpanded={true}
-              />
-            </motion.div>
-          )}
-          
-          {/* Milestones Tile - Cool and adventurous */}
-          <JourneyDetailDrawer 
-            epicId={campaign.id} 
-            epicTitle={campaign.title}
-            epicGoal={campaign.description}
-            currentDeadline={resolvedEndDate ?? undefined}
-            companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle}
-          >
-            <motion.button 
-              className="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl
-                bg-gradient-to-br from-sky-400/25 via-blue-400/20 to-indigo-400/25
-                border-2 border-celestial-blue/40
-                shadow-[0_4px_20px_rgba(56,189,248,0.15)]
-                min-h-[88px] font-fredoka"
-              whileHover={{ scale: 1.05, rotate: -1 }}
-              whileTap={{ scale: 0.95 }}
-              transition={{ type: "spring", stiffness: 400, damping: 17 }}
-            >
-              <motion.div
-                animate={{ y: [0, -3, 0] }}
-                transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut", delay: 0.2 }}
-              >
-                <Flag className="w-7 h-7 text-celestial-blue drop-shadow-[0_0_8px_rgba(56,189,248,0.5)]" />
-              </motion.div>
-              <span className="text-sm font-semibold">Milestones</span>
-              <span className="text-xs text-sky-300/80">✨ {milestones?.filter(m => m.completed_at).length || 0}/{milestones?.length || 0}</span>
-            </motion.button>
-          </JourneyDetailDrawer>
-          
-          {/* Rituals Tile - Magical and special */}
-          {campaign.epic_habits && ritualCount > 0 && (
-            <EpicCheckInDrawer
-              epicId={campaign.id}
-              habits={campaign.epic_habits
-                .filter(eh => eh.habits)
-                .map(eh => ({
-                  id: eh.habit_id,
-                  title: eh.habits?.title || 'Untitled',
-                  difficulty: eh.habits?.difficulty || 'medium',
-                  description: eh.habits?.description,
-                  frequency: eh.habits?.frequency,
-                  estimated_minutes: eh.habits?.estimated_minutes,
-                  custom_days: eh.habits?.custom_days,
-                  custom_month_days: eh.habits?.custom_month_days,
-                }))}
-              isActive={isActive}
-              showAdjustPlan={isActive}
-              onAdjustPlan={() => setShowAdjustDialog(true)}
-              companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle}
-              renderTrigger={(todayCount) => (
-                <motion.button 
-                  className="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl
-                    bg-gradient-to-br from-purple-400/25 via-pink-400/20 to-fuchsia-400/25
-                    border-2 border-primary/40
-                    shadow-[0_4px_20px_rgba(168,85,247,0.15)]
-                    min-h-[88px] font-fredoka"
-                  whileHover={{ scale: 1.05, rotate: 1 }}
-                  whileTap={{ scale: 0.95 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 17 }}
-                >
-                  <motion.div
-                    animate={{ rotate: [0, 10, -10, 0], scale: [1, 1.1, 1] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: "easeInOut", delay: 0.4 }}
-                  >
-                    <Star className="w-7 h-7 text-primary drop-shadow-[0_0_8px_rgba(168,85,247,0.5)]" />
-                  </motion.div>
-                  <span className="text-sm font-semibold">Rituals</span>
-                  <span className="text-xs text-purple-300/80">🌟 {todayCount} today</span>
-                </motion.button>
-              )}
-            />
-          )}
-          </div>
+          {campaign.planning_mode === "manual" && <ManualCampaignTasks epicId={campaign.id} progress={campaign.progress_percentage} />}
+
+          {isActive && canManageCampaign && <CampaignPlanPanel epicId={campaign.id} title={campaign.title} description={campaign.description} nextMilestone={nextMilestone?.title} renderRituals={renderRituals}
+            afterPractice={isActive && canManageCampaign && outcomeMilestones.some(m=>!m.completed_at && !m.outcome_prompt_dismissed) && <OutcomeAfterPractice milestones={outcomeMilestones} confirm={milestoneId => completeMilestone.mutateAsync({milestoneId,epicId:campaign.id})}/>}/>}
+          {isActive && canManageCampaign && campaign.planning_mode !== "manual" && <CampaignRitualTransition
+            milestones={milestones ?? []} habits={(campaign.epic_habits ?? []).flatMap(link => link.habits ? [link.habits] : [])} />}
+          {campaign.planning_mode === "manual" && !!milestones?.length && <section className="campaign-panel space-y-3" aria-label="Campaign milestones">
+            <h3 className="font-serif text-xl">Milestones</h3>
+            {sortGoalMilestones(milestones).map(m => <div key={m.id}>
+              <strong>{m.title}</strong>{m.completed_at && <span> · Reached</span>}
+              {m.done_when && <p className="text-sm">{m.done_when}</p>}
+              {m.target_date && <p className="text-sm">Target {m.target_date}</p>}
+              {m.measure_kind === "task_completions" && measuredActivity(m)}
+              {isActive && canManageCampaign && !m.completed_at && !m.auto_complete && <Button variant="outline"
+                disabled={completeMilestone.isPending} onClick={() => completeMilestone.mutate({milestoneId:m.id, epicId:campaign.id})}>Confirm {m.title}</Button>}
+            </div>)}</section>}
+          {isActive && !canManageCampaign && renderRituals(null)}
+          <JointCampaignPanel epicId={campaign.id} milestones={milestones ?? []} isActive={isActive} />
+          {campaign.planning_mode !== "manual" && <section className="campaign-panel space-y-3" aria-label="Campaign milestones">
+            <div className="flex items-center justify-between gap-3"><h3 className="font-serif text-xl text-amber-50">Milestones</h3><span className="text-xs text-sky-200">{milestones?.filter(m => m.completed_at).length || 0} of {milestones?.length || 0} reached</span></div>
+            <GoalNextStep activity={nextMilestone?.measure_kind === "ritual_completions" ? measuredActivity(nextMilestone) : undefined} milestones={milestones ?? []}
+            rituals={(campaign.epic_habits ?? []).filter(link => link.habits).map(link => ({ ...link.habits, id: link.habit_id }))}
+            completions={ritualHistory.completions} historyReady={ritualHistory.historyReady} />
+            {milestonesLoading ? <p role="status" className="text-sm">Loading milestones…</p> : !milestones?.length ? <p className="text-sm text-slate-300">Give this campaign a few clear steps to work toward.</p> : <ol className="space-y-3">{[...milestones].filter(m=>!m.completed_at && m.id !== nextMilestone?.id).sort((a,b)=>a.milestone_percent-b.milestone_percent).slice(0,2).map(m => <li key={m.id} className="flex items-start gap-3 rounded-xl bg-slate-950/30 p-3">
+              {m.completed_at ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300"/> : <Flag className="mt-0.5 h-4 w-4 shrink-0 text-sky-200"/>}
+              <div className="min-w-0"><p className="text-sm font-semibold">{m.title}</p>{m.done_when && <p className="mt-1 text-xs text-slate-300">{m.done_when}</p>}{m.target_date && <p className="mt-1 text-xs text-slate-400">Target {new Date(`${m.target_date.slice(0,10)}T12:00:00`).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</p>}</div>
+            </li>)}</ol>}
+            <JourneyDetailDrawer epicId={campaign.id} habits={(campaign.epic_habits ?? []).filter(link=>link.habits).map(link=>({id:link.habit_id,title:link.habits.title}))} epicTitle={campaign.title} epicGoal={campaign.description} currentDeadline={resolvedEndDate ?? undefined} companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle}>
+              <Button variant="outline" className="min-h-11 w-full">Manage milestones</Button>
+            </JourneyDetailDrawer>
+          </section>}
 
           {/* Complete Button (only at 100%) */}
-          {isActive && campaign.progress_percentage >= 100 && onComplete && (
+          {isActive && canManageCampaign && campaign.progress_percentage >= 100 && onComplete && (
             <Button
               onClick={onComplete}
               className="w-full bg-gradient-to-r from-stardust-gold to-amber-500 hover:from-stardust-gold/90 hover:to-amber-500/90 text-black font-bold"
@@ -522,6 +482,15 @@ export const CampaignCard = memo(function CampaignCard({
               <Trophy className="w-4 h-4 mr-2" />
               Complete Campaign
             </Button>
+          )}
+
+          {isActive && canManageCampaign && onAbandon && (
+            <div className="border-t border-border/40 pt-4" data-testid="campaign-management-footer">
+              <Button type="button" variant="ghost" title="Abandon campaign"
+                onClick={() => setShowAbandonDialog(true)} className="min-h-11 gap-2 text-rose-300 hover:bg-rose-950 hover:text-rose-100">
+                <Flag className="h-4 w-4" /> Abandon campaign
+              </Button>
+            </div>
           )}
 
           {/* Abandon Dialog */}
@@ -558,15 +527,9 @@ export const CampaignCard = memo(function CampaignCard({
             onOpenChange={setShowAdjustDialog}
             epicId={campaign.id}
             epicTitle={campaign.title}
-            habits={campaign.epic_habits
-              ?.filter(eh => eh.habits)
-              .map(eh => ({
-                id: eh.habit_id,
-                title: eh.habits?.title || 'Untitled',
-                difficulty: eh.habits?.difficulty,
-                frequency: eh.habits?.frequency,
-                estimated_minutes: eh.habits?.estimated_minutes,
-              })) || []}
+            completionData={ritualHistory.completions}
+            historyReady={ritualHistory.historyReady}
+            habits={(campaign.epic_habits ?? []).filter(link => link.habits).map(link => ({ ...link.habits, id: link.habit_id }))}
             companionFrostedThemeStyle={resolvedCompanionFrostedThemeStyle}
           />
         </div>

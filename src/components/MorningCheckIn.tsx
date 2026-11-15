@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect, memo } from "react";
+import { GuidePortrait } from "@/components/GuidePortrait";
 import { Card, clearShellCardClassName } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useXPRewards } from "@/hooks/useXPRewards";
 import { useAchievements } from "@/hooks/useAchievements";
-import { Textarea } from "@/components/ui/textarea";
+import { VoiceTextarea, useVoiceForm } from "@/components/voice/VoiceTextarea";
 import { MoodSelector } from "./MoodSelector";
 import { Sunrise, Target, Sparkles } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -34,7 +35,7 @@ import {
   parseFunctionInvokeError,
   toUserFacingFunctionError,
 } from "@/utils/supabaseFunctionErrors";
-import { getEffectiveDailyDate } from "@/utils/timezone";
+import { useLocalDay } from "@/hooks/useLocalDay";
 
 type MentorResponseIssue =
   | {
@@ -91,7 +92,7 @@ const isAuthPolicyWriteError = (error: unknown) => {
 
 const MorningCheckInContent = () => {
   const { user, refreshSession } = useAuth();
-  const { profile } = useProfile();
+  const { profile, loading: profileLoading, error: profileError, refetch: refetchProfile } = useProfile();
   const { toast } = useToast();
   const personality = useMentorPersonality();
   const { isActive: isTutorialActive, currentStep: tutorialStep } = usePostOnboardingMentorGuidance();
@@ -100,7 +101,9 @@ const MorningCheckInContent = () => {
   const { checkDailyCompletionAchievement, checkFirstTimeAchievements } = useAchievements();
   const { triggerReaction } = useLivingCompanionSafe();
   const [mood, setMood] = useState<string>("");
+  const { isDictating, onVoiceActivity } = useVoiceForm();
   const [intention, setIntention] = useState("");
+  const [hasStartedCheckIn, setHasStartedCheckIn] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mentorPortraitUrl, setMentorPortraitUrl] = useState("");
   const [mentorResponseIssue, setMentorResponseIssue] = useState<MentorResponseIssue>(null);
@@ -109,7 +112,7 @@ const MorningCheckInContent = () => {
   const hasHydratedDraftRef = useRef(false);
   const isTutorialMorningCheckinStep = isTutorialActive && tutorialStep === "morning_checkin";
 
-  const today = getEffectiveDailyDate(profile?.timezone ?? undefined);
+  const today = useLocalDay(true, profile?.timezone ?? undefined);
   const MAX_POLL_DURATION = 30000; // 30 seconds max polling
 
   useEffect(() => {
@@ -183,11 +186,12 @@ const MorningCheckInContent = () => {
   const {
     data: existingCheckIn,
     error: existingCheckInError,
+    isPending: checkInLoading,
     refetch: refetchExistingCheckIn,
   } = useQuery({
-    queryKey: ['morning-check-in', today, user?.id],
+    queryKey: ['morning-check-in', today, user?.id, 'full'],
     queryFn: fetchTodayMorningCheckIn,
-    enabled: !!user,
+    enabled: !!user && !profileLoading && !profileError,
     // Poll every 2 seconds if check-in exists but mentor response is still pending
     refetchInterval: (query) => {
       const data = query.state.data;
@@ -208,6 +212,7 @@ const MorningCheckInContent = () => {
 
   useEffect(() => {
     hasHydratedDraftRef.current = false;
+    setHasStartedCheckIn(false);
   }, [today, user?.id]);
 
   useEffect(() => {
@@ -296,6 +301,7 @@ const MorningCheckInContent = () => {
   }, [existingCheckInError]);
 
   const submitCheckIn = async () => {
+    if (profileLoading || profileError || checkInLoading || existingCheckInError) return;
     if (!user || !mood || !intention.trim()) {
       toast({ title: "Please complete all fields", variant: "destructive" });
       return;
@@ -436,7 +442,7 @@ const MorningCheckInContent = () => {
   ) => {
     if (!user) throw new Error("No user found");
 
-    queryClient.setQueryData(['morning-check-in', today, user.id], checkIn);
+    queryClient.setQueryData(['morning-check-in', today, user.id, 'full'], checkIn);
 
     // Award XP only on successful INSERT (not update)
     if (options.awardCompletion) {
@@ -514,7 +520,7 @@ const MorningCheckInContent = () => {
     queryClient.invalidateQueries({ queryKey: ['morning-check-in'] });
   };
 
-  if (existingCheckInError) {
+  if (existingCheckInError || profileError) {
     return (
       <div
         data-tour="morning-checkin"
@@ -537,7 +543,7 @@ const MorningCheckInContent = () => {
           <p className="text-sm text-muted-foreground">
             Please try again before checking in.
           </p>
-          <Button variant="outline" onClick={() => void refetchExistingCheckIn()}>
+          <Button variant="outline" onClick={() => { if (profileError) void refetchProfile(); else void refetchExistingCheckIn(); }}>
             Try Again
           </Button>
         </div>
@@ -545,10 +551,15 @@ const MorningCheckInContent = () => {
     );
   }
 
+  if (profileLoading || checkInLoading) {
+    return <Card className="p-5" role="status">Loading your check-in…</Card>;
+  }
+
   if (existingCheckIn?.completed_at) {
     return (
       <Card
         data-tour="morning-checkin"
+        data-completed="true"
         data-testid="morning-checkin-shell"
         className={cn("p-5 sm:p-6 border-celestial-blue/20", clearShellCardClassName)}
       >
@@ -582,16 +593,17 @@ const MorningCheckInContent = () => {
                 </div>
                 <div data-testid="mentor-response-body" className="flow-root">
                   {mentorPortraitUrl && (
-                    <img
+                    <GuidePortrait mentorSlug={personality.slug} mentorName={personality.name} primaryColor={personality.primary_color}
+                      avatarUrl={mentorPortraitUrl} wrapperClassName="float-right ml-3 mb-2" trigger={<img
                       data-testid="mentor-portrait-tile"
                       src={mentorPortraitUrl}
                       alt={`${personality.name} portrait`}
-                      className="float-right ml-3 mb-2 h-16 w-12 sm:h-20 sm:w-14 rounded-xl object-cover border border-white/10 shadow-[0_10px_24px_rgba(0,0,0,0.28)]"
+                      className="h-16 w-12 sm:h-20 sm:w-14 rounded-xl object-cover border border-white/10 shadow-[0_10px_24px_rgba(0,0,0,0.28)]"
                       style={{ objectPosition: "center 25%" }}
                       loading="lazy"
                       decoding="async"
                       onError={handleMentorPortraitError}
-                    />
+                    />} />
                   )}
                   {existingCheckIn.mentor_response ? (
                     <p className="text-base italic text-foreground/90 leading-relaxed">
@@ -622,13 +634,19 @@ const MorningCheckInContent = () => {
     <div
       data-tour="morning-checkin"
       data-testid="morning-checkin-shell"
+      onPointerDownCapture={() => setHasStartedCheckIn(true)}
+      onFocusCapture={() => setHasStartedCheckIn(true)}
       className={cn(
         "rounded-2xl border border-white/[0.08] overflow-hidden animate-scale-in",
         clearShellCardClassName,
       )}
     >
       {/* Header */}
-      <div data-testid="morning-checkin-header" className="px-5 py-4 border-b border-white/[0.06]">
+      <div
+        data-testid="morning-checkin-header"
+        data-shimmer={!hasStartedCheckIn && !mood && !intention.trim() && !isDictating ? "true" : undefined}
+        className="checkin-invitation px-5 py-4 border-b border-white/[0.06]"
+      >
         <div className="flex items-center gap-3">
           <div className="h-11 w-11 rounded-xl bg-gradient-to-br from-primary/20 to-accent/20 flex items-center justify-center border border-primary/30">
             <Sunrise className="h-5 w-5 text-primary" />
@@ -651,10 +669,10 @@ const MorningCheckInContent = () => {
             <Target className="h-4 w-4 text-primary" />
             What's your main focus today?
           </label>
-          <Textarea
+          <VoiceTextarea speechLabel="your main focus" onVoiceActivity={onVoiceActivity} disabled={isSubmitting}
             placeholder="I will..."
             value={intention}
-            onChange={(e) => setIntention(e.target.value)}
+            onValueChange={setIntention}
             rows={3}
             className="resize-none transition-all duration-200 focus:shadow-glow bg-muted/30 border-border/50"
           />
@@ -664,7 +682,7 @@ const MorningCheckInContent = () => {
           onClick={submitCheckIn} 
           data-tour="checkin-submit"
           data-tutorial-highlight={isTutorialMorningCheckinStep ? "true" : undefined}
-          disabled={isSubmitting || !mood || !intention.trim() || !!existingCheckIn?.completed_at}
+          disabled={isDictating || isSubmitting || !mood || !intention.trim() || !!existingCheckIn?.completed_at}
           variant="gradient"
           className={cn(
             "w-full h-13 text-base",

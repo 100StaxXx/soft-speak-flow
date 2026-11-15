@@ -1,3 +1,4 @@
+import { readStoryMetadata } from "./storyExperience";
 import type { CompanionPostcard } from "@/hooks/useCompanionPostcards";
 import type { CompanionStory } from "@/hooks/useCompanionStory";
 import type {
@@ -38,6 +39,8 @@ export function buildStoryLivingNarrativePrompt(input: {
   chapterLabel: string;
 }): LivingNarrativePrompt {
   const { story, chapterLabel } = input;
+  const scene = readStoryMetadata(input.story.story_metadata).choices;
+  if (scene) return { promptKey: "scene_choice_v2", contextLabel: input.chapterLabel, ...scene };
   const companionName = safeCompanionName(input.companionName);
   const firstLore = stripLoreLabel(collapseWhitespace(story.lore_expansion?.[0])) ||
     "There is still more of this world to understand.";
@@ -54,17 +57,17 @@ export function buildStoryLivingNarrativePrompt(input: {
         memoryType: "reflection",
         memorySummary: `The lesson the user chose to carry forward was: ${story.life_lesson}`,
         consequenceTags: ["wisdom", "growth", `stage:${story.stage}`],
-        companionReply: `Then we will practice it, not just remember it. I’ll watch for the moment it matters.`,
+        companionReply: `The lesson becomes a thread for the next chapter.`,
         sideQuestTitle: `Put one lesson from “${story.chapter_title}” into practice`,
       }),
       buildOption({
         key: "bond",
-        label: "Our bond",
+        label: "The bond",
         detail: story.bond_moment,
         memoryType: "relationship",
         memorySummary: `The user chose the bond with ${companionName} as the chapter’s most important thread: ${story.bond_moment}`,
         consequenceTags: ["bond", "trust", `stage:${story.stage}`],
-        companionReply: `I felt that too. Whatever waits ahead, this is something the world cannot take from us.`,
+        companionReply: `The bond becomes part of the story’s continuing path.`,
         sideQuestTitle: `Protect ten quiet minutes for something that strengthens trust`,
       }),
       buildOption({
@@ -74,7 +77,7 @@ export function buildStoryLivingNarrativePrompt(input: {
         memoryType: "discovery",
         memorySummary: `The user wants the next chapter to follow this signal: ${story.next_hook || firstLore}`,
         consequenceTags: ["mystery", "forward_hook", `stage:${story.stage}`],
-        companionReply: `I noticed it too. I’ll keep this signal close and listen for where it answers next.`,
+        companionReply: `The signal becomes a clue for the next chapter.`,
         sideQuestTitle: `Write down the next clue before it slips away`,
       }),
     ],
@@ -86,6 +89,8 @@ export function buildPostcardLivingNarrativePrompt(input: {
   companionName?: string | null;
 }): LivingNarrativePrompt {
   const { postcard } = input;
+  const scene = readStoryMetadata(postcard.story_metadata).choices;
+  if (scene) return { promptKey: "scene_choice_v2", contextLabel: postcard.chapter_title || postcard.location_name, ...scene };
   const companionName = safeCompanionName(input.companionName);
   const storyThread = collapseWhitespace(postcard.story_content).slice(0, 320) ||
     collapseWhitespace(postcard.caption) ||
@@ -97,7 +102,7 @@ export function buildPostcardLivingNarrativePrompt(input: {
   return {
     promptKey: "postcard_compass_v1",
     contextLabel: postcard.chapter_title || postcard.location_name,
-    question: `Where should we look closer at ${postcard.location_name}?`,
+    question: `What deserves a closer look at ${postcard.location_name}?`,
     options: [
       buildOption({
         key: "place",
@@ -106,7 +111,7 @@ export function buildPostcardLivingNarrativePrompt(input: {
         memoryType: "discovery",
         memorySummary: `The user wants ${companionName} to remember the environment at ${postcard.location_name}: ${postcard.location_description}`,
         consequenceTags: ["location", "exploration", `milestone:${postcard.milestone_percent}`],
-        companionReply: `Good. Places leave tracks too. I’ll remember the light, the air, and what did not quite belong.`,
+        companionReply: `The details of this place become part of the story’s memory.`,
         sideQuestTitle: `Notice one detail in your surroundings you usually miss`,
       }),
       buildOption({
@@ -116,17 +121,17 @@ export function buildPostcardLivingNarrativePrompt(input: {
         memoryType: postcard.clue_text ? "discovery" : "choice",
         memorySummary: `The thread chosen at ${postcard.location_name} was: ${clue}`,
         consequenceTags: [postcard.clue_text ? "clue" : "milestone", "curiosity", `milestone:${postcard.milestone_percent}`],
-        companionReply: `That is the thread I would have chosen. Let’s see what pulls back when we follow it.`,
+        companionReply: `The chosen clue becomes a thread for the next chapter.`,
         sideQuestTitle: `Give one unfinished clue ten focused minutes`,
       }),
       buildOption({
         key: "prophecy",
-        label: postcard.prophecy_line ? "Keep the prophecy" : "Trust our instinct",
+        label: postcard.prophecy_line ? "Keep the prophecy" : "Trust your instinct",
         detail: prophecy,
         memoryType: postcard.prophecy_line ? "promise" : "relationship",
         memorySummary: `The user chose to carry this forward from ${postcard.location_name}: ${prophecy}`,
         consequenceTags: [postcard.prophecy_line ? "prophecy" : "instinct", "future", `milestone:${postcard.milestone_percent}`],
-        companionReply: `Then it stays between us until the world gives it meaning. I won’t forget.`,
+        companionReply: `The prophecy is preserved as a possibility for future chapters.`,
         sideQuestTitle: `Write one sentence about what you think comes next`,
       }),
     ],

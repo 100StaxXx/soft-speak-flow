@@ -1,3 +1,4 @@
+import { getEvolutionCelebrationCopy } from "@/config/evolutionCelebrationCopy";
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import confetti from "canvas-confetti";
@@ -9,11 +10,13 @@ import { logger } from "@/utils/logger";
 import { useMotionProfile } from "@/hooks/useMotionProfile";
 import { CompanionMotionLayer } from "@/components/companion/motion/CompanionMotionLayer";
 import { useCompanionMotionSafe } from "@/contexts/CompanionMotionContext";
-import { getProgressionLevelDisplay, getVisualStageDisplay } from "@/config/progression";
+import { getVisualStageDisplay } from "@/config/progression";
 import type { CompanionMotionEvent } from "@/config/companionMotion";
 import { getCompanionHatchVideoUrl } from "@/config/companionHatchVideos";
 import { globalAudio } from "@/utils/globalAudio";
 import { CompanionImage } from "@/components/CompanionImage";
+import { usePresentedVideoFrame } from "@/hooks/usePresentedVideoFrame";
+import { CompanionHabitat } from "@/components/companion/CompanionHabitat";
 import { shouldContainCompanionSceneImage } from "@/lib/companionImageFocal";
 
 interface CompanionEvolutionProps {
@@ -22,10 +25,14 @@ interface CompanionEvolutionProps {
   newStage: number;
   previousImageUrl: string;
   newImageUrl: string;
+  /** Canonical portraits are cutouts; scene assets already contain their habitat. */
+  newImageRole?: "portrait" | "scene";
   animationVideoUrl?: string | null;
+  companionId?: string;
   presetId?: string;
   element?: string;
   onAnimationError?: () => void;
+  onPlaybackInterrupted?: () => void;
   onComplete: () => void;
 }
 
@@ -490,11 +497,14 @@ const CompanionEvolutionContent = ({
   newStage,
   previousImageUrl,
   newImageUrl,
+  newImageRole = "portrait",
   animationVideoUrl,
   presetId,
+  companionId,
   element,
   onAnimationError,
   onComplete,
+  onPlaybackInterrupted,
 }: CompanionEvolutionProps) => {
   const [phase, setPhase] = useState<EvolutionPhase>("hold");
   const [canDismiss, setCanDismiss] = useState(false);
@@ -511,7 +521,6 @@ const CompanionEvolutionContent = ({
   const animationKeyRef = useRef<string | null>(null);
   const dismissHandledRef = useRef(false);
   const hatchVideoRef = useRef<HTMLVideoElement | null>(null);
-  const hatchVideoBackdropRef = useRef<HTMLVideoElement | null>(null);
   const animationVideoRef = useRef<HTMLVideoElement | null>(null);
   const [isHatchVideoMuted, setIsHatchVideoMuted] = useState(() => globalAudio.getMuted());
   const [disableHatchVideo, setDisableHatchVideo] = useState(false);
@@ -526,6 +535,12 @@ const CompanionEvolutionContent = ({
   const [animationVideoFailed, setAnimationVideoFailed] = useState(false);
   const [animationVideoEnded, setAnimationVideoEnded] = useState(false);
   const [animationNeedsPlay, setAnimationNeedsPlay] = useState(false);
+  const interruptionHandledRef = useRef(false);
+  const interruptPlayback = useCallback(() => {
+    if (interruptionHandledRef.current) return;
+    interruptionHandledRef.current = true;
+    (onPlaybackInterrupted ?? onAnimationError)?.();
+  }, [onPlaybackInterrupted, onAnimationError]);
 
   const isFirstEvolution = newStage === 1;
   const { profile, capabilities, signals } = useMotionProfile();
@@ -546,7 +561,6 @@ const CompanionEvolutionContent = ({
     () => getEvolutionTheme(element, isFirstEvolution),
     [element, isFirstEvolution],
   );
-  const levelDisplay = useMemo(() => getProgressionLevelDisplay(newStage), [newStage]);
   const sequence = prefersReducedMotion ? REDUCED_SEQUENCE_MS : FULL_SEQUENCE_MS;
   const isAnimationRevealPhase = phase === "reveal" || phase === "settle";
   const shouldUseGeneratedAnimationVideo = hasPlayableAnimationVideoUrl && !useHatchVideo;
@@ -555,8 +569,11 @@ const CompanionEvolutionContent = ({
   const showAnimationVideo = shouldUseAnimationVideo && !animationVideoEnded && isAnimationRevealPhase;
   const shouldRenderAnimationVideo = shouldPrepareAnimationVideo;
   const holdStillRevealForAnimation =
-    shouldUseAnimationVideo && !animationVideoEnded && isAnimationRevealPhase;
-  const canDismissNow = canDismiss && !holdStillRevealForAnimation;
+    shouldUseGeneratedAnimationVideo && !animationVideoEnded;
+  const { presented: animationFramePresented, attach: attachAnimationVideo } = usePresentedVideoFrame(animationVideoRef, animationVideoUrl, shouldRenderAnimationVideo && isEvolving);
+  const animationSurfaceVisible = showAnimationVideo && animationFramePresented;
+  const canDismissNow = canDismiss && !holdStillRevealForAnimation
+    && (!shouldUseGeneratedAnimationVideo || animationVideoEnded);
   const canShowEmergencyExit = showEmergencyExit && !canDismissNow;
   const convergenceParticleCount = Math.max(4, Math.min(12, Math.round(capabilities.maxParticles * 0.5)));
   const ambientMoteCount = Math.max(8, Math.min(18, capabilities.maxParticles));
@@ -589,7 +606,7 @@ const CompanionEvolutionContent = ({
       && previousDisplayImageUrl !== revealDisplayImageUrl
       && artReadiness.next === "loaded",
   );
-  const silhouetteStrobeEnabled = shouldUseSilhouetteStrobe({
+  const silhouetteStrobeEnabled = !shouldUseGeneratedAnimationVideo && shouldUseSilhouetteStrobe({
     hasDualArt,
     prefersReducedMotion,
     useHatchVideo,
@@ -613,11 +630,10 @@ const CompanionEvolutionContent = ({
       ? 1
       : 0;
 
-  const anticipationTitle = isFirstEvolution ? "Something Stirs Within..." : "The Light Gathers...";
-  const celebrationTitle = isFirstEvolution ? "Hatched!" : "Evolved!";
-  const celebrationDescription = isFirstEvolution
-    ? "Your companion has emerged."
-    : `Your companion reached ${levelDisplay}.`;
+  const evolutionCopy = getEvolutionCelebrationCopy(newStage, companionId || `${presetId ?? ""}:${element ?? ""}`);
+  const anticipationTitle = evolutionCopy.anticipation;
+  const celebrationTitle = evolutionCopy.title;
+  const celebrationDescription = evolutionCopy.description;
   const previousStageLabel = isFirstEvolution ? "Origin" : getVisualStageDisplay(previousStage);
   const newStageLabel = isFirstEvolution ? "Hatchling" : getVisualStageDisplay(newStage);
   const elementLabel = element?.trim()
@@ -629,17 +645,13 @@ const CompanionEvolutionContent = ({
   const shouldStartCinematic =
     artReadiness.ready && animationVideoReadyForCinematic && !animationVideoFailed;
   const previousImageUsesContainedScene = shouldContainCompanionSceneImage(previousDisplayImageUrl);
-  const revealImageUsesContainedScene = shouldContainCompanionSceneImage(revealDisplayImageUrl);
   const previousImageFit = previousImageUsesContainedScene
     ? "contain"
     : isFirstEvolution
       ? "portrait"
       : "cover";
-  const revealImageFit = revealImageUsesContainedScene
-    ? "contain"
-    : isFirstEvolution
-      ? "portrait"
-      : "cover";
+  // Both canonical cutouts and explicit scene assets must remain fully visible.
+  const revealImageFit = "contain" as const;
   const hatchVideoStageAspectRatio =
     Number.isFinite(hatchVideoAspectRatio) && hatchVideoAspectRatio > 0
       ? hatchVideoAspectRatio
@@ -669,6 +681,7 @@ const CompanionEvolutionContent = ({
   useEffect(() => {
     setAnimationVideoReady(Boolean(animationVideoUrl));
     setAnimationVideoFailed(false);
+    interruptionHandledRef.current = false;
     setAnimationVideoEnded(false);
     setAnimationNeedsPlay(false);
 
@@ -689,11 +702,6 @@ const CompanionEvolutionContent = ({
     if (!hatchVideoRef.current) return;
     hatchVideoRef.current.muted = isHatchVideoMuted;
   }, [isHatchVideoMuted, useHatchVideo]);
-
-  useEffect(() => {
-    if (!hatchVideoBackdropRef.current) return;
-    hatchVideoBackdropRef.current.muted = true;
-  }, [useHatchVideo]);
 
   useEffect(() => {
     setHatchVideoAspectRatio(HATCH_FOREGROUND_STAGE_FALLBACK_ASPECT_RATIO);
@@ -747,8 +755,8 @@ const CompanionEvolutionContent = ({
       error: error instanceof Error ? error.message : String(error),
     });
     setAnimationVideoFailed(true);
-    onAnimationError?.();
-  }, [animationVideoUrl, onAnimationError]);
+    interruptPlayback();
+  }, [animationVideoUrl, interruptPlayback]);
 
   useEffect(() => {
     const videoElement = animationVideoRef.current;
@@ -879,9 +887,21 @@ const CompanionEvolutionContent = ({
       setShowEmergencyExit(true);
     }, EMERGENCY_EXIT_DELAY_MS);
 
+    // A finished cinematic already contains the complete transformation. Do not
+    // precede it with the legacy lightning/strobe reveal or expose the final art.
+    if (shouldUseGeneratedAnimationVideo) {
+      setPhase("reveal");
+      setCanDismiss(true);
+      return () => {
+        if (emergencyTimeoutRef.current) {
+          window.clearTimeout(emergencyTimeoutRef.current);
+          emergencyTimeoutRef.current = null;
+        }
+      };
+    }
+
     if (useHatchVideo) {
       const videoElement = hatchVideoRef.current;
-      const videoBackdropElement = hatchVideoBackdropRef.current;
       if (!videoElement || !hatchVideoUrl) {
         setDisableHatchVideo(true);
         animationKeyRef.current = null;
@@ -905,19 +925,11 @@ const CompanionEvolutionContent = ({
       videoElement.addEventListener("ended", handleVideoEnded);
       videoElement.addEventListener("error", handleVideoError);
 
-      const playBackdropVideo = () => {
-        if (!videoBackdropElement) return;
-        videoBackdropElement.currentTime = 0;
-        videoBackdropElement.muted = true;
-        void videoBackdropElement.play().catch(() => undefined);
-      };
-
       void (async () => {
         try {
           await globalAudio.ensureReady();
           videoElement.currentTime = 0;
           videoElement.muted = isHatchVideoMuted;
-          playBackdropVideo();
           await videoElement.play();
           haptics.light();
         } catch (error) {
@@ -929,7 +941,6 @@ const CompanionEvolutionContent = ({
           try {
             videoElement.currentTime = 0;
             videoElement.muted = true;
-            playBackdropVideo();
             await videoElement.play();
             haptics.light();
           } catch (retryError) {
@@ -945,7 +956,6 @@ const CompanionEvolutionContent = ({
 
       return () => {
         videoElement.pause();
-        videoBackdropElement?.pause();
         videoElement.removeEventListener("ended", handleVideoEnded);
         videoElement.removeEventListener("error", handleVideoError);
         if (emergencyTimeoutRef.current) {
@@ -1042,6 +1052,7 @@ const CompanionEvolutionContent = ({
     };
   }, [
     shouldStartCinematic,
+    shouldUseGeneratedAnimationVideo,
     confettiParticleCount,
     element,
     isEvolving,
@@ -1098,6 +1109,10 @@ const CompanionEvolutionContent = ({
 
   const handleEmergencyExit = () => {
     log.info("Emergency exit triggered");
+    if (shouldUseGeneratedAnimationVideo && !animationVideoEnded) {
+      interruptPlayback();
+      return;
+    }
     finishEvolution();
   };
 
@@ -1155,7 +1170,9 @@ const CompanionEvolutionContent = ({
           <div className="sr-only" aria-live="assertive" aria-atomic="true">
             <h1 id="evolution-title">Companion evolution</h1>
             <p id="evolution-description">
-              {phase === "reveal" || phase === "settle"
+              {holdStillRevealForAnimation
+                ? isFirstEvolution ? "Your companion is hatching." : "Your companion is evolving."
+                : (phase === "reveal" || phase === "settle")
                 ? celebrationDescription
                 : EVOLUTION_PHASE_COPY[phase]}
             </p>
@@ -1228,7 +1245,7 @@ const CompanionEvolutionContent = ({
             </>
           )}
 
-          {!prefersReducedMotion && (phase === "reveal" || phase === "settle") && (
+          {!shouldUseGeneratedAnimationVideo && !prefersReducedMotion && (phase === "reveal" || phase === "settle") && (
             <motion.div
               className="absolute inset-0 pointer-events-none evo-glow"
               initial={{ opacity: 0, scale: 0.9 }}
@@ -1240,7 +1257,7 @@ const CompanionEvolutionContent = ({
             />
           )}
 
-          {!useHatchVideo && (
+          {!useHatchVideo && !shouldUseGeneratedAnimationVideo && (
             <CompanionMotionLayer
               variant="evolution"
               stage={newStage}
@@ -1250,7 +1267,7 @@ const CompanionEvolutionContent = ({
             />
           )}
 
-          {!useHatchVideo && !prefersReducedMotion && (
+          {!useHatchVideo && !shouldUseGeneratedAnimationVideo && !prefersReducedMotion && (
             <ConvergenceParticles
               phase={phase}
               particleStyle={theme.particleStyle}
@@ -1259,7 +1276,7 @@ const CompanionEvolutionContent = ({
             />
           )}
 
-          {!useHatchVideo && isFirstEvolution && (
+          {!useHatchVideo && !shouldUseGeneratedAnimationVideo && isFirstEvolution && (
             <HatchingOverlay
               phase={phase}
               show={phase === "charge" || phase === "conceal"}
@@ -1268,26 +1285,10 @@ const CompanionEvolutionContent = ({
           )}
 
           {useHatchVideo && hatchVideoUrl && (
-            <div className="absolute inset-0 z-[3] overflow-hidden" data-testid="evolution-hatch-video-layer">
-              <video
-                ref={hatchVideoBackdropRef}
-                src={hatchVideoUrl}
-                className="absolute inset-0 h-full w-full scale-110 object-cover opacity-30 blur-2xl"
-                playsInline
-                preload="auto"
-                muted
-                aria-hidden="true"
-                data-testid="evolution-hatch-video-backdrop"
-              />
-              <div
-                className="absolute inset-0 pointer-events-none"
-                style={{
-                  background: "radial-gradient(circle at center, rgba(8, 10, 22, 0.12) 0%, rgba(0, 0, 0, 0.48) 68%, rgba(0, 0, 0, 0.78) 100%)",
-                }}
-              />
+            <div className="absolute inset-0 z-[3] overflow-hidden bg-black" data-testid="evolution-hatch-video-layer">
               <div className="relative flex h-full w-full items-center justify-center px-4 py-10 sm:px-6">
                 <div
-                  className="relative overflow-hidden rounded-[2rem] border border-white/12 bg-black/20 shadow-[0_0_48px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
+                  className="relative overflow-hidden rounded-[2rem] border border-white/12 bg-black shadow-[0_0_48px_rgba(0,0,0,0.45)]"
                   data-testid="evolution-hatch-video-stage"
                   style={{
                     width: hatchVideoStageWidth,
@@ -1298,7 +1299,7 @@ const CompanionEvolutionContent = ({
                   <video
                     ref={hatchVideoRef}
                     src={hatchVideoUrl}
-                    className="h-full w-full object-contain"
+                    className="h-full w-full bg-black object-contain"
                     playsInline
                     preload="auto"
                     muted={isHatchVideoMuted}
@@ -1400,7 +1401,7 @@ const CompanionEvolutionContent = ({
                   className="absolute inset-[10%] rounded-full pointer-events-none"
                   initial={false}
                   animate={{
-                    opacity: phase === "conceal"
+                    opacity: shouldUseGeneratedAnimationVideo ? 0 : phase === "conceal"
                       ? 0.95
                       : phase === "strobe"
                         ? 0.46 + strobeProgress * 0.24
@@ -1449,7 +1450,7 @@ const CompanionEvolutionContent = ({
                   />
                 )}
 
-                {!prefersReducedMotion && phase === "reveal" && (
+                {!shouldUseGeneratedAnimationVideo && !prefersReducedMotion && phase === "reveal" && (
                   <motion.div
                     className="absolute inset-[8%] pointer-events-none overflow-hidden rounded-[2rem] evo-cinematic-reveal-sweep"
                     initial={{ opacity: 0 }}
@@ -1476,7 +1477,10 @@ const CompanionEvolutionContent = ({
                     data-testid="evolution-previous-art"
                     className="evo-companion-frame absolute inset-0 overflow-hidden rounded-[2rem]"
                     initial={false}
-                    animate={{
+                    animate={shouldUseGeneratedAnimationVideo ? {
+                      opacity: !animationFramePresented && !animationVideoEnded ? 1 : 0,
+                      scale: 1, filter: "none",
+                    } : {
                       opacity: phase === "reveal" || phase === "settle"
                         ? 0
                         : phase === "apex"
@@ -1520,12 +1524,13 @@ const CompanionEvolutionContent = ({
                       boxShadow: `0 0 28px hsl(${theme.glowA} / 0.24)`,
                     }}
                   >
+                    <CompanionHabitat element={element} stage={previousStage} />
                     <CompanionImage
                       src={previousDisplayImageUrl}
                       alt={`Companion before evolving at stage ${previousStage}`}
                       fit={previousImageFit}
                       containerAspectRatio={580 / 470}
-                      className={`rounded-[2rem] shadow-2xl ${previousImageUsesContainedScene ? "bg-black" : ""}`}
+                      className="relative rounded-[2rem] shadow-2xl"
                     />
                   </motion.div>
                 )}
@@ -1534,15 +1539,16 @@ const CompanionEvolutionContent = ({
                   <motion.div
                     key={`reveal-art-${revealDisplayImageUrl}`}
                     data-testid="evolution-reveal-art"
+                    aria-hidden={shouldUseGeneratedAnimationVideo && !animationVideoEnded}
                     data-hold-for-animation={holdStillRevealForAnimation ? "true" : "false"}
                     className="evo-companion-frame absolute inset-0 overflow-hidden rounded-[2rem]"
                     initial={false}
-                    animate={hasDualArt
+                    animate={shouldUseGeneratedAnimationVideo
+                      ? { opacity: animationVideoEnded ? 1 : 0, scale: 1, filter: "none", y: 0 }
+                      : hasDualArt
                       ? {
                         opacity: phase === "reveal" || phase === "settle"
-                          ? holdStillRevealForAnimation
-                            ? 0
-                            : 1
+                          ? 1
                           : phase === "apex"
                             ? 0.28
                             : phase === "strobe"
@@ -1575,7 +1581,7 @@ const CompanionEvolutionContent = ({
                         y: phase === "reveal" ? -8 : phase === "settle" ? 0 : 4,
                       }
                       : {
-                        opacity: holdStillRevealForAnimation ? 0 : 1,
+                        opacity: 1,
                         scale: phase === "hold"
                           ? 1
                           : phase === "charge"
@@ -1614,12 +1620,13 @@ const CompanionEvolutionContent = ({
                           : `0 0 24px hsl(${theme.glowA} / 0.18)`,
                     }}
                   >
+                    {newImageRole === "portrait" && <CompanionHabitat element={element} stage={newStage} />}
                     <CompanionImage
                       src={revealDisplayImageUrl}
                       alt={`Companion after evolving at stage ${newStage}`}
                       fit={revealImageFit}
                       containerAspectRatio={580 / 470}
-                      className={`rounded-[2rem] shadow-2xl ${revealImageUsesContainedScene ? "bg-black" : ""}`}
+                      className="relative rounded-[2rem] shadow-2xl"
                     />
                   </motion.div>
                 ) : (
@@ -1633,35 +1640,37 @@ const CompanionEvolutionContent = ({
 
                 {shouldRenderAnimationVideo && animationVideoUrl && (
                   <video
-                    ref={animationVideoRef}
+                    ref={attachAnimationVideo}
                     src={animationVideoUrl}
-                    className="absolute inset-0 z-[4] h-full w-full rounded-[2rem] object-contain shadow-2xl transition-opacity duration-500"
+                    className="absolute inset-0 z-[4] h-full w-full rounded-[2rem] bg-black object-contain shadow-2xl transition-opacity duration-500"
                     aria-hidden={!showAnimationVideo}
                     muted
                     playsInline
                     preload="auto"
-                    poster={revealDisplayImageUrl ?? undefined}
                     data-testid="evolution-animation-video"
                     data-animation-ready={animationVideoReady ? "true" : "false"}
                     data-animation-failed={animationVideoFailed ? "true" : "false"}
                     data-animation-ended={animationVideoEnded ? "true" : "false"}
-                    data-animation-visible={showAnimationVideo ? "true" : "false"}
+                    data-animation-visible={animationSurfaceVisible ? "true" : "false"}
                     onCanPlay={() => setAnimationVideoReady(true)}
                     onLoadedData={() => setAnimationVideoReady(true)}
                     onPlaying={() => setAnimationNeedsPlay(false)}
                     onPause={(event) => {
                       if (!event.currentTarget.ended) setAnimationNeedsPlay(true);
                     }}
-                    onEnded={() => setAnimationVideoEnded(true)}
+                    onEnded={() => {
+                      setAnimationVideoEnded(true);
+                      setPhase("settle");
+                    }}
                     onError={() => {
                       log.warn("Evolution animation video failed during reveal", {
                         animationVideoUrl,
                       });
                       setAnimationVideoFailed(true);
-                      onAnimationError?.();
+                      interruptPlayback();
                     }}
                     style={{
-                      opacity: showAnimationVideo ? 1 : 0,
+                      opacity: animationSurfaceVisible ? 1 : 0,
                       pointerEvents: "none",
                       border: showAnimationVideo
                         ? `3px solid hsl(${theme.glowA} / ${phase === "reveal" || phase === "settle" ? 0.62 : 0.24})`
@@ -1688,7 +1697,7 @@ const CompanionEvolutionContent = ({
                   </button>
                 )}
 
-                {(phase === "reveal" || phase === "settle") && (
+                {!shouldUseGeneratedAnimationVideo && (phase === "reveal" || phase === "settle") && (
                   <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
                     <span className="evo-prism-flare evo-prism-flare-tl" />
                     <span className="evo-prism-flare evo-prism-flare-tr" />
@@ -1701,7 +1710,7 @@ const CompanionEvolutionContent = ({
             )}
 
             <AnimatePresence mode="wait">
-              {(phase === "reveal" || phase === "settle") && (
+              {(phase === "reveal" || phase === "settle") && !holdStillRevealForAnimation && (
                 <motion.div
                   key={`celebration-${phase}`}
                   initial={{ opacity: 0, y: 18, scale: 0.96 }}
@@ -1712,11 +1721,11 @@ const CompanionEvolutionContent = ({
                 >
                   <div className="mb-3 flex items-center justify-center gap-2 text-[0.62rem] font-bold uppercase tracking-[0.34em] text-white/55 sm:text-xs">
                     <span className="h-px w-7 bg-gradient-to-r from-transparent to-white/50" />
-                    Ascension complete
+                    {isFirstEvolution ? "A new beginning" : "Evolution complete"}
                     <span className="h-px w-7 bg-gradient-to-l from-transparent to-white/50" />
                   </div>
                   <motion.h1
-                    className="text-4xl font-black uppercase tracking-[0.16em] sm:text-5xl sm:tracking-[0.18em] md:text-6xl"
+                    className="text-3xl font-black uppercase tracking-[0.08em] sm:text-4xl sm:tracking-[0.12em] md:text-5xl"
                     style={{
                       background: `linear-gradient(135deg, ${theme.flashCore}, hsl(${theme.glowA}), hsl(${theme.glowB}), ${theme.flashCore})`,
                       backgroundSize: "200% 200%",
@@ -1812,7 +1821,7 @@ const CompanionEvolutionContent = ({
 };
 
 export const CompanionEvolution = (props: CompanionEvolutionProps) => (
-  <ErrorBoundary fallback={<EvolutionErrorFallback onClose={props.onComplete} />}>
+  <ErrorBoundary fallback={<EvolutionErrorFallback onClose={props.onPlaybackInterrupted ?? props.onAnimationError ?? (() => {})} />}>
     <CompanionEvolutionContent {...props} />
   </ErrorBoundary>
 );

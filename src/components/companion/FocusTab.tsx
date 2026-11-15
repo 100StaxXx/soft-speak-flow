@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { FocusTimer } from '@/features/tasks/components/FocusTimer';
 import { Sparkles, Timer, Shield } from 'lucide-react';
 import { GlassCard } from '@/components/ui/glass-card';
@@ -12,10 +12,16 @@ type FocusMode = 'focus' | 'resist';
 
 interface FocusTabProps {
   layoutMode?: CompanionLayoutMode;
+  focusRequestKey?: string;
+  questId?: string;
+  requestedMode?: FocusMode;
 }
 
-export const FocusTab = memo(({ layoutMode = 'mobile' }: FocusTabProps) => {
-  const [mode, setMode] = useState<FocusMode>('focus');
+export const FocusTab = memo(({ layoutMode = 'mobile', focusRequestKey, requestedMode = 'focus', questId }: FocusTabProps) => {
+  const [mode, setMode] = useState<FocusMode>(requestedMode);
+  useEffect(() => {
+    if (focusRequestKey) setMode(requestedMode);
+  }, [focusRequestKey, requestedMode]);
   const isDesktop = layoutMode === 'desktop';
 
   if (isDesktop) {
@@ -67,7 +73,7 @@ export const FocusTab = memo(({ layoutMode = 'mobile' }: FocusTabProps) => {
               </p>
             </GlassCard>
 
-            <FocusTimer />
+            <FocusTimer taskId={questId} />
           </div>
         ) : (
           <ResistModePanel />
@@ -113,7 +119,7 @@ export const FocusTab = memo(({ layoutMode = 'mobile' }: FocusTabProps) => {
             </p>
           </GlassCard>
           
-          <FocusTimer />
+          <FocusTimer taskId={questId} />
         </>
       ) : (
         <ResistModePanel />

@@ -363,6 +363,25 @@ describe("Auth social auth intent guard", () => {
     expect(mocks.safeNavigateMock).not.toHaveBeenCalled();
   });
 
+  it.each([502, 503, 504])("shows a meaningful error instead of {} for an auth gateway %s", async (status) => {
+    mocks.isNativePlatform = true;
+    mocks.platform = "ios";
+    mocks.applePluginAvailable = true;
+    mocks.signInWithIdTokenMock.mockResolvedValue({
+      data: { session: null },
+      error: { name: "AuthRetryableFetchError", message: "{}", status },
+    });
+    renderAuth();
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole("button", { name: /sign in with apple/i }));
+    expect(await screen.findByRole("alert", {}, { timeout: 4000 })).toHaveTextContent(
+      "Sign in with Apple is temporarily unavailable. Please try again in a moment.",
+    );
+    expect(mocks.signInWithIdTokenMock).toHaveBeenCalledTimes(1);
+    expect(mocks.signOutMock).not.toHaveBeenCalled();
+    expect(mocks.safeNavigateMock).not.toHaveBeenCalled();
+  });
+
   it("shows an actionable outage message when the Apple provider is unavailable", async () => {
     mocks.isNativePlatform = true;
     mocks.platform = "ios";

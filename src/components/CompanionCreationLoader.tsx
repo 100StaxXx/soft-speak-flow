@@ -138,7 +138,7 @@ export const CompanionCreationLoader = () => {
           />
           {/* Inner core */}
           <motion.div
-            className="absolute inset-6 rounded-full bg-gradient-to-br from-primary to-purple-500"
+            className="absolute inset-6 rounded-full bg-gradient-to-br from-primary to-primary"
             animate={{
               scale: [1, 1.15, 1],
             }}

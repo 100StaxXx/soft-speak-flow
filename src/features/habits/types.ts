@@ -9,6 +9,7 @@ export type HabitCategory = 'mind' | 'body' | 'soul';
 
 export interface Habit {
   id: string;
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
   user_id: string;
   title: string;
   frequency: string;

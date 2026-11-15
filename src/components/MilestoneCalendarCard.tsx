@@ -70,7 +70,7 @@ export function MilestoneCalendarCard({ milestone, compact = false, onClick }: M
         <div className="flex items-center gap-2 mt-1">
           <Target className="h-3 w-3 text-muted-foreground" />
           <span className="text-xs text-muted-foreground">
-            {milestone.milestone_percent}% checkpoint
+            {Math.round(milestone.milestone_percent)}% checkpoint
           </span>
         </div>
       </div>

@@ -1,3 +1,6 @@
+import { StoryReader } from "./companion/StoryReader";
+import { useStoryReading } from "@/hooks/useStoryReading";
+import { readStoryMetadata, storyExcerpt } from "@/shared/storyExperience";
 import {
   useState,
   useEffect,
@@ -44,16 +47,19 @@ import { shouldContainCompanionSceneImage } from "@/lib/companionImageFocal";
 import { motion, useReducedMotion } from "framer-motion";
 import { buildStoryLivingNarrativePrompt } from "@/shared/livingNarrative";
 import { LivingNarrativeChoiceCard } from "./companion/LivingNarrativeChoiceCard";
-import { NarrativeConstellation } from "./companion/NarrativeConstellation";
 
 interface CompanionStoryJournalProps {
   layoutMode?: CompanionLayoutMode;
+  initialLevel?: number;
+  isActive?: boolean;
 }
 
-export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJournalProps) => {
+export const CompanionStoryJournal = ({ layoutMode = "mobile", initialLevel, isActive = true }: CompanionStoryJournalProps) => {
   const { companion, isLoading: companionLoading } = useCompanion();
-  const [viewingLevel, setViewingLevel] = useState(0);
-  const [debouncedLevel, setDebouncedLevel] = useState(0);
+  const [viewingLevel, setViewingLevel] = useState(initialLevel ?? 0);
+  const [debouncedLevel, setDebouncedLevel] = useState(initialLevel ?? 0);
+  const reading = useStoryReading(companion?.id, companion?.user_id);
+  const [resumeApplied, setResumeApplied] = useState(initialLevel !== undefined);
   const [showGallery, setShowGallery] = useState(false);
   const [chapterImageSourceAspectRatio, setChapterImageSourceAspectRatio] = useState<number | null>(null);
   const isDesktop = layoutMode === "desktop";
@@ -71,6 +77,15 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
     companion?.id,
     debouncedLevel,
   );
+
+  useEffect(() => {
+    if (resumeApplied || reading.isLoading || !allStories || !companion) return;
+    const own = [...reading.data].filter(r => r.source_type === "story").sort((a,b) => b.last_opened_at.localeCompare(a.last_opened_at));
+    const saved = allStories.find(s => s.id === own.find(r => !r.finished_at)?.source_id);
+    const unread = allStories.find(s => !own.some(r => r.source_id === s.id && r.finished_at));
+    const target = saved?.stage ?? unread?.stage ?? PROGRESSION_STORY_CHECKPOINT_LEVELS.find(l => l <= companion.current_stage && !allStories.some(s => s.stage === l)) ?? 0;
+    setViewingLevel(target); setDebouncedLevel(target); setResumeApplied(true);
+  }, [allStories, companion, reading.isLoading, reading.data, resumeApplied]);
 
   const checkpointLevels = useMemo<number[]>(
     () => [...PROGRESSION_STORY_CHECKPOINT_LEVELS],
@@ -294,10 +309,7 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
         </Button>
       </div>
 
-      <NarrativeConstellation
-        companionId={companion.id}
-        companionName={companionDisplayName}
-      />
+
 
       <Card className={cn(outerShellCardClassName, isDesktop ? "p-8" : "p-6")}>
         {chapterImage && isLevelUnlocked && (
@@ -307,7 +319,7 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
                 "relative w-48 h-48 rounded-2xl overflow-hidden border-2 border-primary/20 shadow-glow",
                 chapterImageUsesContainedScene && "bg-black",
               )}
-              animate={shouldReduceMotion ? undefined : {
+              animate={shouldReduceMotion || !isActive ? undefined : {
                 y: [0, -3, 0],
                 scale: [1, 1.012, 1],
               }}
@@ -320,7 +332,7 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
               <motion.div
                 aria-hidden="true"
                 className="absolute inset-5 rounded-full bg-primary/25 blur-2xl"
-                animate={shouldReduceMotion ? undefined : { opacity: [0.25, 0.55, 0.25] }}
+                animate={shouldReduceMotion || !isActive ? undefined : { opacity: [0.25, 0.55, 0.25] }}
                 transition={shouldReduceMotion ? undefined : {
                   duration: 4.5,
                   ease: "easeInOut",
@@ -405,7 +417,7 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
           </Card>
         )}
 
-        {isLevelUnlocked && story ? (
+        {isLevelUnlocked && story && story.stage === debouncedLevel ? (
           <div className="space-y-6">
             <div className="space-y-2 text-center">
               <h2 className="text-2xl font-bold">
@@ -416,14 +428,11 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
 
             <Separator />
 
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                <BookOpen className="w-4 h-4" />
-                <span>The Journey</span>
-              </div>
-              <p className="text-foreground leading-relaxed whitespace-pre-wrap">{story.main_story}</p>
-            </div>
-
+            <StoryReader key={story.id} sourceType="story" sourceId={story.id} companionId={companion.id} userId={companion.user_id} title={story.chapter_title} text={story.main_story} metadata={story.story_metadata} isActive={isActive}
+              recap={(() => { const prior = (allStories || []).filter(s => s.stage < story.stage && reading.data.some(r => r.source_id === s.id && r.finished_at)).at(-1); return prior ? readStoryMetadata(prior.story_metadata).recap || storyExcerpt(prior.main_story) : undefined; })()} />
+            <details className="rounded-xl border border-white/10 p-4">
+              <summary className="min-h-11 cursor-pointer py-3 font-medium">Inside this chapter · bond, wisdom & lore</summary>
+              <div className="space-y-4 pt-3">
             <div className="bg-primary/5 p-4 rounded-lg border border-primary/20">
               <div className="flex items-center gap-2 text-sm font-semibold mb-2 text-primary">
                 <Heart className="w-4 h-4" />
@@ -469,6 +478,9 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
               </div>
             )}
 
+              </div>
+            </details>
+
             {livingNarrativePrompt && (
               <LivingNarrativeChoiceCard
                 sourceType="story"
@@ -480,6 +492,8 @@ export const CompanionStoryJournal = ({ layoutMode = "mobile" }: CompanionStoryJ
               />
             )}
           </div>
+        ) : isLevelUnlocked && isLoading ? (
+          <p role="status" className="p-6 text-muted-foreground">Opening chapter…</p>
         ) : isLevelUnlocked && storyError ? (
           <Card className="p-8 text-center space-y-4" role="alert">
             <BookOpen className="w-16 h-16 mx-auto text-muted-foreground" />

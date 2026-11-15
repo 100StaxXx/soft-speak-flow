@@ -26,12 +26,12 @@ describe("OnboardingStoryToneSelection", () => {
 
     expect(screen.getByRole("button", { name: /Epic Adventure/i })).toHaveAttribute("data-selected", "true");
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
-    expect(screen.getByText(/Species and color come next/i)).toBeInTheDocument();
+    expect(screen.getByText(/This shapes your Episodes/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(onComplete).toHaveBeenCalledWith({
-      storyTone: "epic_adventure",
+      storyTone: "epic_adventure", relationshipPreference: "friendship",
     });
   });
 
@@ -53,16 +53,28 @@ describe("OnboardingStoryToneSelection", () => {
 
     expect(onBack).toHaveBeenCalled();
     expect(onComplete).toHaveBeenCalledWith({
-      storyTone: "whimsical_playful",
+      storyTone: "whimsical_playful", relationshipPreference: "friendship",
     });
   });
 
-  it("describes the next step as color and species selection", () => {
+  it("keeps all six story choices available and announces the selected mood", () => {
     render(<OnboardingStoryToneSelection onComplete={vi.fn()} initialTone="epic_adventure" />);
-
-    expect(screen.getByText("Shape The Hidden Lineage")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Choose the spirit animal and favorite color/i),
-    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { pressed: false })).toHaveLength(5);
+    expect(screen.getAllByRole("button", { pressed: true })).toHaveLength(1);
+    expect(screen.getByText("Your story: Epic Adventure")).toHaveAttribute("aria-live", "polite");
   });
+});
+
+it('keeps romance a separate explicit choice even with Romantic Fantasy selected',()=>{
+ const done=vi.fn();render(<OnboardingStoryToneSelection initialTone="romantic_fantasy" onComplete={done}/>);
+ expect(screen.getByLabelText('Friendship & found family')).toBeChecked();
+ fireEvent.click(screen.getByRole('button',{name:'Continue'}));
+ expect(done).toHaveBeenLastCalledWith({storyTone:'romantic_fantasy',relationshipPreference:'friendship'});
+ fireEvent.click(screen.getByLabelText('Open to romance for my adult traveler'));
+ fireEvent.click(screen.getByRole('button',{name:'Continue'}));
+ expect(done).toHaveBeenLastCalledWith({storyTone:'romantic_fantasy',relationshipPreference:'romance'});
+});
+it('restores the chosen relationship direction on returning to onboarding',()=>{
+ render(<OnboardingStoryToneSelection initialRelationship="romance" onComplete={vi.fn()}/>);
+ expect(screen.getByLabelText('Open to romance for my adult traveler')).toBeChecked();
 });

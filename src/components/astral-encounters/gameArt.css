@@ -1,0 +1,98 @@
+/* Shared art direction. Every world stays behind gameplay and outside the hit-test tree. */
+.cosmiq-arcade-theme{--world-sky:#272344;--world-glow:#b8a4ff;--game-accent:#c9b9ff}
+.cosmiq-arcade-theme[data-game=word_rush]{--world-sky:#3b263e;--world-glow:#efb97d;--game-accent:#ffda9f}
+.cosmiq-arcade-theme[data-game=word_connect]{--world-sky:#29224c;--world-glow:#ae92f4;--game-accent:#d8c2ff}
+.cosmiq-arcade-theme[data-game=number_merge]{--world-sky:#163d40;--world-glow:#6dddd0;--game-accent:#a4f3dc}
+.cosmiq-arcade-theme[data-game=energy_beam]{--world-sky:#152d4f;--world-glow:#59bce8;--game-accent:#9deaff}
+.cosmiq-arcade-theme[data-game=tap_sequence]{--world-sky:#33204e;--world-glow:#d5a0f2;--game-accent:#e8c4ff}
+.cosmiq-arcade-theme[data-game=orb_match]{--world-sky:#123c40;--world-glow:#6bd7ba;--game-accent:#a4efd5}
+.cosmiq-arcade-theme[data-game=galactic_match]{--world-sky:#25294c;--world-glow:#959ee8;--game-accent:#c7ceff}
+.cosmiq-arcade-theme[data-game=astral_frequency]{--world-sky:#163954;--world-glow:#73b8f7;--game-accent:#a4d8ff}
+.cosmiq-arcade-theme[data-game=eclipse_timing]{--world-sky:#382041;--world-glow:#ed99b2;--game-accent:#fbd29b}
+.cosmiq-arcade-theme[data-game=starfall_dodge]{--world-sky:#203351;--world-glow:#80cef1;--game-accent:#a5e7ff}
+.cosmiq-arcade-theme[data-game=soul_serpent]{--world-sky:#153b3c;--world-glow:#76dfbc;--game-accent:#acf5d3}
+.cosmiq-game-scenery{position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;z-index:0;contain:strict}
+.cosmiq-game-scenery{background:radial-gradient(ellipse at 80% 10%,var(--world-sky),#090e25 80%)}
+.cosmiq-game-scenery picture{display:block;width:100%;height:100%}
+.cosmiq-game-scenery .scenery-artwork{display:block;width:100%;height:100%;object-fit:cover;object-position:var(--scene-position,50% 50%)}
+.cosmiq-game-scenery:after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#05091b18,#070b1e22 42%,#05091b5c),radial-gradient(ellipse at center,#070c2026,transparent 70%)}
+.scenery-atmosphere{position:absolute;inset:0;background:radial-gradient(ellipse at 90% 15%,color-mix(in srgb,var(--world-glow) 12%,transparent),transparent 60%)}
+.cosmiq-arcade-theme[data-game=tap_sequence]{--scene-position:65% 35%}
+.cosmiq-arcade-theme[data-game=galactic_match]{--scene-position:30% 30%}
+.scenery-miniature .scenery-artwork{object-position:50% 22%}
+.scenery-miniature:after{background:linear-gradient(180deg,transparent,#080d2966)}
+.cosmiq-game-content{z-index:1}
+.scenery-breath{animation:scenery-light 12s ease-in-out infinite alternate}
+@keyframes scenery-light{from{opacity:.65}to{opacity:1}}
+.cosmiq-game[data-paused=true] .scenery-breath,.scenery-miniature .scenery-breath{animation:none}
+.cosmiq-game-toolbar{background:linear-gradient(110deg,color-mix(in srgb,var(--world-sky) 85%,#0b1324),#0b1324);padding-block:10px;box-shadow:0 4px 18px #02061340}
+.cosmiq-game-toolbar h2{color:var(--game-accent);font-size:15px;letter-spacing:.015em}
+.cosmiq-game-toolbar button{border-color:#dce9ff16;background:linear-gradient(145deg,#ffffff0b,#ffffff02);box-shadow:inset 0 1px #ffffff0c}
+.cosmiq-game-toolbar button:hover{border-color:color-mix(in srgb,var(--game-accent) 50%,transparent)}
+.cosmiq-game .stat-pill,.cosmiq-game .puzzle-score{border-color:color-mix(in srgb,var(--game-accent) 24%,transparent);background:linear-gradient(120deg,#101b30eb,#111a2ed9);box-shadow:inset 0 1px #ffffff12,0 5px 14px #02061126;backdrop-filter:none}
+.cosmiq-game .puzzle-score strong{color:var(--game-accent)}
+.cosmiq-game .cosmiq-puzzle,.cosmiq-game .cosmiq-energy-field{background:transparent}
+.cosmiq-game .game-container{background:linear-gradient(150deg,#101a2bde,#0a1424d9);border-color:color-mix(in srgb,var(--game-accent) 32%,transparent);box-shadow:inset 0 1px #ffffff1a,inset 0 0 35px #0a142a80,0 12px 28px #02061655}
+.cosmiq-game .cosmiq-sequence-board{background:radial-gradient(circle at center,#30274d99,#101729a6)!important;border-color:#dcc5ff35!important}
+.cosmiq-game .cosmiq-serpent-board{background:radial-gradient(ellipse at 50% 0%,#224c4580,#0c212ac9 80%)!important;border-color:#a5efd34a!important;box-shadow:inset 0 0 35px #0a172340,0 0 0 4px #0b1c2d55!important}
+.cosmiq-game .rhythm-highway{background:linear-gradient(180deg,#17152c75,#120e23ba 65%,#18152ee8)!important;border:1px solid #e4b9e72e;border-top:0;border-radius:0 0 16px 16px;box-shadow:inset 0 0 28px #0004}
+.cosmiq-game .rhythm-track{background:#12182cde;border-top:1px solid #ffffff0b;color:#eee2f1}
+.cosmiq-game .cosmiq-memory-status{padding:5px 8px;border-radius:10px;background:#10172bde;border:1px solid #d8c2ff24}
+.cosmiq-game .word-message{text-shadow:0 1px 4px #030718,0 0 12px #030718}
+.cosmiq-game .cosmiq-memory-back{background:radial-gradient(circle at 50% 35%,#535780,#252d4e 70%);border-color:#bbbde080;box-shadow:inset 0 0 0 3px #19223d,inset 0 0 0 4px #d8c2ff3d,0 5px 10px #03081866}
+.cosmiq-game .cosmiq-memory-back svg{stroke:#e5d1a79c}.cosmiq-game .cosmiq-memory-back .memory-star{fill:#fbe6b0}
+.cosmiq-game .cosmiq-memory-face{box-shadow:inset 0 1px #ffffff55,0 4px 12px #03081855}
+.cosmiq-game .cosmiq-sequence-orb{outline:1px solid #ffffff26;outline-offset:4px}
+.cosmiq-game .word-tile{background:radial-gradient(circle at 30% 15%,#60718d,#293b59 55%,#192940);border-color:#cce3ff70;box-shadow:inset 0 2px #ffffff40,inset 0 -3px #070e2444,0 4px 0 #070e1d,0 7px 14px #03081755}
+.cosmiq-game .word-tile[aria-pressed=true]{background:linear-gradient(145deg,#ffe5b6,#cba377);color:#201b2c;box-shadow:inset 0 1px #fff8,0 2px 0 #735a43,0 0 17px #efc17c35}
+.cosmiq-game .word-ring{background:radial-gradient(circle,#aca0e31c,transparent 65%);border:1px solid #dac5ff40;box-shadow:0 0 0 6px #c2a0ff06,inset 0 0 0 6px #c2a0ff06}
+.cosmiq-game .word-ring:after{content:'✦' / '';position:absolute;inset:0;display:grid;place-items:center;color:#e1c8ff40;font-size:30px;pointer-events:none;z-index:-1}
+.cosmiq-game .word-targets>div{background:#10172bc9;border-color:#d6baff40;box-shadow:inset 0 1px #ffffff0d}
+.cosmiq-game .word-targets .word-found{background:#184239d9;border-color:#a3ebbd75;color:#d7ffe3}
+.cosmiq-game .word-slots span{border-color:#e8bd80;background:linear-gradient(180deg,#ffffff03,#ebba7c12);box-shadow:0 4px 8px #0001}
+.cosmiq-game .word-selection,.cosmiq-game .word-clue{color:#ffe4b9;text-shadow:0 2px 12px #0006}
+.cosmiq-game .word-message{color:#d5dfef}
+.cosmiq-game .merge-board{background:#071620d9;border-color:#b4f8db55;box-shadow:inset 0 0 0 3px #aff8d60a,0 8px 24px #030e1a55}
+.cosmiq-game .merge-cell{background:linear-gradient(145deg,hsl(var(--tile-hue) 42% 47%),hsl(var(--tile-hue) 42% 26%));box-shadow:inset 0 2px #ffffff50,inset 0 -3px #07152444,0 3px 5px #0004;border-color:#ffffff35;text-shadow:0 2px 3px #0004}
+.cosmiq-game .merge-cell[data-value='0']{background:#d0e9ef07;border-color:#d0e9ef10;box-shadow:inset 0 2px 4px #0003}
+.cosmiq-game .puzzle-actions button,.cosmiq-game .merge-controls button{border-color:#cfdeed40;background:#142237e6;box-shadow:inset 0 1px #ffffff14,0 3px 6px #0002}
+.cosmiq-game .puzzle-actions .puzzle-primary{background:linear-gradient(125deg,var(--game-accent),#b1cddd);color:#122034;border-color:#ffffff60}
+.cosmiq-game .cosmiq-finish-run{background:linear-gradient(115deg,#152d3ae8,#172438f5);border-color:color-mix(in srgb,var(--game-accent) 35%,transparent);color:var(--game-accent);box-shadow:inset 0 1px #ffffff13}
+.cosmiq-game .cosmiq-countdown{background:radial-gradient(ellipse at 50% 45%,color-mix(in srgb,var(--world-sky) 85%,#182034),#070e1cee 75%)}
+.cosmiq-countdown-dial{border-radius:50%;background:radial-gradient(circle,#ffffff09,transparent 70%);box-shadow:0 0 0 10px #ffffff03,0 0 0 11px #ffffff09,0 0 65px #b7a4f510}
+.cosmiq-game-pause{background:radial-gradient(ellipse at 50% 35%,var(--world-sky),#0b1121 75%)}
+.cosmiq-game-card{min-height:180px;position:relative;isolation:isolate;overflow:hidden;background:#101a2c;border-color:#bccbe72b;box-shadow:inset 0 1px #ffffff16,0 6px 15px #0003}
+.cosmiq-game-card:active{transform:scale(.98)}
+.cosmiq-game-card-art{position:relative;height:64px;margin:-12px -12px 12px;overflow:hidden;border-bottom:1px solid #ffffff18}
+.cosmiq-game-card-art>span{position:absolute;left:14px;bottom:10px;font-size:30px;text-shadow:0 3px 12px #0008}
+.cosmiq-game-card-art>svg{position:absolute;right:12px;bottom:14px;color:var(--game-accent)}
+.cosmiq-game-card>span{position:relative}.cosmiq-game-card>span:first-of-type{color:var(--game-accent)}
+.cosmiq-score-screen{background:radial-gradient(ellipse at 100% 0%,var(--world-sky),#0b1324 55%)}
+.cosmiq-score-screen>header{border-bottom:1px solid #ffffff0e;background:linear-gradient(120deg,#ffffff06,transparent)}
+@media(max-width:380px){.cosmiq-game-toolbar{padding:6px 8px}}
+@media(prefers-reduced-motion:reduce){.scenery-breath{animation:none}.cosmiq-game-card{transition:none}}
+
+/* Starfall uses the entire rotated viewport, with small, readable overlay controls. */
+@media(orientation:landscape) and (max-height:500px){
+  .cosmiq-encounter-fullscreen[data-game="starfall_dodge"]{height:100dvh;bottom:0}
+  .cosmiq-encounter-fullscreen[data-game="starfall_dodge"] .rhythm-battle-summary{min-height:32px;padding-bottom:2px}
+  .cosmiq-encounter-fullscreen[data-game="starfall_dodge"] .rhythm-battle-summary>div:first-child{height:28px;margin-bottom:0}
+  .cosmiq-encounter-fullscreen[data-game="starfall_dodge"] .rhythm-battle-summary img{width:25px;height:25px}
+  .cosmiq-encounter-fullscreen[data-game="starfall_dodge"] .cosmiq-encounter-replay-heading{min-height:38px!important;padding-top:6px!important;padding-bottom:6px;padding-left:max(16px,env(safe-area-inset-left,0px))}
+  .cosmiq-game[data-game="starfall_dodge"]{border-radius:0}
+  .cosmiq-game[data-game="starfall_dodge"] .cosmiq-game-toolbar{padding:2px max(8px,env(safe-area-inset-right,0px)) 2px max(8px,env(safe-area-inset-left,0px));min-height:44px}
+  .cosmiq-game[data-game="starfall_dodge"] .cosmiq-game-toolbar p{display:none}
+  .cosmiq-game[data-game="starfall_dodge"] .cosmiq-game-toolbar button{height:44px}
+}
+
+/* Three composited layers give every scene movement without per-frame JS or video decoding. */
+.cosmiq-game-scenery:not(.scenery-miniature) .scenery-artwork{transform:scale(1.08);animation:cosmic-drift 36s ease-in-out infinite alternate;will-change:transform}
+.cosmiq-game-scenery[data-motion=rise]:not(.scenery-miniature) .scenery-artwork{animation-name:cosmic-rise;animation-duration:42s}
+.cosmiq-game-scenery[data-motion=tide]:not(.scenery-miniature) .scenery-artwork{animation-name:cosmic-tide;animation-duration:32s}
+.scenery-stardust{position:absolute;inset:-6%;opacity:.28;background-image:radial-gradient(circle at 12% 22%,#c3eaff 0 1px,transparent 1.5px),radial-gradient(circle at 78% 16%,#ead8ff 0 1px,transparent 1.5px),radial-gradient(circle at 30% 83%,#fff2cc 0 1px,transparent 1.5px);background-size:217px 263px,293px 337px,379px 281px;animation:cosmic-dust 28s ease-in-out infinite alternate;will-change:transform}
+@keyframes cosmic-drift{from{transform:scale(1.08) translate3d(-1%,.6%,0)}to{transform:scale(1.13) translate3d(1%,-.6%,0)}}
+@keyframes cosmic-rise{from{transform:scale(1.12) translate3d(0,1%,0)}to{transform:scale(1.08) translate3d(.6%,-1%,0)}}
+@keyframes cosmic-tide{from{transform:scale(1.08) translate3d(-.8%,-.5%,0)}to{transform:scale(1.12) translate3d(.8%,.5%,0)}}
+@keyframes cosmic-dust{from{transform:translate3d(-1%,1%,0)}to{transform:translate3d(1%,-1%,0)}}
+.cosmiq-game-scenery[data-paused=true] .scenery-artwork,.cosmiq-game-scenery[data-paused=true] .scenery-breath,.cosmiq-game-scenery[data-paused=true] .scenery-stardust{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.cosmiq-game-scenery .scenery-artwork,.cosmiq-game-scenery .scenery-breath,.cosmiq-game-scenery .scenery-stardust{animation:none!important;will-change:auto;transform:none!important}}

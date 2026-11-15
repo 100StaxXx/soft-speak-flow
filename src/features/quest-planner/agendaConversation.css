@@ -1,0 +1,127 @@
+.agenda-conversation[role="dialog"] {
+  width: min(28rem, calc(100% - 2rem));
+  gap: .85rem;
+  padding: 1.25rem;
+  color: #f8eedb;
+  border: 1px solid #b79b6d80;
+  border-radius: 1.5rem;
+  background: radial-gradient(ellipse at 10% 0%, #4841658c, transparent 61%),
+              radial-gradient(ellipse at 100% 100%, #253f515c, transparent 65%), #171b30;
+  box-shadow: inset 0 0 0 3px #191c31, inset 0 0 0 4px #dfc8931c, 0 12px 42px #080b1899;
+}
+.agenda-conversation-heading { display: flex; align-items: center; gap: .8rem; padding-right: 2rem; }
+.agenda-conversation-heading .agenda-conversation-portrait { width: 3.5rem; height: 3.5rem; flex: none; border-radius: 50%; background: radial-gradient(circle, #75659a40, transparent 73%); }
+.agenda-conversation-heading h2 { font-family: Georgia, serif; font-size: 1.5rem; font-weight: 500; color: #fff1d4; }
+.agenda-conversation-heading p { margin-top: .25rem; font-size: .8rem; color: #c6bfd2; }
+.agenda-conversation [role="log"]:has(> :only-child:empty) { display: none; }
+.agenda-conversation > button.absolute { width: 44px; height: 44px; top: .65rem; right: .65rem; display: grid; place-items: center; background: transparent; color: #e4d8bf; }
+.agenda-conversation input { color: #fff1dc; background: #101627; border-color: #ab98b344; }
+.agenda-conversation .voice-input-feedback { margin: 0; min-height: 0; overflow-y: auto; }
+.agenda-conversation .voice-input-controls {
+  flex-wrap: wrap; justify-content: center; gap: .5rem;
+  border: 0; box-shadow: none; border-radius: 0; background: transparent; padding: 0;
+}
+.agenda-conversation .voice-input-wave {
+  order: -1; flex: 0 0 100%; height: 4.5rem; gap: 4px; position: relative; isolation: isolate;
+  background: radial-gradient(ellipse at center, #9272bd36, transparent 65%);
+}
+.agenda-conversation .voice-input-wave::before {
+  content: ""; position: absolute; inset: 50% 4% auto; height: 1px; z-index: -1;
+  background: linear-gradient(90deg, transparent, #c5a4dd60, #dec69783, #c5a4dd60, transparent);
+}
+.agenda-conversation .voice-input-wave span { background: #c7b5ec; box-shadow: 0 0 5px #b699e79c; }
+.agenda-conversation .voice-input-wave span:nth-child(n+8):nth-child(-n+15) { background: #ffe2a6; box-shadow: 0 0 7px #f4ca8380; }
+.agenda-conversation .voice-input-controls button { border: 1px solid #ccb9db42; background: #272b42; color: #f4e4ce; }
+.agenda-conversation .voice-input-controls .voice-input-send:enabled { background: #f0d69c; color: #292338; }
+.agenda-conversation .voice-input-feedback-header { color: #d8cfe3; padding: .75rem .15rem 0; }
+
+
+.companion-listening-bubble {
+  position: absolute; bottom: calc(100% - 6px); right: 10px;
+  display: flex; align-items: center; width: max-content; max-width: min(19rem, calc(50vw + 30px));
+  padding: 2px 5px; border-radius: 20px; color: #ffefd1;
+  background: #23233b; border: 1px solid #a89ab0;
+  box-shadow: 0 3px 10px #10101c45; touch-action: manipulation;
+}
+.companion-listening-bubble::before {
+  content: ""; position: absolute; bottom: -5px; right: 18px; width: 8px; height: 8px;
+  background: inherit; border: solid #a89ab0; border-width: 0 1px 1px 0; transform: rotate(45deg);
+}
+[data-horizontal="left"] > .companion-listening-bubble { left: 10px; right: auto; }
+[data-horizontal="left"] > .companion-listening-bubble::before { left: 18px; right: auto; }
+[data-vertical="top"] > .companion-listening-bubble { bottom: auto; top: calc(100% - 6px); }
+[data-vertical="top"] > .companion-listening-bubble::before { bottom: auto; top: -5px; transform: rotate(225deg); }
+.companion-listening-bubble button { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.companion-mini-wave { position: relative; display: block; width: 24px; height: 16px; }
+.companion-mini-wave .voice-input-wave {
+  position: absolute; top: 0; left: 0; width: 48px; height: 32px; gap: 1px;
+  transform: scale(.5); transform-origin: top left;
+}
+.companion-mini-wave .voice-input-wave span { background: #efcba0; }
+.companion-mini-wave .voice-input-wave span:nth-child(n+8):nth-child(-n+15) { background: #d6bcf4; }
+.companion-talk-cancel { color: #c4baca; }
+.companion-live-transcript, .companion-listening-bubble textarea { font-size: 16px; line-height: 1.35; color: #fff4e1; }
+.companion-listening-bubble .companion-live-transcript { display: block; text-align: left; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.companion-listening-bubble form { display: flex; align-items: center; min-width: 0; }
+.companion-listening-bubble textarea { min-width: 0; resize: none; background: transparent; -webkit-user-select: text; user-select: text; }
+.companion-listening-bubble button:focus-visible { outline: 2px solid #ffdfa0; border-radius: 14px; }
+.companion-listening-bubble button[type="submit"]:disabled { opacity: .4; }
+
+.companion-listening-bubble:has(.companion-reply-actions) {
+  align-items: flex-start; gap: .5rem;
+}
+.companion-reply-actions {
+  display: flex; flex-direction: column; flex: none; gap: 8px;
+}
+.companion-listening-bubble .companion-bubble-reply {
+  min-width: 0; margin: 0; padding: .6rem 0 .6rem .55rem;
+  text-align: left; line-height: 1.35;
+}
+/* The reply grows towards the open side of the screen as the companion moves. */
+.companion-listening-bubble {
+  --reply-width: calc(var(--companion-x, 50vw) + 100% - 22px);
+  --reply-height: calc(var(--companion-y, 50dvh) - env(safe-area-inset-top) - 34px);
+  max-width: min(32rem, var(--reply-width));
+}
+[data-horizontal="left"] > .companion-listening-bubble {
+  --reply-width: calc(100vw - var(--companion-x, 50vw) - 22px);
+}
+[data-vertical="top"] > .companion-listening-bubble {
+  --reply-height: calc(100dvh - var(--companion-y, 50dvh) - 96px - env(safe-area-inset-bottom) - 34px);
+}
+.companion-bubble-reply {
+  min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: max(3em, var(--reply-height)); overflow-y: auto; touch-action: pan-y;
+}
+.companion-quick-launcher:has(.companion-bubble-reply) { touch-action: pan-y; }
+.agenda-conversation [role="log"] p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.companion-reply-actions svg { color: #d1bfdc; }
+@media (prefers-reduced-motion: no-preference) {
+  .companion-wave-control:disabled .companion-mini-wave { animation: companion-thinking 1s ease-in-out infinite alternate; }
+  @keyframes companion-thinking { from { opacity: .45; } to { opacity: 1; } }
+}
+
+/* Use the same text column for listening and editing. The hidden copy wraps
+   exactly as the textarea does, including a final blank line on iOS. */
+.companion-listening-bubble:has(.companion-live-transcript, .companion-transcript-editor) {
+  width: min(32rem, var(--reply-width));
+}
+.companion-listening-bubble:has(.companion-live-transcript) .companion-wave-control { order: 1; flex: none; }
+.companion-live-send { order: 2; }
+.companion-listening-bubble:has(.companion-live-transcript) .companion-talk-cancel { order: 3; }
+.companion-listening-bubble form, .companion-transcript-editor,
+.companion-listening-bubble .companion-live-transcript { flex: 1; min-width: 0; }
+.companion-transcript-editor { display: grid; }
+.companion-transcript-editor > *, .companion-listening-bubble .companion-live-transcript,
+.companion-listening-greeting {
+  box-sizing: border-box; margin: 0; border: 0; padding: 8px 4px 8px 9px;
+  font: inherit; font-size: 16px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.companion-transcript-editor > * {
+  grid-area: 1 / 1; width: 100%; min-width: 0; min-height: 44px;
+  max-height: max(3em, var(--reply-height));
+}
+.companion-transcript-editor > span { visibility: hidden; overflow: hidden; }
+.companion-listening-bubble .companion-live-transcript { max-height: max(3em, var(--reply-height)); overflow-y: auto; }
+.companion-transcript-editor textarea { height: 100%; overflow-y: auto; }
+.companion-listening-bubble button:not(.companion-live-transcript, .companion-bubble-reply) { flex: none; }

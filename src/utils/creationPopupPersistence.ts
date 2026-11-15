@@ -8,6 +8,7 @@ import {
   getCreationPopupMarkerStorageKey,
 } from "@/utils/accountLocalState";
 import { safeLocalStorage } from "@/utils/storage";
+import { isManualCampaignDraft, type ManualCampaignDraft } from "@/features/epics/manualCampaign";
 
 export const CAMPAIGN_BUILDER_DRAFT_VERSION = 1 as const;
 
@@ -23,6 +24,11 @@ export interface CreationPopupMarker {
 }
 
 export interface CampaignBuilderDraftSnapshot {
+  sourceIdeaKey?: string;
+  privateCampaign?: boolean;
+  starterPlan?: boolean;
+  manualMode?: boolean;
+  manualDraft?: ManualCampaignDraft | null;
   version: typeof CAMPAIGN_BUILDER_DRAFT_VERSION;
   step: CampaignBuilderDraftStep;
   goalInput: string;
@@ -126,6 +132,11 @@ const isCampaignBuilderDraftSnapshot = (value: unknown): value is CampaignBuilde
   const candidate = value as Record<string, unknown>;
   return (
     candidate.version === CAMPAIGN_BUILDER_DRAFT_VERSION
+    && (candidate.sourceIdeaKey === undefined || typeof candidate.sourceIdeaKey === "string")
+    && (candidate.starterPlan === undefined || typeof candidate.starterPlan === "boolean")
+    && (candidate.privateCampaign === undefined || typeof candidate.privateCampaign === "boolean")
+    && (candidate.manualMode === undefined || typeof candidate.manualMode === "boolean")
+    && (candidate.manualDraft == null || isManualCampaignDraft(candidate.manualDraft))
     && isCampaignBuilderDraftStep(candidate.step)
     && typeof candidate.goalInput === "string"
     && (candidate.deadline === null || typeof candidate.deadline === "string")

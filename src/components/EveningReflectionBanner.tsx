@@ -1,15 +1,18 @@
+import { SYSTEM_XP_REWARDS } from "@/config/xpRewards";
 import { memo } from "react";
 import { Moon, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { EveningReflectionDrawer } from "./EveningReflectionDrawer";
 
 interface EveningReflectionBannerProps {
+  saved: boolean;
   shouldShowBanner: boolean;
   isDrawerOpen: boolean;
   setIsDrawerOpen: (open: boolean) => void;
 }
 
 export const EveningReflectionBanner = memo(({
+  saved,
   shouldShowBanner,
   isDrawerOpen,
   setIsDrawerOpen,
@@ -81,7 +84,7 @@ export const EveningReflectionBanner = memo(({
                 Evening Reflection
               </p>
               <p className="text-sm text-muted-foreground group-hover:text-primary-foreground/80 transition-colors">
-                How was your day? ✨
+                {saved ? "Revisit your reflection and your guide’s reply" : "How was your day? ✨"}
               </p>
             </div>
             
@@ -93,7 +96,7 @@ export const EveningReflectionBanner = memo(({
               }}
               transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
             >
-              +3 XP
+              {saved ? "Saved" : "+" + SYSTEM_XP_REWARDS.EVENING_REFLECTION + " XP"}
             </motion.div>
           </div>
         </button>

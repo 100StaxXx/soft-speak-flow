@@ -1,6 +1,7 @@
 import Foundation
 import Capacitor
 import GooglePlaces
+import MapKit
 
 @objc(NativePlacesAutocompletePlugin)
 public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
@@ -18,13 +19,20 @@ public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
     private let sessionQueue = DispatchQueue(label: "com.cosmiq.nativePlacesAutocomplete.sessions")
     private var sessionTokens: [String: GMSAutocompleteSessionToken] = [:]
 
+    // MapKit sessions are accessed only on the main queue.
+    private var appleSessions: [String: AppleQuestPlacesSession] = [:]
+
     @objc public func isAvailable(_ call: CAPPluginCall) {
-        call.resolve(["available": GooglePlacesConfiguration.configuredAPIKey() != nil])
+        call.resolve(["available": true])
     }
 
     @objc public func beginSession(_ call: CAPPluginCall) {
         guard GooglePlacesConfiguration.provideAPIKeyIfAvailable() != nil else {
-            call.reject("Google Places iOS API key is not configured")
+            DispatchQueue.main.async {
+                let sessionId = "apple-" + UUID().uuidString
+                self.appleSessions[sessionId] = AppleQuestPlacesSession()
+                call.resolve(["sessionId": sessionId])
+            }
             return
         }
 
@@ -38,6 +46,21 @@ public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc public func fetchSuggestions(_ call: CAPPluginCall) {
+        if let sessionId = call.getString("sessionId"), sessionId.hasPrefix("apple-") {
+            DispatchQueue.main.async {
+                guard let session = self.appleSessions[sessionId] else {
+                    call.reject("Address search session expired")
+                    return
+                }
+                session.fetch(call.getString("input") ?? "") { result in
+                    switch result {
+                    case .success(let suggestions): call.resolve(["suggestions": suggestions, "provider": "apple"])
+                    case .failure(let error): call.reject("Address suggestions could not load", nil, error)
+                    }
+                }
+            }
+            return
+        }
         guard let placesClient = Self.placesClient() else {
             call.reject("Google Places iOS API key is not configured")
             return
@@ -91,11 +114,26 @@ public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
                 return item
             }
 
-            call.resolve(["suggestions": suggestions])
+            call.resolve(["suggestions": suggestions, "provider": "google"])
         }
     }
 
     @objc public func resolveSuggestion(_ call: CAPPluginCall) {
+        if let sessionId = call.getString("sessionId"), sessionId.hasPrefix("apple-") {
+            DispatchQueue.main.async {
+                guard let session = self.appleSessions[sessionId], let placeId = call.getString("placeId") else {
+                    call.reject("Address search session expired")
+                    return
+                }
+                session.resolve(placeId) { result in
+                    switch result {
+                    case .success(let location): call.resolve(["location": location, "placeId": placeId])
+                    case .failure(let error): call.reject("Address could not be resolved", nil, error)
+                    }
+                }
+            }
+            return
+        }
         guard let placesClient = Self.placesClient() else {
             call.reject("Google Places iOS API key is not configured")
             return
@@ -150,6 +188,13 @@ public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
+        if sessionId.hasPrefix("apple-") {
+            DispatchQueue.main.async {
+                self.appleSessions.removeValue(forKey: sessionId)?.cancel()
+                call.resolve(["success": true])
+            }
+            return
+        }
         _ = sessionQueue.sync {
             sessionTokens.removeValue(forKey: sessionId)
         }
@@ -175,5 +220,113 @@ public class NativePlacesAutocompletePlugin: CAPPlugin, CAPBridgedPlugin {
             return nil
         }
         return GMSPlacesClient.shared()
+    }
+}
+
+
+/// Typed-address search needs no location permission or per-build API key.
+/// Each query owns a completer so callbacks from superseded queries cannot replace newer results.
+final class AppleQuestPlacesSession: NSObject, MKLocalSearchCompleterDelegate {
+    private var completer: MKLocalSearchCompleter?
+    private var completions: [String: MKLocalSearchCompletion] = [:]
+    private var pending: ((Result<[[String: String]], Error>) -> Void)?
+    private var timeout: DispatchWorkItem?
+    private var search: MKLocalSearch?
+    private var resolution: ((Result<String, Error>) -> Void)?
+    private var resolutionTimeout: DispatchWorkItem?
+
+    private var unavailable: NSError {
+        NSError(domain: "Cosmiq.AddressSearch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Address search unavailable"])
+    }
+
+    func fetch(_ query: String, completion: @escaping (Result<[[String: String]], Error>) -> Void) {
+        finishQuery(.success([]))
+        completions.removeAll()
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else {
+            completion(.success([]))
+            return
+        }
+        let next = MKLocalSearchCompleter()
+        next.resultTypes = [.address, .pointOfInterest]
+        next.delegate = self
+        completer = next
+        pending = completion
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.finishQuery(.failure(self.unavailable))
+        }
+        timeout = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
+        next.queryFragment = query
+    }
+
+    func completerDidUpdateResults(_ source: MKLocalSearchCompleter) {
+        guard source === completer else { return }
+        let results = source.results.prefix(6).map { item -> [String: String] in
+            let id = UUID().uuidString
+            completions[id] = item
+            return ["placeId": id, "primaryText": item.title, "secondaryText": item.subtitle,
+                    "fullText": [item.title, item.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")]
+        }
+        finishQuery(.success(results))
+    }
+
+    func completer(_ source: MKLocalSearchCompleter, didFailWithError error: Error) {
+        guard source === completer else { return }
+        finishQuery(.failure(error))
+    }
+
+    private func finishQuery(_ result: Result<[[String: String]], Error>) {
+        timeout?.cancel()
+        timeout = nil
+        completer?.delegate = nil
+        completer?.cancel()
+        completer = nil
+        let callback = pending
+        pending = nil
+        callback?(result)
+    }
+
+    func resolve(_ id: String, completion: @escaping (Result<String, Error>) -> Void) {
+        finishResolution(.failure(unavailable))
+        guard let item = completions[id] else {
+            completion(.failure(unavailable))
+            return
+        }
+        let next = MKLocalSearch(request: MKLocalSearch.Request(completion: item))
+        search = next
+        resolution = completion
+        let deadline = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.finishResolution(.failure(self.unavailable))
+        }
+        resolutionTimeout = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: deadline)
+        next.start { [weak self, weak next] response, error in
+            DispatchQueue.main.async {
+                guard let self, let next, self.search === next else { return }
+                if let address = response?.mapItems.first?.placemark.title, !address.isEmpty {
+                    self.finishResolution(.success(address))
+                } else {
+                    self.finishResolution(.failure(error ?? self.unavailable))
+                }
+            }
+        }
+    }
+
+    private func finishResolution(_ result: Result<String, Error>) {
+        resolutionTimeout?.cancel()
+        resolutionTimeout = nil
+        search?.cancel()
+        search = nil
+        let callback = resolution
+        resolution = nil
+        callback?(result)
+    }
+
+    func cancel() {
+        finishQuery(.success([]))
+        finishResolution(.failure(unavailable))
+        completions.removeAll()
     }
 }

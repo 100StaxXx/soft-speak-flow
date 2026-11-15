@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { AdversaryTheme } from '@/types/astralEncounters';
-import { ASTRAL_ENCOUNTER_DAILY_XP_CAP } from '@/config/xpRewards';
 import { toast } from "@/components/ui/sonner";
 
 export interface BadHabit {
@@ -26,6 +25,7 @@ export interface ResistLog {
   habit_id: string;
   encounter_id: string | null;
   result: string;
+  resisted?: boolean | null;
   xp_earned: number;
   care_boost: number;
   created_at: string;
@@ -36,6 +36,8 @@ export const useResistMode = () => {
   const queryClient = useQueryClient();
   const now = new Date();
   const startOfTodayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+
+  const startOfXpDayIso = startOfTodayIso;
 
   // Fetch user's bad habits
   const { data: habits, isLoading: habitsLoading } = useQuery({
@@ -57,7 +59,7 @@ export const useResistMode = () => {
 
   // Fetch resist history (last 30 days)
   const { data: resistHistory, isLoading: historyLoading } = useQuery({
-    queryKey: ['resist-log', user?.id],
+    queryKey: ['resist-log', user?.id, startOfTodayIso],
     queryFn: async () => {
       if (!user?.id) return [];
       const thirtyDaysAgo = new Date();
@@ -77,35 +79,32 @@ export const useResistMode = () => {
   });
 
   const { data: todayAstralXpEvents, isLoading: astralXpLoading } = useQuery({
-    queryKey: ['astral-encounter-xp-today', user?.id, startOfTodayIso],
+    queryKey: ['astral-encounter-xp-today', user?.id, startOfXpDayIso],
     queryFn: async () => {
-      if (!user?.id) return [];
+      if (!user?.id) return null;
 
-      const { data, error } = await supabase
-        .from('xp_events')
-        .select('xp_earned')
-        .eq('user_id', user.id)
-        .eq('event_type', 'astral_encounter')
-        .gte('created_at', startOfTodayIso);
-
+      const { data, error } = await supabase.rpc('get_cosmiq_daily_xp_allowance');
       if (error) throw error;
-      return data ?? [];
+      return data as { resistRemaining: number; sharedRemaining: number } | null;
     },
     enabled: !!user?.id,
   });
 
   // Add a new bad habit
   const addHabitMutation = useMutation({
-    mutationFn: async (params: { name: string; icon: string; theme: AdversaryTheme }) => {
+    mutationFn: async (params: { name: string; icon: string; theme?: AdversaryTheme }) => {
       if (!user?.id) throw new Error('User not found');
+      const name = params.name.trim();
+      if (!name || name.length > 80) throw new Error('Use a habit name between 1 and 80 characters');
+      if (habits?.some(h => h.name.trim().toLowerCase() === name.toLowerCase())) throw new Error('You already track this habit');
 
       const { data, error } = await supabase
         .from('user_bad_habits')
         .insert({
           user_id: user.id,
-          name: params.name,
+          name,
           icon: params.icon,
-          habit_theme: params.theme,
+          habit_theme: params.theme ?? 'distraction', // Legacy storage field; encounter themes rotate independently.
         })
         .select()
         .single();
@@ -123,7 +122,7 @@ export const useResistMode = () => {
     },
     onError: (error) => {
       console.error('Failed to add habit:', error);
-      toast.error('Failed to add habit');
+      toast.error(error instanceof Error ? error.message : 'Could not save your habit. Please try again.');
     },
   });
 
@@ -146,7 +145,11 @@ export const useResistMode = () => {
         (old: BadHabit[] | undefined) => (old ?? []).filter(h => h.id !== habitId)
       );
       queryClient.invalidateQueries({ queryKey: ['bad-habits'] });
-      toast.success('Habit removed');
+      toast.success('Habit removed', { action: { label: 'Undo', onClick: async () => {
+        const { error } = await supabase.from('user_bad_habits').update({ is_active: true }).eq('id', habitId).eq('user_id', user!.id);
+        if (error) { toast.error('Could not restore habit'); return; }
+        void queryClient.invalidateQueries({ queryKey: ['bad-habits', user?.id] });
+      } } });
     },
     onError: (error) => {
       console.error('Failed to remove habit:', error);
@@ -166,27 +169,25 @@ export const useResistMode = () => {
   // Stats calculations
   const stats = useMemo(() => {
     const totalResisted = habits?.reduce((sum, h) => sum + h.times_resisted, 0) ?? 0;
-    const successfulResists = resistHistory?.filter((r) => r.result !== 'fail').length ?? 0;
+    const successfulResists = resistHistory?.filter((r) => r.resisted === true).length ?? 0;
     const todayResists =
       resistHistory?.filter(
         (r) =>
           new Date(r.created_at).toDateString() === new Date().toDateString() &&
-          r.result !== 'fail'
+          (r.resisted === true)
       ).length ?? 0;
-    const bestStreak = Math.max(...(habits?.map((h) => h.longest_streak) ?? [0]));
-    const astralXpToday = todayAstralXpEvents?.reduce(
-      (sum, event) => sum + Math.max(0, event.xp_earned ?? 0),
-      0,
-    ) ?? 0;
-    const astralXpRemaining = Math.max(0, ASTRAL_ENCOUNTER_DAILY_XP_CAP - astralXpToday);
-    const astralXpCapReached = astralXpRemaining <= 0;
+    const bestStreak = Math.max(0, ...(habits?.map((h) => h.longest_streak) ?? []));
+    const resistXpToday = resistHistory?.filter(r => new Date(r.created_at).toDateString() === new Date().toDateString())
+      .reduce((sum,r) => sum + Math.max(0,r.xp_earned),0) ?? 0;
+    const astralXpRemaining = todayAstralXpEvents?.resistRemaining ?? null;
+    const astralXpCapReached = astralXpRemaining !== null && astralXpRemaining <= 0;
 
     return {
       totalResisted,
       successfulResists,
       todayResists,
       bestStreak,
-      astralXpToday,
+      astralXpToday: resistXpToday,
       astralXpRemaining,
       astralXpCapReached,
     };
@@ -204,7 +205,7 @@ export const useResistMode = () => {
     isRemovingHabit: removeHabitMutation.isPending,
 
     // Actions
-    addHabit: addHabitMutation.mutate,
+    addHabit: addHabitMutation.mutateAsync,
     removeHabit: removeHabitMutation.mutate,
     getHabit,
   };

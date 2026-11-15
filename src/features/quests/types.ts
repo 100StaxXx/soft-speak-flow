@@ -72,6 +72,7 @@ export interface QuestComposerPrefillDraft {
 }
 
 export interface QuestDraftSnapshot {
+  keepTimeFixed?: boolean;
   category?: "mind" | "body" | "soul";
   text: string;
   taskDate: string | null;

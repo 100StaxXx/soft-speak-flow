@@ -193,4 +193,46 @@ describe("AskMentorChat session handling", () => {
       ]);
     });
   });
+  it("does not send canned fallback advice back as a live Guide answer", async()=>{
+    mocks.invokeFunction.mockRejectedValueOnce(new Error('offline'));
+    renderAskMentorChat();submitMentorMessage('Help with my campaign');
+    await screen.findByText(/Open your campaign in Journey/);
+    submitMentorMessage('What should I try next?');
+    await waitFor(()=>expect(mocks.invokeFunction).toHaveBeenCalledTimes(2));
+    const history=mocks.invokeFunction.mock.calls[1][1].body.conversationHistory;
+    expect(history.some((message:{role:string})=>message.role==='assistant')).toBe(false);
+    expect(history.some((message:{content:string})=>message.content==='Help with my campaign')).toBe(true);
+  });
+
+  it("does not show a counter or block on the old 20-message client limit", async () => {
+    mocks.countMentorChats.mockResolvedValue({ count: 20, error: null });
+    renderAskMentorChat();
+    expect(screen.queryByText(/daily messages/i)).not.toBeInTheDocument();
+    submitMentorMessage("One more question");
+    await waitFor(() => expect(mocks.invokeFunction).toHaveBeenCalledTimes(1));
+    expect(mocks.countMentorChats).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["GUIDE_REQUEST_LIMITED", "Please pause a moment"],
+    ["DAILY_GUIDE_LIMIT_REACHED", "Daily conversation allowance reached"],
+  ])("shows the server reason for %s without a fabricated guide reply", async (code, title) => {
+    mocks.invokeFunction.mockResolvedValueOnce({
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        message: "Request failed",
+        context: new Response(JSON.stringify({ code, message: "Please try again later." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        }),
+      },
+    });
+    renderAskMentorChat();
+    submitMentorMessage("Help me reset");
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title })));
+    expect(mocks.insertMentorChats).not.toHaveBeenCalled();
+    expect(screen.queryByText("Fallback guidance")).not.toBeInTheDocument();
+  });
+
 });

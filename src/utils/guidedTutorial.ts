@@ -4,6 +4,7 @@ import type { GuidedTutorialProgress } from "@/types/profile";
 export const GUIDED_TUTORIAL_VERSION = 2;
 // User-facing route/step graph version: bump when active steps or milestones change.
 export const GUIDED_TUTORIAL_FLOW_VERSION = 10;
+export const GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT = "cosmiq:guided-tutorial-progress-changed";
 
 export const getGuidedTutorialLocalProgressKey = (userId: string) =>
   `guided_tutorial_progress_${userId}`;
@@ -19,6 +20,7 @@ export const hasCompletedFinalTutorialCloseout = (guidedTutorial: unknown): bool
   if (guidedTutorial.completed !== true) return false;
 
   return (
+    guidedTutorial.experience === "first_day" ||
     hasStringEntry(guidedTutorial.milestonesCompleted, "mentor_closeout_message") ||
     hasStringEntry(guidedTutorial.completedSteps, "mentor_closeout")
   );

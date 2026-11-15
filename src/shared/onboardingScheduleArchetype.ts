@@ -3,18 +3,8 @@ export const ONBOARDING_SCHEDULE_ARCHETYPE_QUESTION_ID = "schedule_archetype";
 export const ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS = [
   {
     optionId: "nine_to_five",
-    text: "I work a 9-5",
+    text: "I work regular hours",
     tags: ["schedule_9_to_5"],
-  },
-  {
-    optionId: "business_owner",
-    text: "I run a business",
-    tags: ["schedule_business_owner"],
-  },
-  {
-    optionId: "after_work_builder",
-    text: "I'm building something after work",
-    tags: ["schedule_after_work_builder"],
   },
   {
     optionId: "student",
@@ -28,13 +18,16 @@ export const ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS = [
   },
   {
     optionId: "flexible_transition",
-    text: "I'm in a flexible / transition season",
+    text: "My schedule is flexible",
     tags: ["schedule_flexible_transition"],
   },
 ] as const;
 
 export type OnboardingScheduleArchetype =
-  (typeof ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS)[number]["optionId"];
+  | (typeof ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS)[number]["optionId"]
+  // Retain retired choices for saved profiles and planner preferences.
+  | "business_owner"
+  | "after_work_builder";
 
 export type OnboardingScheduleAnswerInput = {
   questionId: string;
@@ -56,13 +49,13 @@ export const ONBOARDING_SCHEDULE_ARCHETYPE_PROFILES: Record<
 > = {
   nine_to_five: {
     id: "nine_to_five",
-    label: "9-5 schedule",
+    label: "regular work hours",
     plannerHint:
-      "Assume daytime work hours are constrained; favor morning, lunch, evening, or clearly open windows.",
+      "Plan around regular work hours; confirm actual availability and favor clearly open windows.",
     defaultWorkloadTolerance: "normal",
     defaultPreferredTimeOfDay: "evening",
     defaultPreferredTimeReason:
-      "You said we are planning around a 9-5, so after-work windows may be more realistic.",
+      "You work regular hours, so an evening window is a starting suggestion. Adjust it to fit your workday.",
   },
   business_owner: {
     id: "business_owner",
@@ -105,18 +98,18 @@ export const ONBOARDING_SCHEDULE_ARCHETYPE_PROFILES: Record<
   },
   flexible_transition: {
     id: "flexible_transition",
-    label: "flexible or transition season",
+    label: "flexible schedule",
     plannerHint:
       "Create gentle anchors and clear next actions without assuming a fixed routine or overloading the day.",
     defaultWorkloadTolerance: "light",
     defaultPreferredTimeOfDay: "morning",
     defaultPreferredTimeReason:
-      "A flexible season benefits from a simple morning anchor before the day diffuses.",
+      "A flexible schedule can benefit from a simple morning anchor.",
   },
 };
 
 const SCHEDULE_ARCHETYPE_IDS = new Set<string>(
-  ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS.map((option) => option.optionId),
+  Object.keys(ONBOARDING_SCHEDULE_ARCHETYPE_PROFILES),
 );
 
 export const isOnboardingScheduleArchetype = (

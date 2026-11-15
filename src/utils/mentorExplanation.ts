@@ -57,6 +57,10 @@ const MENTOR_BULLETS: Record<string, string[]> = {
 
 // Map tags to readable text for explanation paragraph
 const TAG_TO_TEXT: Record<string, string> = {
+  clarity_mindset: "clarity and mindset",
+  emotions_healing: "emotions and healing",
+  discipline_performance: "discipline and performance",
+  confidence_self_belief: "confidence and self-belief",
   // Growth focus tags
   discipline: "building discipline",
   performance: "peak performance",
@@ -86,32 +90,50 @@ const TAG_TO_TEXT: Record<string, string> = {
   masculine_preference: "a man as your guide",
 };
 
+export function getMentorExplanationAnswers(answers: {
+  questionId: string; optionId?: string; optionIds?: string[]; tags: string[];
+}[]): Record<string, string | string[]> {
+  return Object.fromEntries(answers.map(answer => [answer.questionId,
+    answer.questionId === "focus_area" && answer.optionIds?.length
+      ? answer.optionIds : answer.tags[0] || "",
+  ]));
+}
+
 export function generateMentorExplanation(
   mentor: Mentor,
-  selectedAnswers: Record<string, string>
+  selectedAnswers: Record<string, string | string[]>
 ): MentorExplanation {
   const title = `Your Guide is: ${mentor.name}`;
   const subtitle = mentor.short_title;
 
   // Support current onboarding question IDs with backward compatibility for legacy keys.
   const growthTag = selectedAnswers["focus_area"] || selectedAnswers["growth_focus"] || "";
-  const guidanceTag = selectedAnswers["guidance_tone"] || selectedAnswers["guidance_style"] || "";
-  const energyTag = selectedAnswers["mentor_energy"] || selectedAnswers["energy_preference"] || "";
+  const guidanceValue = selectedAnswers["guidance_tone"] || selectedAnswers["guidance_style"] || "";
+  const guidanceTag = Array.isArray(guidanceValue) ? guidanceValue[0] ?? "" : guidanceValue;
+  const energyValue = selectedAnswers["mentor_energy"] || selectedAnswers["energy_preference"] || "";
+  const energyTag = Array.isArray(energyValue) ? energyValue[0] ?? "" : energyValue;
 
   // Build paragraph
   let paragraph = "";
 
-  const toneDescription = mentor.tone_description?.toLowerCase() ?? "supportive";
-  const targetUser = mentor.target_user?.toLowerCase();
+  // Catalog descriptions can contain several sentences. Use the introductory
+  // tone phrase here; joining full paragraphs produces fragments and double stops.
+  const toneDescription = (mentor.tone_description?.trim().split(/[.!?]+(?:\s|$)/)[0] || "supportive")
+    .replace(/[.!?]+$/, "").toLowerCase();
+  const targetUser = mentor.target_user?.trim().replace(/[.!?]+$/, "");
 
-  const growthText = TAG_TO_TEXT[growthTag] || growthTag.replace(/_/g, " ");
+  const growthValues = [...new Set(Array.isArray(growthTag) ? growthTag : [growthTag])].filter(Boolean);
+  const growthParts = growthValues.map(tag => TAG_TO_TEXT[tag] || tag.replace(/_/g, " "));
+  const growthText = growthParts.length > 1
+    ? `${growthParts.slice(0, -1).join(", ")}, as well as ${growthParts.at(-1)}`
+    : growthParts[0] ?? "";
   const guidanceText = TAG_TO_TEXT[guidanceTag] || guidanceTag.replace(/_/g, " ");
 
-  if (growthTag && guidanceTag) {
+  if (growthText && guidanceTag) {
     paragraph = `You're focused on ${growthText} and prefer ${guidanceText}. ${mentor.name} is ${toneDescription}`;
     
     if (targetUser) {
-      paragraph += ` and is ideal for ${targetUser}.`;
+      paragraph += `. A good fit for ${targetUser.charAt(0).toLowerCase() + targetUser.slice(1)}.`;
     } else {
       paragraph += ".";
     }

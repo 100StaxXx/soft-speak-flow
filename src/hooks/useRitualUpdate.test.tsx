@@ -4,6 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  shouldQueue: false,
   queueActionMock: vi.fn(),
   queueTaskActionMock: vi.fn(),
   retryNowMock: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock("@/contexts/ResilienceContext", () => ({
     queueAction: mocks.queueActionMock,
     queueTaskAction: mocks.queueTaskActionMock,
     retryNow: mocks.retryNowMock,
-    shouldQueueWrites: false,
+    shouldQueueWrites: mocks.shouldQueue,
   }),
 }));
 
@@ -158,6 +159,7 @@ const buildExistingHabitTask = (overrides: Record<string, unknown> = {}) => ({
 describe("useRitualUpdate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.shouldQueue = false;
     mocks.getPlannerRecordMock.mockResolvedValue({
       id: "habit-1",
       user_id: "user-1",
@@ -436,4 +438,59 @@ describe("useRitualUpdate", () => {
     );
     expect(mocks.queueTaskActionMock).not.toHaveBeenCalled();
   });
+  it("persists a pause offline and removes only unfinished occurrences", async () => {
+    mocks.shouldQueue = true;
+    const real = await vi.importActual<typeof import("./habitTaskReconciliation")>("./habitTaskReconciliation");
+    mocks.normalizeRitualScheduleMock.mockImplementation(real.normalizeRitualSchedule);
+    mocks.reconcileHabitLinkedTasksMock.mockImplementation(real.reconcileHabitLinkedTasks);
+    mocks.getAllLocalTasksForUserMock.mockResolvedValue([
+      buildExistingHabitTask(),
+      buildExistingHabitTask({ id: "past", task_date: "2026-02-09", completed: true, completed_at: "2026-02-09T12:00:00Z" }),
+      buildExistingHabitTask({ id: "legacy-completed", task_date: "2026-02-11", completed: false, completed_at: "2026-02-11T12:00:00Z" }),
+    ]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRitualUpdate(), { wrapper: createWrapper(client) });
+    let receipt;
+    await act(async () => { receipt = await result.current.saveRitual({ habitId: "habit-1", title: "Renamed walk", difficulty: "hard", frequency: "weekly", customDays: [1], preferredTime: "07:00", estimatedMinutes: 20, category: "body", reminderEnabled: true, reminderMinutesBefore: 0, settings: { paused: true } }); });
+    expect(receipt).toMatchObject({ queued: true, deletedCount: 1, createdCount: 0 });
+    expect(mocks.removePlannerRecordsMock).toHaveBeenCalledWith("daily_tasks", ["task-existing"]);
+    expect(mocks.queueActionMock).toHaveBeenCalledWith(expect.objectContaining({
+      actionKind: "HABIT_UPDATE",
+      entityId: "habit-1",
+      payload: expect.objectContaining({
+        habitId: "habit-1",
+        updates: expect.objectContaining({
+          is_active: false,
+          preferred_time: "07:00",
+          category: "body",
+          reminder_enabled: true,
+          reminder_minutes_before: 0,
+          ritual_settings: expect.objectContaining({
+            paused: true,
+            history: expect.arrayContaining([expect.objectContaining({ from: "2026-02-10", paused: true })]),
+          }),
+        }),
+      }),
+    }));
+    expect(mocks.queueTaskActionMock).toHaveBeenCalledExactlyOnceWith("DELETE_TASK", { taskId: "task-existing" });
+    expect(mocks.habitsUpdateMock).not.toHaveBeenCalled();
+  });
+  it("queues schedule settings for retry when the network write fails", async () => {
+    mocks.habitsUpdateMock.mockResolvedValue({ error: new Error("offline") });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useRitualUpdate(), { wrapper: createWrapper(client) });
+    const settings = { exceptions: { "2026-02-10": { kind: "skip" as const } } };
+    let receipt;
+    await act(async () => { receipt = await result.current.saveRitual({ habitId: "habit-1", title: "Walk", difficulty: "easy", frequency: "5x_week", settings }); });
+    expect(receipt).toMatchObject({ queued: true });
+    expect(mocks.queueActionMock).toHaveBeenCalledWith(expect.objectContaining({
+      actionKind: "HABIT_UPDATE",
+      entityId: "habit-1",
+      payload: expect.objectContaining({
+        updates: expect.objectContaining({ ritual_settings: expect.objectContaining(settings) }),
+      }),
+    }));
+    expect(mocks.retryNowMock).toHaveBeenCalledOnce();
+  });
+
 });

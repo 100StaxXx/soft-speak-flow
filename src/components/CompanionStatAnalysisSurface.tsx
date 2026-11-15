@@ -15,14 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import {
-  PolarAngleAxis,
-  PolarGrid,
-  PolarRadiusAxis,
-  Radar,
-  RadarChart,
-  ResponsiveContainer,
-} from "recharts";
+import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer } from "recharts";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +35,9 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { getCharacterClass } from '@/shared/characterClass';
+import { buildCharacterReflection, CHARACTER_STAT_MEANINGS, CHARACTER_NEXT_STEPS, isBriefCharacterCopy } from "@/shared/companionCharacterReflection";
+import { CompanionWeeklyReflectionStatus } from "@/components/CompanionWeeklyReflectionStatus";
 import { SectionErrorBoundary } from "@/components/SectionErrorBoundary";
 import type { CompanionLayoutMode } from "@/hooks/useCompanionLayoutMode";
 import {
@@ -136,14 +132,6 @@ const RANK_BY_BAND: Record<CompanionStatBand, string> = {
   Exceptional: "S",
 };
 
-const rankClassName = (rank: string) =>
-  ({
-    S: "border-yellow-300/50 bg-yellow-300/12 text-yellow-200",
-    A: "border-sky-300/45 bg-sky-300/12 text-sky-200",
-    B: "border-emerald-300/45 bg-emerald-300/12 text-emerald-200",
-    C: "border-muted-foreground/30 bg-muted/30 text-muted-foreground",
-  })[rank] ?? "border-border bg-background text-foreground";
-
 const revealContainerVariants: Variants = {
   hidden: { opacity: 0, y: 12 },
   visible: {
@@ -165,35 +153,6 @@ const revealItemVariants: Variants = {
     transition: { duration: 0.22, ease: "easeOut" },
   },
 };
-
-const ACTIVITY_FIELDS: Array<{
-  key: keyof CompanionStatAnalysis["activitySnapshot"];
-  label: string;
-}> = [
-  { key: "morningCheckIns", label: "Morning check-ins" },
-  { key: "eveningReflections", label: "Evening reflections" },
-  { key: "habitCompletions", label: "Habit completions" },
-  { key: "onTimeTasks", label: "On-time tasks" },
-  { key: "trackedAttributeEvents", label: "Tracked boosts" },
-  { key: "streakMilestones", label: "Streak milestones" },
-  { key: "hardTaskWins", label: "Hard task wins" },
-  { key: "recoveryActions", label: "Recovery actions" },
-  { key: "healthActions", label: "Health actions" },
-  { key: "creativeActions", label: "Creative actions" },
-  { key: "relationshipActions", label: "Relationship actions" },
-  { key: "bounceBackDays", label: "Bounce-back days" },
-];
-
-const formatRange = (startDate: string, endDate: string) => {
-  if (startDate === endDate) return startDate;
-  return `${startDate} to ${endDate}`;
-};
-
-const formatSnakeLabel = (value: string) =>
-  value
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 
 const getScorePercent = (score: number) =>
   Math.max(0, Math.min(100, Math.round(((score - STAT_MIN) / (STAT_MAX - STAT_MIN)) * 100)));
@@ -338,6 +297,9 @@ type AnalysisContentProps = Pick<
   CompanionStatAnalysisState,
   | "analysis"
   | "cached"
+  | "nextAvailableAt"
+  | "serverClockOffsetMs"
+  | "isGenerating"
   | "error"
   | "isLoading"
   | "isRefreshing"
@@ -358,11 +320,15 @@ interface LoadingStateProps {
 const isTitleArtPreparing = ({
   analysis,
   isLoading,
+  isRefreshing,
+  isGenerating,
   isRegeneratingTitleCard,
-}: Pick<CompanionStatAnalysisState, "analysis" | "isLoading" | "isRegeneratingTitleCard">) => {
+}: Pick<CompanionStatAnalysisState, "analysis" | "isLoading" | "isRefreshing" | "isGenerating" | "isRegeneratingTitleCard">) => {
   const titleCardStatus = analysis?.cosmiqTitleCard?.status;
   return (
     isLoading
+    || isRefreshing
+    || isGenerating
     || isRegeneratingTitleCard
     || (!!analysis && (!analysis.cosmiqTitleCard || titleCardStatus === "generating"))
   );
@@ -374,7 +340,7 @@ function AnalyzeStatsTitle({ showTitleArtLoading }: { showTitleArtLoading: boole
       <span>Analyze My Stats</span>
       {showTitleArtLoading ? (
         <span
-          aria-label="Generating title art"
+          aria-label="Preparing your weekly analysis"
           className="inline-flex h-5 w-5 items-center justify-center text-primary"
           data-testid="companion-stats-title-loading-indicator"
           role="status"
@@ -520,7 +486,7 @@ function PreludeSlideProgress({ activeIndex }: { activeIndex: number }) {
   );
 }
 
-function LoadingState({
+export function CompanionStatAnalysisLoading({
   phase = "analysis",
   imageUrl,
   imageUrls = EMPTY_IMAGE_URLS,
@@ -594,6 +560,19 @@ function LoadingState({
       data-testid={phase === "title-card" ? "companion-title-art-loading" : "companion-stat-analysis-loading"}
       className="space-y-3"
     >
+      <div role="status" aria-live="polite" aria-atomic="true" className="rounded-xl border border-primary/25 bg-primary/10 p-4">
+        <div className="flex items-center gap-2 font-semibold">
+          <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin motion-reduce:animate-none" />
+          {phase === "analysis" ? "Reading your week…" : "Creating your character card…"}
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {phase === "analysis" ? "Connecting your recorded activity to your fantasy character." : "Your reading is ready. Your card is still taking shape."}
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {phase === "analysis" ? "1 of 2 · Reading" : "2 of 2 · Character card"}
+        </p>
+      </div>
+      <p className="text-center text-xs text-muted-foreground">A glimpse of possible characters while you wait</p>
       {phase === "title-card" && slideshowUrls.length > 0 ? (
         <div className="hidden" data-testid="companion-title-art-loading-preview">
           {slideshowUrls.map((slideUrl) => (
@@ -734,130 +713,6 @@ function useTitleCardImageGate({
   };
 }
 
-function StatSheetCard({ stat, index }: { stat: CompanionStatCardViewModel; index: number }) {
-  const meta = ATTRIBUTE_META[stat.attribute];
-  const Icon = meta.icon;
-
-  return (
-    <motion.div variants={revealItemVariants}>
-      <div
-        data-testid={`companion-rpg-stat-card-${stat.attribute}`}
-        className={cn(
-          "h-full overflow-hidden border-border/60 bg-gradient-to-br bg-background/60",
-          "rounded-lg border",
-          meta.gradientClassName,
-        )}
-      >
-        <div className="space-y-4 p-4 pb-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <div className="rounded-lg border border-white/10 bg-white/5 p-2">
-                <Icon className={cn("h-4 w-4", meta.accentClassName)} />
-              </div>
-              <div>
-                <CardTitle className="text-base">{stat.label}</CardTitle>
-                <p className="mt-1 text-xs text-muted-foreground">Loadout slot #{index + 1}</p>
-              </div>
-            </div>
-            <Badge variant="outline" className={cn("border", rankClassName(stat.rank))}>
-              Rank {stat.rank}
-            </Badge>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-end justify-between gap-3">
-              <span className="text-xs font-medium text-muted-foreground">{stat.band}</span>
-              <span className="text-2xl font-semibold">{stat.score}</span>
-            </div>
-            <div
-              className="h-2 overflow-hidden rounded-lg border border-white/5 bg-background/55"
-              aria-label={`${stat.label} score meter`}
-              aria-valuemax={100}
-              aria-valuemin={0}
-              aria-valuenow={stat.percent}
-              aria-valuetext={`${stat.score} out of ${STAT_MAX}`}
-              role="progressbar"
-            >
-              <div
-                className="h-full rounded-lg bg-primary/80 transition-all duration-500"
-                style={{ width: `${stat.percent}%` }}
-              />
-            </div>
-          </div>
-        </div>
-        <div className="px-4 pb-4">
-          <p className="text-sm leading-6 text-foreground/85">{stat.status}</p>
-        </div>
-      </div>
-    </motion.div>
-  );
-}
-
-function StatIntelCard({ stat }: { stat: CompanionStatCardViewModel }) {
-  const meta = ATTRIBUTE_META[stat.attribute];
-  const Icon = meta.icon;
-
-  return (
-    <div className="rounded-lg border border-border/50 bg-background/40 p-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="rounded-lg border border-white/10 bg-white/5 p-2">
-            <Icon className={cn("h-4 w-4", meta.accentClassName)} />
-          </div>
-          <div className="flex items-center gap-2">
-            <div>
-              <p className="text-sm font-semibold">{stat.label}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{stat.band} | {stat.score}</p>
-            </div>
-          </div>
-        </div>
-        <Badge variant="outline" className={cn("shrink-0 border", rankClassName(stat.rank))}>
-          Rank {stat.rank}
-        </Badge>
-      </div>
-
-      <div className="mt-3 space-y-3">
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-muted-foreground">Why it looks this way</p>
-          <div className="space-y-2">
-            {stat.reasons.map((reason) => (
-              <p key={reason} className="text-sm leading-6 text-foreground/90">
-                {reason}
-              </p>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-muted-foreground">Recent drivers</p>
-          {stat.drivers.length > 0 ? (
-            <div className="space-y-2">
-              {stat.drivers.map((driver) => (
-                <div
-                  key={driver.key}
-                  className="rounded-lg border border-white/5 bg-background/40 px-3 py-2"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium">{driver.label}</span>
-                    <Badge variant="secondary" className="bg-white/10 text-[10px]">
-                      {driver.window}
-                    </Badge>
-                  </div>
-                  <p className="mt-2 text-xs leading-5 text-muted-foreground">{driver.detail}</p>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm leading-6 text-muted-foreground">
-              No recent tracked boosts yet.
-            </p>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function AnalysisUnavailableCard({
   message,
   isRefreshing,
@@ -889,211 +744,61 @@ function AnalysisUnavailableCard({
   );
 }
 
-const formatRarityLabel = (value: CompanionStatAnalysis["cosmiqTitle"]["rarity"]) =>
-  value.charAt(0).toUpperCase() + value.slice(1);
-
-function CosmiqTitleBackContent({
-  analysis,
-  viewModel,
-  isRefreshing,
-  onRefresh,
-}: {
+function CosmiqTitleBackContent({ analysis, viewModel }: {
   analysis: CompanionStatAnalysis;
   viewModel: ReturnType<typeof buildCompanionStatAnalysisViewModel>;
-  isRefreshing: boolean;
-  onRefresh: () => void;
 }) {
+  const prefersReducedMotion = useReducedMotion();
+  const definingStats = [...new Set([analysis.cosmiqTitle.dominantStat, analysis.cosmiqTitle.secondaryStat])]
+    .map(attribute => viewModel.statCards.find(stat => stat.attribute === attribute)!)
+    .filter(Boolean);
+  const selectedClass = getCharacterClass(analysis.characterClass);
+  const reflection = !selectedClass && isBriefCharacterCopy(analysis.characterReflection)
+    ? analysis.characterReflection : buildCharacterReflection(analysis);
+  const nextStep = isBriefCharacterCopy(analysis.suggestedAction, 25)
+    ? analysis.suggestedAction : CHARACTER_NEXT_STEPS[analysis.cosmiqTitle.rebalanceStat];
   return (
-    <div data-testid="companion-cosmiq-title-card-back" className="space-y-4">
-      <section className="rounded-lg border border-white/10 bg-background/45 p-4">
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px] lg:items-end">
-          <div className="space-y-4">
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Current Build</p>
-              <h3 className="mt-1 text-3xl font-semibold leading-tight md:text-5xl">
-                {viewModel.currentBuild}
-              </h3>
-            </div>
-            <p className="max-w-2xl text-sm leading-6 text-muted-foreground">{analysis.summary}</p>
-            <p className="max-w-2xl text-sm leading-6 text-foreground/90">{analysis.narrativeBrief}</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border border-white/10 bg-background/45 p-3">
-              <p className="text-xs text-muted-foreground">Title</p>
-              <p className="mt-2 text-sm font-semibold">{analysis.cosmiqTitle.title}</p>
-            </div>
-            <div className="rounded-lg border border-white/10 bg-background/45 p-3">
-              <p className="text-xs text-muted-foreground">Rarity</p>
-              <p className="mt-2 text-sm font-semibold">{formatRarityLabel(analysis.cosmiqTitle.rarity)}</p>
-            </div>
-            <div className="rounded-lg border border-white/10 bg-background/45 p-3">
-              <p className="text-xs text-muted-foreground">Momentum</p>
-              <p className="mt-2 text-sm font-semibold">{formatSnakeLabel(analysis.momentumState)}</p>
-            </div>
-            <div className="rounded-lg border border-white/10 bg-background/45 p-3">
-              <p className="text-xs text-muted-foreground">Needs Support</p>
-              <p className="mt-2 text-sm font-semibold">{viewModel.weakestStat.label}</p>
-            </div>
-          </div>
-        </div>
+    <div data-testid="companion-cosmiq-title-card-back" className="space-y-5">
+      <section className="space-y-2">
+        <h3 className="font-semibold text-primary">{selectedClass ? `Your ${selectedClass.name} path` : 'Your life, reflected in fantasy'}</h3>
+        <p data-testid="companion-character-reflection" className="text-sm leading-6 text-foreground/90">{reflection}</p>
       </section>
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <motion.div variants={revealItemVariants}>
-          <section className="h-full rounded-lg border border-border/60 bg-background/60">
-            <div className="p-4 pb-2">
-              <h3 className="text-lg font-semibold">Character Sheet</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Stat shape based on normalized 0-100 power from your 100-1000 scores.
-              </p>
-            </div>
-            <div className="p-4 pt-2">
-              <div
-                data-testid="companion-stat-radar"
-                className="h-[260px] min-h-[260px] w-full"
-              >
-                <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart data={viewModel.radarData} outerRadius="72%">
-                    <PolarGrid stroke="hsl(var(--border) / 0.45)" />
-                    <PolarAngleAxis
-                      dataKey="attribute"
-                      tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }}
-                    />
-                    <PolarRadiusAxis
-                      angle={90}
-                      axisLine={false}
-                      domain={[0, 100]}
-                      tick={false}
-                    />
-                    <Radar
-                      dataKey="percent"
-                      name="Score"
-                      stroke="hsl(var(--primary))"
-                      fill="hsl(var(--primary))"
-                      fillOpacity={0.28}
-                    />
-                  </RadarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </section>
-        </motion.div>
-
-        <motion.div variants={revealItemVariants}>
-          <section className="h-full rounded-lg border border-primary/20 bg-primary/5">
-            <div className="space-y-3 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <Badge variant="secondary" className="bg-primary/10 text-primary">
-                  Recommended Quest
-                </Badge>
-                <Badge variant="outline" className={cn("border", rankClassName(viewModel.weakestStat.rank))}>
-                  Rebalance {viewModel.weakestStat.label}
-                </Badge>
-              </div>
-              <h3 className="text-xl font-semibold">Best next move</h3>
-              <p className="text-sm leading-6 text-foreground/90">{analysis.suggestedAction}</p>
-            </div>
-            <div className="space-y-3 px-4 pb-4">
-              <div className="rounded-lg border border-white/10 bg-background/40 p-3">
-                <p className="text-xs font-medium text-muted-foreground">Today reads as</p>
-                <p className="mt-2 text-sm font-semibold">{analysis.dailyNarrative}</p>
-                <p className="mt-2 text-xs leading-5 text-muted-foreground">{analysis.weeklyNarrative}</p>
-              </div>
-              <div className="rounded-lg border border-white/10 bg-background/40 p-3">
-                <p className="text-xs font-medium text-muted-foreground">Miss read</p>
-                <p className="mt-2 text-sm font-semibold">{formatSnakeLabel(analysis.recentMissInterpretation)}</p>
-              </div>
-            </div>
-          </section>
-        </motion.div>
-      </div>
-
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {viewModel.rankedStats.map((stat, index) => (
-          <StatSheetCard key={stat.attribute} stat={stat} index={index} />
-        ))}
-      </div>
-
-      <motion.details
-        variants={revealItemVariants}
-        className="rounded-lg border border-border/60 bg-background/45 p-4"
-      >
-        <summary className="cursor-pointer text-sm font-semibold">
-          Battle Log & Stat Intel
-        </summary>
-
-        <div className="mt-4 space-y-4">
-          <section className="space-y-3">
-            <div>
-              <h3 className="text-base font-semibold">Activity snapshot</h3>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Recent activity:{" "}
-                {formatRange(analysis.activitySnapshot.activityStartDate, analysis.activitySnapshot.activityEndDate)}
-                {"  "} | {"  "}
-                Provenance window:{" "}
-                {formatRange(
-                  analysis.activitySnapshot.provenanceStartDate,
-                  analysis.activitySnapshot.provenanceEndDate,
-                )}
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-              {ACTIVITY_FIELDS.map((field) => (
-                <div
-                  key={field.key}
-                  className="rounded-lg border border-white/5 bg-background/45 px-3 py-3"
-                >
-                  <p className="text-xs text-muted-foreground">{field.label}</p>
-                  <p className="mt-2 text-xl font-semibold">
-                    {analysis.activitySnapshot[field.key]}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {analysis.strongestRecentDrivers.length > 0 ? (
-            <section className="space-y-3">
-              <h3 className="text-base font-semibold">Strongest recent drivers</h3>
-              <div className="grid gap-2 md:grid-cols-2">
-                {analysis.strongestRecentDrivers.map((driver) => (
-                  <div key={driver.key} className="rounded-lg border border-white/5 bg-background/40 px-3 py-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-sm font-medium">{driver.label}</span>
-                      <Badge variant="outline" className="bg-background/60">
-                        {driver.window}
-                      </Badge>
-                    </div>
-                    <p className="mt-2 text-xs leading-5 text-muted-foreground">{driver.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          <section className="space-y-3">
-            <h3 className="text-base font-semibold">Per-stat intel</h3>
-            <div className="grid gap-3 md:grid-cols-2">
-              {viewModel.statCards.map((stat) => (
-                <StatIntelCard key={stat.attribute} stat={stat} />
-              ))}
-            </div>
-          </section>
+      <figure className="min-w-0 rounded-xl border border-primary/20 bg-primary/5 p-3">
+        <figcaption className="text-sm font-semibold">Stat profile</figcaption>
+        <div role="img" aria-label={`Companion stats on a 100 to 1000 scale: ${viewModel.radarData.map(stat => `${stat.attribute} ${stat.score}`).join(", ")}`}>
+          <div aria-hidden="true" data-testid="companion-stat-radar" className="h-60 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart data={viewModel.radarData} outerRadius="65%">
+                <PolarGrid stroke="hsl(var(--border) / 0.65)" />
+                <PolarAngleAxis dataKey="attribute" tick={{ fill: "hsl(var(--foreground))", fontSize: 11 }} />
+                <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+                <Radar dataKey="percent" name="Score" stroke="hsl(var(--primary))" fill="hsl(var(--primary))" fillOpacity={0.28} isAnimationActive={!prefersReducedMotion} />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
-      </motion.details>
-
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onRefresh}
-          disabled={isRefreshing}
-        >
-          <RefreshCw className={cn("h-4 w-4", isRefreshing && "animate-spin")} />
-          {isRefreshing ? "Refreshing..." : "Refresh analysis"}
-        </Button>
+      </figure>
+      <div className="grid grid-cols-2 gap-3">
+        {definingStats.map(stat => {
+          const meta = ATTRIBUTE_META[stat.attribute];
+          const Icon = meta.icon;
+          return (
+            <section key={stat.attribute} data-testid={`companion-character-stat-${stat.attribute}`}
+              className={cn("rounded-xl border border-white/10 bg-gradient-to-br p-3", meta.gradientClassName)}>
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Icon className={cn("h-4 w-4", meta.accentClassName)} aria-hidden="true" />
+                <span>{stat.label}</span><span className="ml-auto">{stat.score}</span>
+              </div>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">{selectedClass ? `${stat.label} becomes ${selectedClass.statMeaning[stat.attribute]}.` : CHARACTER_STAT_MEANINGS[stat.attribute]}</p>
+            </section>
+          );
+        })}
       </div>
+      <section className="rounded-xl border border-primary/20 bg-primary/5 p-3">
+        <h3 className="text-sm font-semibold">Your next chapter</h3>
+        <p className="mt-1 text-sm leading-6 text-muted-foreground">{nextStep}</p>
+      </section>
+      <p className="text-xs text-muted-foreground">Game traits shaped by recorded activity, on a 100-1000 scale.</p>
     </div>
   );
 }
@@ -1104,8 +809,6 @@ function CosmiqTitleRevealCard({
   cached,
   isFlipped,
   onFlip,
-  isRefreshing,
-  onRefresh,
   isTitleArtFallback,
   isRegeneratingTitleCard,
   onRegenerateTitleCard,
@@ -1119,8 +822,6 @@ function CosmiqTitleRevealCard({
   cached: boolean;
   isFlipped: boolean;
   onFlip: () => void;
-  isRefreshing: boolean;
-  onRefresh: () => void;
   isTitleArtFallback: boolean;
   isRegeneratingTitleCard: boolean;
   onRegenerateTitleCard: (analysis: CompanionStatAnalysis) => Promise<unknown>;
@@ -1155,14 +856,11 @@ function CosmiqTitleRevealCard({
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="secondary" className="bg-primary/10 text-primary">
                   <Sparkles className="mr-1 h-3.5 w-3.5" />
-                  Stat Reading
-                </Badge>
-                <Badge variant="outline" className="bg-background/60">
-                  {analysis.mentor.name}
+                  Your weekly character
                 </Badge>
                 {cached ? (
                   <Badge variant="outline" className="bg-background/60">
-                    Cached for today
+                    Saved reading
                   </Badge>
                 ) : null}
                 <Badge variant="outline" className="bg-background/60">
@@ -1209,8 +907,6 @@ function CosmiqTitleRevealCard({
           <CosmiqTitleBackContent
             analysis={analysis}
             viewModel={viewModel}
-            isRefreshing={isRefreshing}
-            onRefresh={onRefresh}
           />
         </CardContent>
       </Card>
@@ -1284,19 +980,15 @@ const CosmiqTitleShareCard = forwardRef<HTMLDivElement, {
   );
 });
 
-function CompanionStatAnalysisView({
+export function CompanionStatAnalysisView({
   analysis,
   cached,
-  isRefreshing,
   isRegeneratingTitleCard,
-  onRefresh,
   onRegenerateTitleCard,
 }: {
   analysis: CompanionStatAnalysis;
   cached: boolean;
-  isRefreshing: boolean;
   isRegeneratingTitleCard: boolean;
-  onRefresh: () => void;
   onRegenerateTitleCard: (analysis: CompanionStatAnalysis) => Promise<unknown>;
 }) {
   const prefersReducedMotion = useReducedMotion();
@@ -1411,17 +1103,16 @@ function CompanionStatAnalysisView({
   ]);
 
   if (
-    !isTitleArtFallback
-    && (
+    isRegeneratingTitleCard || (!isTitleArtFallback && (
       titleCardStatus !== "ready"
       || !primaryTitleCardImageUrl
       || !isTitleCardImageLoaded
       || !isTitleCardPreviewDwellSatisfied
-      || isRegeneratingTitleCard
-    )
+    ))
   ) {
     return (
-      <LoadingState
+      <div className="space-y-4">
+      <CompanionStatAnalysisLoading
         phase="title-card"
         imageUrl={primaryTitleCardImageUrl}
         imageUrls={titleCardImageUrls}
@@ -1429,6 +1120,10 @@ function CompanionStatAnalysisView({
         onVerifiedPreviewCountChange={handleVerifiedPreviewCountChange}
         prefersReducedMotion={prefersReducedMotion}
       />
+      <p className="rounded-xl border border-white/10 bg-background/40 p-4 text-sm leading-6">
+        {!analysis.characterClass && isBriefCharacterCopy(analysis.characterReflection) ? analysis.characterReflection : buildCharacterReflection(analysis)}
+      </p>
+      </div>
     );
   }
 
@@ -1446,8 +1141,6 @@ function CompanionStatAnalysisView({
           cached={cached}
           isFlipped={isFlipped}
           onFlip={() => setIsFlipped((current) => !current)}
-          isRefreshing={isRefreshing}
-          onRefresh={onRefresh}
           isTitleArtFallback={isTitleArtFallback}
           isRegeneratingTitleCard={isRegeneratingTitleCard}
           onRegenerateTitleCard={onRegenerateTitleCard}
@@ -1477,9 +1170,12 @@ function CompanionStatAnalysisView({
 function AnalysisContent({
   analysis,
   cached,
+  serverClockOffsetMs,
+  isGenerating,
   error,
   isLoading,
   isRefreshing,
+  nextAvailableAt,
   isRegeneratingTitleCard,
   refreshAnalysis,
   regenerateTitleCard,
@@ -1499,8 +1195,8 @@ function AnalysisContent({
       });
   };
 
-  if (isLoading && !analysis) {
-    return <LoadingState prefersReducedMotion={prefersReducedMotion} />;
+  if ((isLoading && !analysis) || isRefreshing || isGenerating) {
+    return <CompanionStatAnalysisLoading prefersReducedMotion={prefersReducedMotion} />;
   }
 
   if (!analysis) {
@@ -1514,6 +1210,17 @@ function AnalysisContent({
   }
 
   return (
+    <>
+      {getCharacterClass(analysis.characterClass) && <section aria-label="Your character class" className="mb-4 rounded-2xl border border-amber-100/20 bg-amber-100/5 p-4">
+        <p className="text-xs uppercase tracking-widest text-muted-foreground">Your class</p>
+        <h2 className="mt-1 font-display text-2xl text-amber-100">{getCharacterClass(analysis.characterClass)!.name}</h2>
+        {analysis.classProgression ? <p className="mt-1 text-sm text-amber-100/80">Level {analysis.classProgression.level} / 60 · Stage {analysis.classProgression.stage}</p>
+          : <p role="status" className="mt-1 text-xs text-muted-foreground">{analysis.classProgressionUnavailable ? 'Class progress is unavailable right now.' : 'Loading class progress…'}</p>}
+        <p className="mt-2 text-sm leading-6 text-foreground/85">{buildCharacterReflection(analysis)}</p>
+      </section>}
+      <CompanionWeeklyReflectionStatus analysis={analysis} nextAvailableAt={nextAvailableAt} serverClockOffsetMs={serverClockOffsetMs}
+        isGenerating={isGenerating} isRefreshing={isRefreshing} onRefresh={handleRefresh} />
+      {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
     <SectionErrorBoundary
       key={renderBoundaryKey}
       section="companion-stat-analysis"
@@ -1528,12 +1235,11 @@ function AnalysisContent({
       <CompanionStatAnalysisView
         analysis={analysis}
         cached={cached}
-        isRefreshing={isRefreshing}
         isRegeneratingTitleCard={isRegeneratingTitleCard}
-        onRefresh={handleRefresh}
         onRegenerateTitleCard={regenerateTitleCard}
       />
     </SectionErrorBoundary>
+    </>
   );
 }
 
@@ -1542,7 +1248,7 @@ export function CompanionStatAnalysisSurface({
   onOpenChange,
   layoutMode,
 }: CompanionStatAnalysisSurfaceProps) {
-  const analysisState = useCompanionStatAnalysis({ enabled: true });
+  const analysisState = useCompanionStatAnalysis({ enabled: open });
   const showTitleArtLoading = isTitleArtPreparing(analysisState);
   const sharedBody = (
     <div className="max-h-[75vh] overflow-y-auto px-4 pb-4 sm:px-1">
@@ -1562,7 +1268,7 @@ export function CompanionStatAnalysisSurface({
               <AnalyzeStatsTitle showTitleArtLoading={showTitleArtLoading} />
             </DialogTitle>
             <DialogDescription>
-              A mentor-guided read on what your companion stats are saying and what has been shaping them lately.
+              Your real progress, reflected as a fantasy character.
             </DialogDescription>
           </DialogHeader>
           <div className="px-6 pb-6">{sharedBody}</div>
@@ -1582,7 +1288,7 @@ export function CompanionStatAnalysisSurface({
             <AnalyzeStatsTitle showTitleArtLoading={showTitleArtLoading} />
           </DrawerTitle>
           <DrawerDescription>
-            A mentor-guided read on what your companion stats are saying and what has been shaping them lately.
+            Your real progress, reflected as a fantasy character.
           </DrawerDescription>
         </DrawerHeader>
         {sharedBody}

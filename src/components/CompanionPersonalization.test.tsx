@@ -15,7 +15,7 @@ const getVisibleSpeciesOrder = () => {
 };
 
 describe("CompanionPersonalization", () => {
-  it("keeps contained egg art centered while preserving manifest metadata", () => {
+  it("keeps the upgraded elemental egg contained and centered", () => {
     render(
       <CompanionPersonalization
         onComplete={vi.fn()}
@@ -26,8 +26,7 @@ describe("CompanionPersonalization", () => {
 
     const eggImage = screen.getAllByRole("img", { name: "Ember Egg" }).find((image) =>
       image.getAttribute("data-companion-image-fit") === "contain"
-      && image.getAttribute("data-companion-image-focal-source") === "manifest"
-      && image.getAttribute("data-companion-image-asset-key") === "companion-eggs/v2/egg__t0_egg__normal__fire.webp"
+      && image.getAttribute("data-companion-image-asset-key") === "companion-eggs/v3/egg__t0_egg__normal__fire.webp"
     );
 
     expect(eggImage).toBeDefined();

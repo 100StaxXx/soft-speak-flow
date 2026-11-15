@@ -1,7 +1,11 @@
+import { useStoryReading } from "@/hooks/useStoryReading";
+import { previousReadPostcard } from "@/shared/storyExperience";
+import { StoryReader } from "./StoryReader";
+import { StoryEpilogue } from "./StoryEpilogue";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { X, MapPin, Calendar, Share2, Sparkles, BookOpen, Search, Quote, Users, Crown, Trophy, Star, RotateCcw, ScanSearch } from "lucide-react";
+import { X, MapPin, Calendar, Share2, Sparkles, BookOpen, Search, Quote, Users, Crown, RotateCcw, ScanSearch } from "lucide-react";
 import { CompanionPostcard } from "@/hooks/useCompanionPostcards";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -11,7 +15,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "@/components/ui/sonner";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
-import { useNarrativeEpic } from "@/hooks/useCosmicLibrary";
 import { useAchievements } from "@/hooks/useAchievements";
 import { useCompanion } from "@/hooks/useCompanion";
 import {
@@ -23,9 +26,12 @@ import { LivingNarrativeChoiceCard } from "./LivingNarrativeChoiceCard";
 interface PostcardFullscreenProps {
   postcard: CompanionPostcard;
   onClose: () => void;
+  collection?: CompanionPostcard[];
 }
 
-export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProps) => {
+export const PostcardFullscreen = ({ postcard, onClose, collection = [postcard] }: PostcardFullscreenProps) => {
+  const reading=useStoryReading(postcard.companion_id,postcard.user_id);
+  const recap=previousReadPostcard(postcard,collection,new Set(reading.data.filter(r=>r.source_type==='postcard' && r.finished_at).map(r=>r.source_id)));
   const hasNarrativeContent = !!(postcard.chapter_title || postcard.story_content || postcard.clue_text || postcard.prophecy_line);
   const isFinale = postcard.is_finale;
   const { checkFullStorylineAchievement, checkStoryChapterAchievement } = useAchievements();
@@ -46,9 +52,6 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
     [companionName, postcard],
   );
   
-  // Fetch epic data for finale info
-  const { epic } = useNarrativeEpic(isFinale ? postcard.epic_id || undefined : undefined);
-  const storySeed = epic?.story_seed;
 
   useEffect(() => {
     if (!hasNarrativeContent) return;
@@ -263,7 +266,7 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
                     <div className="absolute top-4 right-4 px-3 py-1 rounded-full bg-black/60 backdrop-blur-sm flex items-center gap-1.5">
                       <Sparkles className="w-4 h-4 text-yellow-400" />
                       <span className="text-sm font-bold text-white">
-                        {postcard.milestone_percent}%
+                        {Math.round(postcard.milestone_percent)}%
                       </span>
                     </div>
 
@@ -284,7 +287,7 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <p className="font-serif text-lg font-semibold">A note from {companionName}</p>
+                        <p className="font-serif text-lg font-semibold">A memory with {companionName}</p>
                         <p className="text-xs uppercase tracking-[0.2em] text-slate-500 mt-1">
                           {postcard.location_name}
                         </p>
@@ -294,7 +297,7 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
                       </div>
                     </div>
                     <p className="font-serif italic leading-relaxed mt-5 flex-1 line-clamp-5">
-                      “{postcard.caption || postcard.story_content || `I’ll remember how the light looked at ${postcard.location_name}.`}”
+                      “{postcard.caption || postcard.story_content || `A moment remembered at ${postcard.location_name}.`}”
                     </p>
                     <div className="border-t border-slate-400/60 pt-3 flex justify-between text-xs text-slate-500">
                       <span>Chapter {postcard.chapter_number ?? "—"}</span>
@@ -308,7 +311,7 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
             <div className="mt-2 flex items-center justify-between gap-3">
               <p className="text-xs text-white/45">
                 {showBack
-                  ? "The back keeps your companion’s note."
+                  ? "The back keeps a moment from this chapter."
                   : `${discoveries.length} discover${discoveries.length === 1 ? "y" : "ies"} hidden in this memory.`}
               </p>
               <Button
@@ -373,18 +376,11 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
                 animate={{ y: 0, opacity: 1 }}
                 transition={shouldReduceMotion ? { duration: 0 } : { delay: 0.3 }}
               >
-                <Card className="mt-4 p-4 bg-white/5 border-white/10">
-                  <div className="flex items-center gap-2 mb-3">
-                    <BookOpen className="w-4 h-4 text-primary" />
-                    <span className="text-sm font-medium text-white">Story</span>
-                  </div>
-                  <p className="text-sm text-white/80 leading-relaxed whitespace-pre-wrap">
-                    {postcard.story_content}
-                  </p>
-                </Card>
+                <StoryReader sourceType="postcard" sourceId={postcard.id} companionId={postcard.companion_id} userId={postcard.user_id} title={postcard.chapter_title || postcard.location_name} text={postcard.story_content} metadata={postcard.story_metadata} recap={recap}/>
               </motion.div>
             )}
 
+            <details className="mt-4 rounded-xl border border-white/10 p-4"><summary className="min-h-11 cursor-pointer py-2 text-white/85">Explore this chapter · clues & characters</summary>
             {/* Mystery Clue */}
             {postcard.clue_text && (
               <motion.div
@@ -449,91 +445,8 @@ export const PostcardFullscreen = ({ postcard, onClose }: PostcardFullscreenProp
               </motion.div>
             )}
 
-            {/* === FINALE SPECIAL SECTIONS === */}
-            {isFinale && (
-              <>
-                {/* Boss Victory Section */}
-                {storySeed?.finale_architecture?.boss_name && (
-                  <motion.div
-                    initial={shouldReduceMotion ? false : { y: 20, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={shouldReduceMotion ? { duration: 0 } : { delay: 0.7 }}
-                  >
-                    <Card className="mt-4 p-5 bg-gradient-to-br from-red-500/20 to-orange-500/20 border-red-500/40">
-                      <div className="flex items-center gap-2 mb-3">
-                        <Trophy className="w-5 h-5 text-yellow-400" />
-                        <span className="text-base font-bold text-yellow-300">Victory!</span>
-                      </div>
-                      <p className="text-lg font-semibold text-white mb-2">
-                        {storySeed.finale_architecture.boss_name} Defeated
-                      </p>
-                      {storySeed.finale_architecture.boss_lore && (
-                        <p className="text-sm text-white/70 italic">
-                          {storySeed.finale_architecture.boss_lore}
-                        </p>
-                      )}
-                    </Card>
-                  </motion.div>
-                )}
-
-                {/* Final Wisdom Section */}
-                {storySeed?.finale_architecture?.the_resolution && (
-                  <motion.div
-                    initial={shouldReduceMotion ? false : { y: 20, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={shouldReduceMotion ? { duration: 0 } : { delay: 0.8 }}
-                  >
-                    <Card className="mt-4 p-5 bg-gradient-to-br from-purple-500/20 to-indigo-500/20 border-purple-500/40">
-                      <div className="flex items-center gap-2 mb-3">
-                        <Star className="w-5 h-5 text-purple-400" />
-                        <span className="text-base font-bold text-purple-300">Final Wisdom</span>
-                      </div>
-                      <p className="text-sm text-white/90 leading-relaxed">
-                        {storySeed.finale_architecture.the_resolution}
-                      </p>
-                      {storySeed.mentor_arc?.mentor_name && (
-                        <p className="text-xs text-purple-300/70 mt-3 text-right">
-                          — {storySeed.mentor_arc.mentor_name}
-                        </p>
-                      )}
-                    </Card>
-                  </motion.div>
-                )}
-
-                {/* New Beginning Teaser */}
-                {storySeed?.finale_architecture?.the_new_beginning && (
-                  <motion.div
-                    initial={shouldReduceMotion ? false : { y: 20, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    transition={shouldReduceMotion ? { duration: 0 } : { delay: 0.9 }}
-                  >
-                    <Card className="mt-4 p-4 bg-gradient-to-br from-emerald-500/20 to-teal-500/20 border-emerald-500/40">
-                      <div className="flex items-center gap-2 mb-2">
-                        <Sparkles className="w-4 h-4 text-emerald-400" />
-                        <span className="text-sm font-medium text-emerald-300">A New Beginning</span>
-                      </div>
-                      <p className="text-sm text-white/80 italic">
-                        {storySeed.finale_architecture.the_new_beginning}
-                      </p>
-                    </Card>
-                  </motion.div>
-                )}
-
-                {/* Journey Complete Banner */}
-                <motion.div
-                  initial={shouldReduceMotion ? false : { y: 20, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  transition={shouldReduceMotion ? { duration: 0 } : { delay: 1.0 }}
-                  className="mt-6 text-center"
-                >
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-yellow-500/20 border border-yellow-500/40">
-                    <Crown className="w-4 h-4 text-yellow-400" />
-                    <span className="text-sm font-bold text-yellow-300">Journey Complete</span>
-                    <Crown className="w-4 h-4 text-yellow-400" />
-                  </div>
-                </motion.div>
-              </>
-            )}
+            </details>
+            {isFinale && postcard.epic_id && <StoryEpilogue epicId={postcard.epic_id} userId={postcard.user_id} postcards={collection.filter(p=>p.epic_id===postcard.epic_id && p.companion_id===postcard.companion_id)}/>}
 
             {/* Caption (legacy support) */}
             {postcard.caption && !hasNarrativeContent && (

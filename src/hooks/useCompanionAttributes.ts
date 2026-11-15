@@ -291,6 +291,7 @@ export const useCompanionAttributes = () => {
     },
     onSuccess: (data, variables) => {
       if (data.awardedAmount > 0) {
+        queryClient.invalidateQueries({ queryKey: ["companion-growth"] });
         queryClient.invalidateQueries({ queryKey: ["companion"] });
         if (variables.companionId) {
           void syncDerivedAttributeAchievements(variables.companionId).catch((error) => {

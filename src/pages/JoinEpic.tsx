@@ -1,3 +1,5 @@
+import { JointCampaignJoin } from "@/features/joint-campaigns/JointCampaignJoin";
+import { parseJointInvite } from "@/features/joint-campaigns/api";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -10,7 +12,7 @@ import { toast } from "@/components/ui/sonner";
 import { Target, Calendar, Zap, Users, Loader2, ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
 
-const JoinEpic = () => {
+const LegacyJoinEpic = () => {
   const { code } = useParams<{ code: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -161,7 +163,7 @@ const JoinEpic = () => {
               <Users className="w-4 h-4 mr-2" />
               Community Epic
             </Badge>
-            <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-primary to-purple-500 bg-clip-text text-transparent">
+            <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-primary to-primary bg-clip-text text-transparent">
               Join the Quest
             </h1>
             <p className="text-muted-foreground">
@@ -190,7 +192,7 @@ const JoinEpic = () => {
               </div>
               
               <div className="bg-background/50 rounded-lg p-4 text-center">
-                <Users className="w-5 h-5 text-purple-500 mx-auto mb-2" />
+                <Users className="w-5 h-5 text-primary mx-auto mb-2" />
                 <div className="text-2xl font-bold mb-1">{memberCount}</div>
                 <div className="text-xs text-muted-foreground">Members</div>
               </div>
@@ -228,7 +230,7 @@ const JoinEpic = () => {
             <Button
               onClick={() => joinEpic.mutate()}
               disabled={joinEpic.isPending}
-              className="w-full h-14 text-lg bg-gradient-to-r from-primary to-purple-600 hover:from-primary/90 hover:to-purple-600/90"
+              className="w-full h-14 text-lg bg-gradient-to-r from-primary to-primary hover:from-primary/90 hover:to-primary/90"
             >
               {joinEpic.isPending ? (
                 <>
@@ -256,4 +258,8 @@ const JoinEpic = () => {
   );
 };
 
-export default JoinEpic;
+export default function JoinEpic() {
+  const { code } = useParams<{ code: string }>();
+  const jointCode = parseJointInvite(code ?? "");
+  return jointCode ? <JointCampaignJoin code={jointCode} /> : <LegacyJoinEpic />;
+}

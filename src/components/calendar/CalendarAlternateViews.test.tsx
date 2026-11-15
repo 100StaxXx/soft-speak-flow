@@ -6,6 +6,16 @@ vi.mock("./ExternalEventDetails", () => ({ ExternalEventDetails: ({ event }: { e
 const task = (id: string, time: string | null, date = "2026-09-30"): CalendarDisplayTask => ({ id, task_text: id, task_date: date, scheduled_time: time, estimated_duration: 60, completed: false, xp_reward: 10, difficulty: "easy", is_main_quest: false });
 const props = (tasks: CalendarDisplayTask[] = []) => ({ selectedDate: new Date("2026-09-30T12:00:00"), tasks, externalEvents: [], onDateSelect: vi.fn(), onOpenDay: vi.fn(), onTaskClick: vi.fn(), onAdd: vi.fn() });
 describe("Calendar alternate views", () => {
+  it("keeps consecutive short quests full-width without a false time conflict", () => {
+    const handlers = props([{ ...task("Stretch", "07:30"), estimated_duration: 15 }, task("Run", "07:45")]);
+    render(<CalendarAlternateViews view="three-day" {...handlers} />);
+    const first = screen.getByTestId("three-day-event-Stretch");
+    const next = screen.getByTestId("three-day-event-Run");
+    expect(first.style.width).toBe("100%");
+    expect(next.style.left).toBe("0%");
+    expect(parseFloat(first.style.top) + parseFloat(first.style.height)).toBeLessThanOrEqual(parseFloat(next.style.top));
+    expect(screen.queryByRole("img", { name: /Overlaps/ })).not.toBeInTheDocument();
+  });
   it("hold-drags a quest by one grid hour without opening its summary on release", () => {
     vi.useFakeTimers();
     try {
@@ -53,6 +63,7 @@ describe("Calendar alternate views", () => {
     render(<CalendarAlternateViews view="three-day" {...handlers} />);
     expect(screen.getByTestId("three-day-event-first").style.width).toBe("50%");
     expect(screen.getByTestId("three-day-event-second").style.left).toBe("50%");
+    expect(screen.getAllByRole("img", { name: "Overlaps 1 scheduled item" })).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Open second" }));
     expect(handlers.onTaskClick).toHaveBeenCalledWith(handlers.tasks[1]);
   });

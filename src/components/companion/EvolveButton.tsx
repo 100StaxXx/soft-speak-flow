@@ -1,4 +1,5 @@
-import { memo, useEffect, useState } from "react";
+import { COMPANION_EVOLUTION_WAIT_MESSAGE } from "@/lib/companionPreparationCopy";
+import { memo } from "react";
 import { useEvolution } from "@/contexts/EvolutionContext";
 
 interface EvolveButtonProps {
@@ -10,34 +11,17 @@ interface EvolveButtonProps {
   durationLabel?: string;
 }
 
-const LONG_RUNNING_MESSAGE_DELAY_MS = 75_000;
-
 export const EvolveButton = memo(({
   onEvolve,
   isEvolving,
   revealReady = false,
   actionLabel = "EVOLVE",
   loadingLabel = "EVOLVING...",
-  durationLabel = "This can take a few minutes",
+  durationLabel = COMPANION_EVOLUTION_WAIT_MESSAGE,
 }: EvolveButtonProps) => {
   const { isEvolvingLoading } = useEvolution();
   // A persisted playable reveal takes precedence over late job/loading updates.
   const isProcessing = !revealReady && (isEvolving || isEvolvingLoading);
-  const [showLongRunningMessage, setShowLongRunningMessage] = useState(false);
-
-  useEffect(() => {
-    if (!isProcessing) {
-      setShowLongRunningMessage(false);
-      return;
-    }
-
-    setShowLongRunningMessage(false);
-    const timeoutId = window.setTimeout(() => {
-      setShowLongRunningMessage(true);
-    }, LONG_RUNNING_MESSAGE_DELAY_MS);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [isProcessing]);
 
   const handleClick = () => {
     if (!isProcessing) onEvolve();
@@ -58,9 +42,7 @@ export const EvolveButton = memo(({
       </button>
       {isProcessing && (
         <p role="status" className="mt-2 text-center text-xs leading-relaxed text-muted-foreground">
-          {showLongRunningMessage
-            ? "Still preparing your video. You can leave and come back."
-            : durationLabel}
+          {durationLabel}
         </p>
       )}
     </div>

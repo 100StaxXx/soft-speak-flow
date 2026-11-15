@@ -27,6 +27,7 @@ import {
 } from "@/utils/plannerLocalStore";
 
 interface LocalHabitRow {
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
   id: string;
   user_id: string;
   title: string;
@@ -89,6 +90,7 @@ async function withHabitSurfacingWriteLock<T>(
 }
 
 export interface SurfacedHabit {
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
   id: string;
   habit_id: string;
   habit_name: string;
@@ -178,6 +180,7 @@ async function buildSurfacedHabits(userId: string, taskDate: string): Promise<Su
       return {
         id: habit.id,
         habit_id: habit.id,
+        ritual_settings: habit.ritual_settings,
         habit_name: habit.title,
         habit_description: habit.description ?? null,
         difficulty: habit.difficulty ?? null,
@@ -643,6 +646,7 @@ export function useHabitSurfacing(selectedDate?: Date) {
     isLoading: query.isLoading,
     error: query.error,
     surfaceHabit: surfaceHabitMutation.mutate,
+    surfaceHabitAsync: surfaceHabitMutation.mutateAsync,
     surfaceAllEpicHabits: surfaceAllHabitsMutation.mutate,
     surfaceAllHabits: surfaceAllHabitsMutation.mutate,
     unsurfacedEpicHabitsCount: unsurfacedCount,

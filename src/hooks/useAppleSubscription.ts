@@ -14,6 +14,7 @@ import { parseFunctionInvokeError, type ParsedFunctionInvokeError } from "@/util
 import { getYearlyOfferDisplay, getYearlyOfferTier } from "@/utils/appleOfferPricing";
 import { resolvePlanFromProductId } from "@/utils/appleIAP";
 import type { StoreKitTransaction } from "@/types/subscription";
+import type { AccessState } from "@/types/access";
 import {
   buildLocalSubscriptionAccessState,
   clearLocalSubscriptionAccess,
@@ -26,6 +27,8 @@ const APPLE_BINDING_CONFLICT_CODE = "APPLE_BINDING_CONFLICT";
 const APPLE_BINDING_MISSING_CODE = "APPLE_BINDING_MISSING";
 const APPLE_MISSING_EXPIRATION_ERROR =
   "This Apple transaction is missing its subscription expiration date.";
+const ACTIVATION_RECOVERY_MESSAGE =
+  "Apple completed checkout, but your subscription still needs to be confirmed. Use Restore Purchases to retry; you do not need to buy again.";
 export const APP_STORE_SUBSCRIPTION_ALREADY_LINKED_TITLE = "Subscription already linked";
 export const APP_STORE_SUBSCRIPTION_ALREADY_LINKED_MESSAGE =
   "This App Store subscription is already linked to another Cosmiq account. Sign in to that account, or contact support if this is your purchase.";
@@ -81,10 +84,6 @@ class SubscriptionVerificationError extends Error {
 function isAppleBindingConflict(error: unknown): boolean {
   if (!(error instanceof SubscriptionVerificationError)) return false;
   return error.parsed?.code === APPLE_BINDING_CONFLICT_CODE;
-}
-
-function canTrustSandboxBindingConflict(error: unknown, transaction: StoreKitTransaction): boolean {
-  return Boolean(transaction.isSandbox && isAppleBindingConflict(error));
 }
 
 function getActivationErrorToast(error: unknown): { title: string; description: string } {
@@ -150,10 +149,37 @@ export function useAppleSubscription() {
   const [loading, setLoading] = useState(false);
   const [manageLoading, setManageLoading] = useState(false);
   const [productError, setProductError] = useState<string | null>(null);
-  const [offerCodePurchaseReady, setOfferCodePurchaseReady] = useState(false);
   const [recoveringExistingSubscription, setRecoveringExistingSubscription] = useState(false);
+  const [activationRecoveryPending, setActivationRecoveryPending] = useState(false);
   const deferredVerificationTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const { accessState } = useAccessState();
+  // A generation, not just a user ID, also rejects a late A → B → A result.
+  const accountScopeRef = useRef({ userId: user?.id ?? null, active: true });
+  if (accountScopeRef.current.userId !== (user?.id ?? null)) {
+    accountScopeRef.current = { userId: user?.id ?? null, active: true };
+  }
+  const accountScope = accountScopeRef.current;
+  const isCurrentAccount = useCallback(
+    () => Boolean(accountScope.userId) && accountScope.active && accountScopeRef.current === accountScope,
+    [accountScope],
+  );
+  const assertCurrentAccount = useCallback(() => {
+    if (!isCurrentAccount()) throw new Error("Subscription account changed during activation.");
+  }, [isCurrentAccount]);
+  const { accessState, isLoading: accessLoading, error: accessError } = useAccessState();
+  const hasLifetimeAccess = !accessLoading && !accessError && accessState.has_access &&
+    accessState.access_source === "manual" && !accessState.subscription_end && !accessState.verification_pending;
+  const lifetimeAccessRef = useRef({ accountScope, active: hasLifetimeAccess });
+  lifetimeAccessRef.current = { accountScope, active: hasLifetimeAccess };
+  const hasCurrentLifetimeAccess = useCallback(() => isCurrentAccount() &&
+    lifetimeAccessRef.current.accountScope === accountScope && lifetimeAccessRef.current.active,
+  [accountScope, isCurrentAccount]);
+  useEffect(() => {
+    if (!hasLifetimeAccess) return;
+    deferredVerificationTimersRef.current.forEach(clearTimeout);
+    deferredVerificationTimersRef.current = [];
+    setActivationRecoveryPending(false);
+    setProductError(null);
+  }, [hasLifetimeAccess]);
   const hasOfferCode = appliedReferralCodeState.is_apple_offer_eligible;
   const hasAppliedReferralCode = Boolean(appliedReferralCodeState.code);
   const appliedReferralCode = appliedReferralCodeState.code;
@@ -163,17 +189,11 @@ export function useAppleSubscription() {
     )
     : null;
 
-  useEffect(() => {
-    if (!hasOfferCode) {
-      setOfferCodePurchaseReady(false);
-    }
-  }, [hasOfferCode]);
-
   const hasLoadedProducts = products.length > 0;
   const effectiveProductError = productError ?? productsError;
 
   const invalidateSubscriptionState = useCallback(async () => {
-    if (!user?.id) return;
+    if (!user?.id || !isCurrentAccount()) return;
 
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.access.detail(user.id) }),
@@ -182,14 +202,16 @@ export function useAppleSubscription() {
       queryClient.invalidateQueries({ queryKey: ["subscription"] }),
       queryClient.invalidateQueries({ queryKey: ["referral-stats", user.id] }),
       queryClient.invalidateQueries({ queryKey: ["applied-referral-code-state", user.id] }),
+      queryClient.invalidateQueries({ queryKey: ["companion-video-preparation", user.id] }),
     ]);
-  }, [queryClient, user?.id]);
+  }, [isCurrentAccount, queryClient, user?.id]);
 
   const verifyStoreKitTransaction = useCallback(async (
     transaction: StoreKitTransaction,
     surface: string,
     plan: "monthly" | "yearly",
   ) => {
+    assertCurrentAccount();
     const transactionId = transaction.transactionId?.trim();
     if (!transactionId) {
       throw new Error("Apple returned a purchase without a transaction identifier. Restore purchases and try again.");
@@ -206,9 +228,12 @@ export function useAppleSubscription() {
     const { data, error } = await supabase.functions.invoke("verify-apple-receipt", {
       body: { transactionId },
     });
+    assertCurrentAccount();
+    if (hasCurrentLifetimeAccess()) return;
 
     if (error) {
       const parsed = await parseFunctionInvokeError(error);
+      assertCurrentAccount();
       const message = parsed.backendMessage ?? parsed.message ?? getErrorMessage(error);
       trackPaywallEvent("purchase_verification_failed", {
         surface,
@@ -223,7 +248,7 @@ export function useAppleSubscription() {
       throw new SubscriptionVerificationError(message, parsed);
     }
 
-    const verification = data as { success?: boolean; error?: string; code?: string } | null;
+    const verification = data as { success?: boolean; error?: string; code?: string; subscription?: AccessState } | null;
     if (verification?.error) {
       const verificationError = verificationPayloadToError(verification);
       trackPaywallEvent("purchase_verification_failed", {
@@ -238,7 +263,19 @@ export function useAppleSubscription() {
       throw verificationError;
     }
 
+    if (verification?.success !== true || verification.subscription?.has_access !== true) {
+      throw new SubscriptionVerificationError(
+        "An active subscription could not be confirmed. Use Restore Purchases to check your Apple purchase again.",
+      );
+    }
+
     await invalidateSubscriptionState();
+    assertCurrentAccount();
+    if (hasCurrentLifetimeAccess()) return;
+    if (user?.id) {
+      queryClient.setQueryData(queryKeys.access.detail(user.id), verification.subscription);
+      rememberLocalSubscriptionAccess(user.id, verification.subscription, transaction);
+    }
     trackPaywallEvent("purchase_verification_completed", {
       surface,
       plan,
@@ -246,13 +283,14 @@ export function useAppleSubscription() {
       transactionId,
       hasOfferCode,
     });
-  }, [hasOfferCode, invalidateSubscriptionState]);
+  }, [assertCurrentAccount, hasCurrentLifetimeAccess, hasOfferCode, invalidateSubscriptionState, queryClient, user?.id]);
 
   const grantLocalSubscriptionAccess = useCallback((
     transaction: StoreKitTransaction,
     plan: "monthly" | "yearly",
   ) => {
-    if (!user?.id) return false;
+    if (!user?.id || !isCurrentAccount()) return false;
+    if (hasCurrentLifetimeAccess()) return false;
 
     const accessState = buildLocalSubscriptionAccessState(transaction, user.id, plan, {
       trustCurrentSession: true,
@@ -263,46 +301,59 @@ export function useAppleSubscription() {
     queryClient.setQueryData(queryKeys.access.detail(user.id), accessState);
     rememberLocalSubscriptionAccess(user.id, accessState, transaction);
     return true;
-  }, [queryClient, user?.id]);
+  }, [hasCurrentLifetimeAccess, isCurrentAccount, queryClient, user?.id]);
 
   const rejectLocalSubscriptionAccess = useCallback(async (
     transaction: StoreKitTransaction,
   ) => {
-    if (!user?.id) return;
+    if (!user?.id || !isCurrentAccount() || hasCurrentLifetimeAccess()) return;
 
     clearLocalSubscriptionAccess(user.id);
     rememberRejectedLocalSubscriptionTransaction(user.id, transaction);
     queryClient.setQueryData(queryKeys.access.detail(user.id), INACTIVE_ACCESS_STATE);
     await invalidateSubscriptionState();
-  }, [invalidateSubscriptionState, queryClient, user?.id]);
+  }, [hasCurrentLifetimeAccess, invalidateSubscriptionState, isCurrentAccount, queryClient, user?.id]);
 
   const clearDeferredVerificationTimers = useCallback(() => {
     deferredVerificationTimersRef.current.forEach((timer) => clearTimeout(timer));
     deferredVerificationTimersRef.current = [];
   }, []);
 
-  useEffect(() => clearDeferredVerificationTimers, [clearDeferredVerificationTimers]);
+  useEffect(() => {
+    accountScope.active = true;
+    clearDeferredVerificationTimers();
+    setLoading(false);
+    setManageLoading(false);
+    setRecoveringExistingSubscription(false);
+    setActivationRecoveryPending(false);
+    setProductError(null);
+    return () => {
+      accountScope.active = false;
+      clearDeferredVerificationTimers();
+    };
+  }, [accountScope, clearDeferredVerificationTimers]);
 
   const scheduleDeferredVerificationRetry = useCallback((
     transaction: StoreKitTransaction,
     surface: string,
     plan: "monthly" | "yearly",
   ) => {
+    if (!isCurrentAccount()) return;
     clearDeferredVerificationTimers();
 
     DEFERRED_VERIFICATION_RETRY_DELAYS_MS.forEach((delayMs) => {
       const timer = setTimeout(() => {
         void (async () => {
           try {
+            if (!isCurrentAccount()) return;
             await verifyStoreKitTransaction(transaction, `${surface}_deferred_retry`, plan);
-            grantLocalSubscriptionAccess(transaction, plan);
+            if (!isCurrentAccount()) return;
+            setProductError(null);
+            setActivationRecoveryPending(false);
             clearDeferredVerificationTimers();
           } catch (error) {
+            if (!isCurrentAccount()) return;
             if (isAppleBindingConflict(error)) {
-              if (transaction.isSandbox) {
-                clearDeferredVerificationTimers();
-                return;
-              }
               await rejectLocalSubscriptionAccess(transaction);
             }
             if (!canDeferServerVerification(error)) {
@@ -316,44 +367,8 @@ export function useAppleSubscription() {
     });
   }, [
     clearDeferredVerificationTimers,
-    grantLocalSubscriptionAccess,
+    isCurrentAccount,
     rejectLocalSubscriptionAccess,
-    verifyStoreKitTransaction,
-  ]);
-
-  const verifySandboxRecoveryInBackground = useCallback((
-    transaction: StoreKitTransaction,
-    surface: string,
-    plan: "monthly" | "yearly",
-  ) => {
-    void (async () => {
-      try {
-        await verifyStoreKitTransaction(transaction, `${surface}_sandbox_existing_subscription`, plan);
-        grantLocalSubscriptionAccess(transaction, plan);
-        clearDeferredVerificationTimers();
-      } catch (error) {
-        if (canTrustSandboxBindingConflict(error, transaction)) {
-          return;
-        }
-
-        if (canDeferServerVerification(error)) {
-          scheduleDeferredVerificationRetry(transaction, surface, plan);
-          return;
-        }
-
-        console.warn("[Subscriptions] Sandbox existing subscription verification failed", {
-          surface,
-          plan,
-          productId: transaction.productId,
-          transactionId: transaction.transactionId,
-          message: getErrorMessage(error),
-        });
-      }
-    })();
-  }, [
-    clearDeferredVerificationTimers,
-    grantLocalSubscriptionAccess,
-    scheduleDeferredVerificationRetry,
     verifyStoreKitTransaction,
   ]);
 
@@ -362,9 +377,14 @@ export function useAppleSubscription() {
     surface: string,
     plan: "monthly" | "yearly",
   ) => {
+    if (!isCurrentAccount()) return false;
+    if (hasCurrentLifetimeAccess()) return true;
+    setActivationRecoveryPending(true);
     try {
       await verifyStoreKitTransaction(transaction, surface, plan);
-      grantLocalSubscriptionAccess(transaction, plan);
+      if (!isCurrentAccount()) return false;
+      setProductError(null);
+      setActivationRecoveryPending(false);
       console.info("[Subscriptions] Purchase verified and local subscription access granted", {
         surface,
         plan,
@@ -373,33 +393,11 @@ export function useAppleSubscription() {
       });
       return true;
     } catch (error) {
-      if (canTrustSandboxBindingConflict(error, transaction) && grantLocalSubscriptionAccess(transaction, plan)) {
-        const parsed = error instanceof SubscriptionVerificationError ? error.parsed : undefined;
-        console.info("[Subscriptions] Sandbox binding conflict deferred; local subscription access granted", {
-          surface,
-          plan,
-          productId: transaction.productId,
-          transactionId: transaction.transactionId,
-          code: parsed?.code,
-          status: parsed?.status,
-          message: getErrorMessage(error),
-        });
-        trackPaywallEvent("purchase_verification_deferred", {
-          surface,
-          plan,
-          productId: transaction.productId,
-          hasOfferCode,
-          code: parsed?.code,
-          status: parsed?.status,
-          message: getErrorMessage(error),
-        });
-        setProductError(null);
-        return true;
-      }
-
+      if (!isCurrentAccount()) return false;
       if (isAppleBindingConflict(error)) {
         clearDeferredVerificationTimers();
         await rejectLocalSubscriptionAccess(transaction);
+        if (!isCurrentAccount()) return false;
       }
 
       if (canDeferServerVerification(error) && grantLocalSubscriptionAccess(transaction, plan)) {
@@ -422,9 +420,11 @@ export function useAppleSubscription() {
           status: parsed?.status,
           message: getErrorMessage(error),
         });
-        setProductError(null);
+        const message = "Apple confirmed your purchase. Your subscription is still syncing with Cosmiq. Please use Restore Purchases to retry; you do not need to buy again.";
+        setProductError(message);
+        toast({ title: "Finishing subscription activation", description: message });
         scheduleDeferredVerificationRetry(transaction, surface, plan);
-        return true;
+        return false;
       }
 
       const activationToast = getActivationErrorToast(error);
@@ -448,6 +448,8 @@ export function useAppleSubscription() {
     }
   }, [
     grantLocalSubscriptionAccess,
+    hasCurrentLifetimeAccess,
+    isCurrentAccount,
     hasOfferCode,
     clearDeferredVerificationTimers,
     rejectLocalSubscriptionAccess,
@@ -458,51 +460,28 @@ export function useAppleSubscription() {
 
   const recoverExistingSubscription = useCallback(async (
     surface: string,
-    options: { showSuccessToast?: boolean } = {},
+    options: { showSuccessToast?: boolean; refreshEntitlement?: boolean } = {},
   ): Promise<ExistingSubscriptionRecoveryResult> => {
-    if (!user?.id) return "not_found";
+    if (hasCurrentLifetimeAccess()) return "verified";
+    if (!user?.id || !isCurrentAccount()) return "not_found";
 
     setRecoveringExistingSubscription(true);
     try {
-      if (currentEntitlement?.isSandbox) {
-        const currentPlan = resolvePlanFromProductId(currentEntitlement.productId) ?? storeKitPlan;
-        if (currentPlan && grantLocalSubscriptionAccess(currentEntitlement, currentPlan)) {
-          setProductError(null);
-          verifySandboxRecoveryInBackground(currentEntitlement, surface, currentPlan);
-          if (options.showSuccessToast !== false) {
-            toast({
-              title: "Cosmiq unlocked",
-              description: "Your existing TestFlight subscription is active on this account.",
-            });
-          }
-          return "verified";
-        }
-      }
-
-      const recoveredTransaction = await recoverPurchases();
+      const recoveredTransaction = options.refreshEntitlement
+        ? await recoverPurchases()
+        : currentEntitlement ?? await recoverPurchases();
+      if (!isCurrentAccount()) return "verification_failed";
       if (!recoveredTransaction) return "not_found";
 
       const plan = resolvePlanFromProductId(recoveredTransaction.productId);
       if (!plan) return "not_found";
-
-      if (recoveredTransaction.isSandbox && grantLocalSubscriptionAccess(recoveredTransaction, plan)) {
-        setProductError(null);
-        verifySandboxRecoveryInBackground(recoveredTransaction, surface, plan);
-        if (options.showSuccessToast !== false) {
-          toast({
-            title: "Cosmiq unlocked",
-            description: "Your existing TestFlight subscription is active on this account.",
-          });
-        }
-        return "verified";
-      }
 
       const verified = await verifyCompletedTransaction(
         recoveredTransaction,
         `${surface}_existing_subscription_recovery`,
         plan,
       );
-      if (!verified) return "verification_failed";
+      if (!verified || !isCurrentAccount()) return "verification_failed";
 
       if (options.showSuccessToast !== false) {
         toast({
@@ -512,27 +491,27 @@ export function useAppleSubscription() {
       }
       return "verified";
     } finally {
-      setRecoveringExistingSubscription(false);
+      if (isCurrentAccount()) setRecoveringExistingSubscription(false);
     }
   }, [
+    hasCurrentLifetimeAccess,
     currentEntitlement,
-    grantLocalSubscriptionAccess,
+    isCurrentAccount,
     recoverPurchases,
-    storeKitPlan,
     toast,
     user?.id,
     verifyCompletedTransaction,
-    verifySandboxRecoveryInBackground,
   ]);
 
   const reloadProducts = useCallback(async () => {
     setProductError(null);
     const loadedProducts = await refreshProducts();
+    if (!isCurrentAccount()) return loadedProducts;
     if (!loadedProducts.length && isAvailable) {
       setProductError("No products are available. Please try again later.");
     }
     return loadedProducts;
-  }, [isAvailable, refreshProducts]);
+  }, [isAvailable, isCurrentAccount, refreshProducts]);
 
   const handlePurchase = useCallback(async (productId: string, surface: string = "paywall") => {
     if (!user?.id) {
@@ -543,28 +522,51 @@ export function useAppleSubscription() {
       });
       return false;
     }
+    if (!isCurrentAccount()) return false;
+    if (hasCurrentLifetimeAccess()) return true;
+    if (activationRecoveryPending) {
+      toast({ title: "Check your existing purchase", description: productError ?? ACTIVATION_RECOVERY_MESSAGE });
+      return false;
+    }
+
+    // An active/unknown Apple purchase needs recovery. A settled expired period
+    // on both sides must still be allowed to resubscribe, even if the SDK keeps
+    // its old transaction marked active during a Sandbox renewal gap.
+    const nativeExpiration = Date.parse(currentEntitlement?.expirationDate ?? "");
+    const backendExpiration = Date.parse(accessState.subscription_end ?? "");
+    const hasConfirmedExpiredPurchase = !accessLoading && !accessError &&
+      accessState.status === "expired" && !accessState.has_access && !accessState.subscribed &&
+      !accessState.verification_pending && !currentEntitlement?.pending &&
+      !currentEntitlement?.cancelled && !currentEntitlement?.revocationDate &&
+      Number.isFinite(nativeExpiration) && nativeExpiration <= Date.now() &&
+      Number.isFinite(backendExpiration) && backendExpiration <= Date.now();
+    if (currentEntitlement && !hasConfirmedExpiredPurchase) {
+      return (await recoverExistingSubscription(surface)) === "verified";
+    }
+    if (accessLoading || accessError) {
+      toast({
+        title: accessLoading ? "Checking your subscription" : "Subscription check unavailable",
+        description: accessLoading
+          ? "Please wait for your existing access to be checked before starting another purchase."
+          : "We couldn't confirm your subscription status. Try again or use Restore Purchases before starting another purchase.",
+      });
+      return false;
+    }
 
     if (
       accessState.has_access &&
       accessState.subscribed &&
       accessState.access_source === "subscription"
     ) {
+      if (accessState.verification_pending) {
+        toast({ title: "Finishing subscription activation", description: "Your Apple purchase is still syncing. Use Restore Purchases to retry; you do not need to buy again." });
+        return false;
+      }
       toast({
         title: "Subscription already active",
         description: "Cosmiq is already unlocked for this account.",
       });
       return true;
-    }
-
-    if (currentEntitlement?.isSandbox) {
-      const recovered = await recoverExistingSubscription(surface, { showSuccessToast: false });
-      if (recovered === "verified") {
-        toast({
-          title: "Existing TestFlight subscription restored",
-          description: "Cosmiq was unlocked from an existing sandbox/App Store entitlement, so no new trial purchase was needed.",
-        });
-        return true;
-      }
     }
 
     if (!isIAPAvailable()) {
@@ -592,7 +594,9 @@ export function useAppleSubscription() {
     setLoading(true);
     setProductError(null);
     try {
-      if (usesOfferCodeDiscount && !offerCodePurchaseReady) {
+      // Presenting or dismissing Apple’s redemption sheet is not proof of a discount.
+      // Keep every discounted attempt in redemption until Apple returns a purchase.
+      if (usesOfferCodeDiscount) {
         trackPaywallEvent("offer_code_redemption_started", {
           surface,
           plan,
@@ -601,6 +605,7 @@ export function useAppleSubscription() {
         });
 
         const redemption = await redeemOfferCode();
+        if (!isCurrentAccount()) return false;
 
         trackPaywallEvent("offer_code_redemption_completed", {
           surface,
@@ -613,20 +618,18 @@ export function useAppleSubscription() {
 
         if (redemption.entitlement) {
           const verified = await verifyCompletedTransaction(redemption.entitlement, surface, plan);
-          if (!verified) return false;
+          if (!verified || !isCurrentAccount()) return false;
 
           toast({
             title: "Cosmiq unlocked",
-            description: "Your discounted yearly access is now active.",
+            description: "Your App Store subscription is verified and active.",
           });
-          setOfferCodePurchaseReady(false);
           return true;
         }
 
-        setOfferCodePurchaseReady(true);
         toast({
           title: "Finish redeeming with Apple",
-          description: "Use the same code in Apple's redemption screen, then tap Subscribe Yearly to finish.",
+          description: "No purchase was confirmed. Redeem your code with Apple, or use Restore Purchases if you already completed it. Your next attempt will reopen redemption.",
         });
         return false;
       }
@@ -639,26 +642,25 @@ export function useAppleSubscription() {
       });
 
       const result = await purchase(purchaseProductId);
+      if (!isCurrentAccount()) return false;
 
       if (!result) {
         trackPaywallEvent("purchase_cancelled", { surface, plan, productId: purchaseProductId, hasOfferCode });
         return (await recoverExistingSubscription(surface)) === "verified";
       }
 
-      setOfferCodePurchaseReady(false);
       const verified = await verifyCompletedTransaction(result, surface, plan);
-      if (!verified) return false;
+      if (!verified || !isCurrentAccount()) return false;
 
       trackPaywallEvent("purchase_completed", { surface, plan, productId: purchaseProductId, hasOfferCode });
       toast({
         title: "Cosmiq unlocked",
-        description: usesOfferCodeDiscount
-          ? "Your creator-code yearly discount is active on your account."
-          : "Cosmiq is now active on your account.",
+        description: "Cosmiq is now active on your account.",
       });
       return true;
     } catch (error) {
-      if (usesOfferCodeDiscount && !offerCodePurchaseReady) {
+      if (!isCurrentAccount()) return false;
+      if (usesOfferCodeDiscount) {
         trackPaywallEvent("offer_code_redemption_failed", {
           surface,
           plan,
@@ -681,7 +683,9 @@ export function useAppleSubscription() {
           message: getErrorMessage(error),
         });
         const recovered = await recoverExistingSubscription(surface);
+        if (!isCurrentAccount()) return false;
         if (recovered === "verified") return true;
+        if (recovered === "verification_failed") return false;
       }
 
       const message = getErrorMessage(error);
@@ -694,16 +698,24 @@ export function useAppleSubscription() {
       });
       return false;
     } finally {
-      setLoading(false);
+      if (isCurrentAccount()) setLoading(false);
     }
   }, [
+    hasCurrentLifetimeAccess,
     accessState.has_access,
     accessState.access_source,
     accessState.subscribed,
+    accessState.verification_pending,
+    accessState.status,
+    accessState.subscription_end,
+    accessLoading,
+    accessError,
+    activationRecoveryPending,
     currentEntitlement,
     hasOfferCode,
-    offerCodePurchaseReady,
+    isCurrentAccount,
     purchase,
+    productError,
     recoverExistingSubscription,
     redeemOfferCode,
     toast,
@@ -712,6 +724,11 @@ export function useAppleSubscription() {
   ]);
 
   const handleRestore = useCallback(async (surface: string = "paywall") => {
+    if (hasCurrentLifetimeAccess()) {
+      toast({ title: "Lifetime access active", description: "Cosmiq is already unlocked for this account." });
+      return true;
+    }
+    if (!isCurrentAccount()) return false;
     if (!isIAPAvailable()) {
       toast({
         title: "Not Available",
@@ -725,12 +742,15 @@ export function useAppleSubscription() {
     try {
       trackPaywallEvent("restore_started", { surface });
       const entitlement = await restorePurchases();
+      if (!isCurrentAccount()) return false;
 
       if (entitlement) {
         const plan = entitlement.productId.includes("yearly") ? "yearly" : "monthly";
         const verified = await verifyCompletedTransaction(entitlement, surface, plan);
-        if (!verified) return false;
+        if (!verified || !isCurrentAccount()) return false;
       }
+      setActivationRecoveryPending(false);
+      setProductError(null);
 
       trackPaywallEvent("restore_completed", { surface });
       toast({
@@ -741,6 +761,7 @@ export function useAppleSubscription() {
       });
       return Boolean(entitlement);
     } catch (error) {
+      if (!isCurrentAccount()) return false;
       const message = getErrorMessage(error);
       trackPaywallEvent("restore_failed", { surface, message });
       toast({
@@ -750,11 +771,12 @@ export function useAppleSubscription() {
       });
       return false;
     } finally {
-      setLoading(false);
+      if (isCurrentAccount()) setLoading(false);
     }
-  }, [restorePurchases, toast, verifyCompletedTransaction]);
+  }, [hasCurrentLifetimeAccess, isCurrentAccount, restorePurchases, toast, verifyCompletedTransaction]);
 
   const handleManageSubscriptions = useCallback(async () => {
+    if (!isCurrentAccount()) return;
     if (!isIAPAvailable()) {
       toast({
         title: "Not Available",
@@ -768,17 +790,19 @@ export function useAppleSubscription() {
     try {
       await manageSubscriptions();
     } catch (error) {
+      if (!isCurrentAccount()) return;
       toast({
         title: "Unable to open subscription management",
         description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {
-      setManageLoading(false);
+      if (isCurrentAccount()) setManageLoading(false);
     }
-  }, [manageSubscriptions, toast]);
+  }, [isCurrentAccount, manageSubscriptions, toast]);
 
   const handlePresentRevenueCatPaywall = useCallback(async (surface: string = "revenuecat_paywall") => {
+    if (hasCurrentLifetimeAccess()) return true;
     if (!isIAPAvailable()) {
       toast({
         title: "Not Available",
@@ -796,18 +820,36 @@ export function useAppleSubscription() {
       });
       return false;
     }
+    if (!isCurrentAccount()) return false;
+    if (activationRecoveryPending) {
+      toast({ title: "Check your existing purchase", description: productError ?? ACTIVATION_RECOVERY_MESSAGE });
+      return false;
+    }
+    if (accessLoading || accessError) {
+      toast({ title: "Check your existing access", description: "Your subscription status is still unresolved. Try again or use Restore Purchases before opening checkout." });
+      return false;
+    }
 
     setLoading(true);
     setProductError(null);
     try {
       trackPaywallEvent("paywall_viewed", { surface, hasOfferCode });
       const purchasedOrRestored = await presentPaywallIfNeeded();
+      if (!isCurrentAccount()) return false;
       let paywallRecoveryResult: ExistingSubscriptionRecoveryResult = "not_found";
       if (purchasedOrRestored) {
+        setActivationRecoveryPending(true);
         try {
-          paywallRecoveryResult = await recoverExistingSubscription(surface, { showSuccessToast: false });
+          // The callback may still hold the pre-checkout transaction until React renders.
+          paywallRecoveryResult = await recoverExistingSubscription(surface, {
+            showSuccessToast: false,
+            refreshEntitlement: true,
+          });
         } catch (recoveryError) {
+          if (!isCurrentAccount()) return false;
           paywallRecoveryResult = "verification_failed";
+          setProductError(ACTIVATION_RECOVERY_MESSAGE);
+          toast({ title: "Finishing subscription activation", description: ACTIVATION_RECOVERY_MESSAGE });
           const message = getErrorMessage(recoveryError);
           console.warn("[Subscriptions] Hosted RevenueCat paywall purchase sync failed", {
             surface,
@@ -820,17 +862,24 @@ export function useAppleSubscription() {
           });
         }
       }
+      if (!isCurrentAccount()) return false;
+      if (purchasedOrRestored && paywallRecoveryResult === "not_found") {
+        setProductError(ACTIVATION_RECOVERY_MESSAGE);
+        toast({ title: "Finishing subscription activation", description: ACTIVATION_RECOVERY_MESSAGE });
+      }
       await invalidateSubscriptionState();
+      if (!isCurrentAccount()) return false;
 
-      if (purchasedOrRestored && paywallRecoveryResult !== "verification_failed") {
+      if (purchasedOrRestored && paywallRecoveryResult === "verified") {
         toast({
           title: "Cosmiq unlocked",
           description: "Cosmiq is now active on your account.",
         });
       }
 
-      return purchasedOrRestored;
+      return purchasedOrRestored && paywallRecoveryResult === "verified";
     } catch (error) {
+      if (!isCurrentAccount()) return false;
       const message = getErrorMessage(error);
       trackPaywallEvent("purchase_failed", { surface, hasOfferCode, message });
       setProductError(message);
@@ -841,18 +890,25 @@ export function useAppleSubscription() {
       });
       return false;
     } finally {
-      setLoading(false);
+      if (isCurrentAccount()) setLoading(false);
     }
   }, [
+    hasCurrentLifetimeAccess,
+    accessError,
+    accessLoading,
+    activationRecoveryPending,
     hasOfferCode,
     invalidateSubscriptionState,
+    isCurrentAccount,
     presentPaywallIfNeeded,
+    productError,
     recoverExistingSubscription,
     toast,
     user?.id,
   ]);
 
   const handlePresentCustomerCenter = useCallback(async () => {
+    if (!isCurrentAccount()) return;
     if (!isIAPAvailable()) {
       toast({
         title: "Not Available",
@@ -865,17 +921,19 @@ export function useAppleSubscription() {
     setManageLoading(true);
     try {
       await presentCustomerCenter();
+      if (!isCurrentAccount()) return;
       await invalidateSubscriptionState();
     } catch (error) {
+      if (!isCurrentAccount()) return;
       toast({
         title: "Unable to open Customer Center",
         description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {
-      setManageLoading(false);
+      if (isCurrentAccount()) setManageLoading(false);
     }
-  }, [invalidateSubscriptionState, presentCustomerCenter, toast]);
+  }, [invalidateSubscriptionState, isCurrentAccount, presentCustomerCenter, toast]);
 
   return {
     handlePurchase,
@@ -887,16 +945,16 @@ export function useAppleSubscription() {
     loading,
     manageLoading,
     recoveringExistingSubscription,
+    activationRecoveryPending: hasLifetimeAccess ? false : activationRecoveryPending,
     isAvailable,
     products,
     productsLoading,
-    productError: effectiveProductError,
+    productError: hasLifetimeAccess ? null : effectiveProductError,
     hasLoadedProducts,
     reloadProducts,
     hasOfferCode,
     activeYearlyOffer,
     hasAppliedReferralCode,
     appliedReferralCode,
-    offerCodePurchaseReady,
   };
 }

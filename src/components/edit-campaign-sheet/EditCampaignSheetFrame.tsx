@@ -36,6 +36,8 @@ type CampaignHabit = {
     custom_days?: number[] | null;
     custom_month_days?: number[] | null;
     category?: "mind" | "body" | "soul" | null;
+    reminder_enabled?: boolean | null;
+    reminder_minutes_before?: number | null;
   } | null;
 };
 
@@ -528,6 +530,8 @@ export function EditCampaignSheetFrame({
                             estimated_minutes: ritual.estimated_minutes ?? null,
                             preferred_time: ritual.preferred_time ?? null,
                             category: ritual.category ?? null,
+                            reminder_enabled: ritual.reminder_enabled,
+                            reminder_minutes_before: ritual.reminder_minutes_before,
                             custom_days: ritual.custom_days ?? null,
                             custom_month_days: ritual.custom_month_days ?? null,
                           });

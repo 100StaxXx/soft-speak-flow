@@ -69,6 +69,8 @@ vi.mock("./storage", () => ({
 }));
 
 let iosAudioManager: typeof import("./iosAudio").iosAudioManager;
+let safePlay: typeof import("./iosAudio").safePlay;
+let getSharedAudioContext: typeof import("./iosAudio").getSharedAudioContext;
 
 beforeAll(async () => {
   Object.defineProperty(document, "hidden", {
@@ -107,7 +109,7 @@ beforeAll(async () => {
     value: mocks.FakeAudio,
   });
 
-  ({ iosAudioManager } = await import("./iosAudio"));
+  ({ iosAudioManager, safePlay, getSharedAudioContext } = await import("./iosAudio"));
 });
 
 describe("iosAudio resume behavior", () => {
@@ -170,5 +172,39 @@ describe("iosAudio resume behavior", () => {
 
     expect(audio.playCalls).toBe(2);
     expect(audio.paused).toBe(false);
+  });
+});
+
+
+describe("safePlay with an interrupted iOS audio context", () => {
+  it("starts media immediately even when resuming the separate audio context never settles", async () => {
+    const context = getSharedAudioContext()!;
+    Object.defineProperty(context, "state", { configurable: true, writable: true, value: "suspended" });
+    const resume = vi.spyOn(context, "resume").mockReturnValue(new Promise<void>(() => {}));
+    const audio = new mocks.FakeAudio();
+    try {
+      const result = safePlay(audio as unknown as HTMLAudioElement);
+      expect(audio.playCalls).toBe(1);
+      await expect(result).resolves.toBe(true);
+    } finally {
+      resume.mockRestore();
+      Object.defineProperty(context, "state", { configurable: true, writable: true, value: "running" });
+    }
+  });
+
+  it("reports blocked media playback without waiting on audio-context recovery", async () => {
+    const context = getSharedAudioContext()!;
+    Object.defineProperty(context, "state", { configurable: true, writable: true, value: "suspended" });
+    const resume = vi.spyOn(context, "resume").mockReturnValue(new Promise<void>(() => {}));
+    const audio = new mocks.FakeAudio();
+    const play = vi.spyOn(audio, "play").mockRejectedValue(new DOMException("Blocked", "NotAllowedError"));
+    try {
+      const result = safePlay(audio as unknown as HTMLAudioElement);
+      expect(play).toHaveBeenCalledOnce();
+      await expect(result).resolves.toBe(false);
+    } finally {
+      resume.mockRestore();
+      Object.defineProperty(context, "state", { configurable: true, writable: true, value: "running" });
+    }
   });
 });

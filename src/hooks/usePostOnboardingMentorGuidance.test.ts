@@ -475,7 +475,8 @@ describe("guided tutorial first-value loop", () => {
     await waitFor(() => {
       expect(result.current.currentStep).toBe("hatch_companion");
       expect(result.current.stepRoute).toBe("/companion");
-      expect(result.current.dialogueText).toBe("Scroll down and tap 'Hatch.'");
+      expect(result.current.dialogueText).toBe("Let's get your companion ready.");
+      expect(result.current.dialogueSupportText).toContain("Choose your companion below");
       expect(result.current.activeTargetSelectors).toEqual([]);
       expect(result.current.activeTargetSelector).toBeNull();
       expect(mocks.state.awardCustomXP).not.toHaveBeenCalledWith(
@@ -504,7 +505,7 @@ describe("guided tutorial first-value loop", () => {
       expect(result.current.currentStep).toBe("hatch_companion");
       expect(result.current.dialogueText).toBe("Your Companion is hatching.");
       expect(result.current.dialogueSupportText).toBe(
-        "This can take a few minutes. You can come back when the reveal is ready.",
+        "Your little companion is getting ready to meet you. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.",
       );
       expect(result.current.dialogueActionLabel).toBe("Dismiss");
     });
@@ -585,7 +586,7 @@ describe("guided tutorial first-value loop", () => {
       expect(result.current.currentStep).toBe("hatch_companion");
       expect(result.current.dialogueText).toBe("Your Companion is hatching.");
       expect(result.current.dialogueSupportText).toBe(
-        "This can take a few minutes. You can come back when the reveal is ready.",
+        "Your little companion is getting ready to meet you. This may take 5-10 Earth minutes. Keep exploring. We’ll notify you when they’re ready.",
       );
       expect(result.current.dialogueActionLabel).toBe("Dismiss");
     });
@@ -856,7 +857,7 @@ describe("guided tutorial first-value loop", () => {
     });
   });
 
-  it("recovers current-flow bare completion to the final mentor closeout", async () => {
+  it("preserves completed tutorials during migration so checkout cannot reopen free preview", async () => {
     mocks.state.guidedTutorial = {
       ...createFreshTutorial(),
       completed: true,
@@ -871,10 +872,8 @@ describe("guided tutorial first-value loop", () => {
     });
 
     await waitFor(() => {
-      expect(result.current.isActive).toBe(true);
-      expect(result.current.currentStep).toBe("mentor_closeout");
-      expect(result.current.dialogueText).toBe("You're ready.");
-      expect(result.current.dialogueActionLabel).toBe("Start my journey");
+      expect(result.current.isActive).toBe(false);
+      expect(result.current.currentStep).toBeNull();
     });
 
     await waitFor(() => {
@@ -891,14 +890,13 @@ describe("guided tutorial first-value loop", () => {
             } | undefined
           )?.guided_tutorial;
           return (
-            guidedTutorial?.completed === false &&
-            guidedTutorial.completedAt === undefined &&
+            guidedTutorial?.completed === true &&
+            Boolean(guidedTutorial.completedAt) &&
             guidedTutorial.completedSteps?.includes("new_goal") &&
             guidedTutorial.completedSteps?.includes("hatch_companion") &&
-            !guidedTutorial.completedSteps?.includes("mentor_closeout") &&
-            guidedTutorial.milestonesCompleted?.includes("mentor_intro_hello") &&
+            guidedTutorial.completedSteps?.includes("mentor_closeout") &&
             guidedTutorial.milestonesCompleted?.includes("complete_companion_hatch") &&
-            !guidedTutorial.milestonesCompleted?.includes("mentor_closeout_message")
+            guidedTutorial.milestonesCompleted?.includes("mentor_closeout_message")
           );
         }),
       ).toBe(true);

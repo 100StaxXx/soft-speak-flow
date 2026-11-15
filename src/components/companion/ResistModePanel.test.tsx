@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   removeHabit: vi.fn(),
   isMacSession: vi.fn(),
   useResistMode: vi.fn(),
+  encounters: [] as { completed_at: null; trigger_source_id: string }[],
 }));
 
 vi.mock("framer-motion", async () => {
@@ -41,6 +42,7 @@ vi.mock("@/contexts/AstralEncounterContext", () => ({
   useAstralEncounterContext: () => ({
     checkEncounterTrigger: mocks.checkEncounterTrigger,
     isTriggeringEncounter: false,
+    encounters: mocks.encounters,
   }),
 }));
 
@@ -57,6 +59,7 @@ import { ResistModePanel } from "./ResistModePanel";
 describe("ResistModePanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.encounters = [];
     mocks.isMacSession.mockReturnValue(false);
     mocks.useResistMode.mockReturnValue({
       habits: [
@@ -92,6 +95,14 @@ describe("ResistModePanel", () => {
     });
   });
 
+  it("explains the short round and check-in and preserves a pending session's Resume action", async () => {
+    mocks.encounters = [{ completed_at: null, trigger_source_id: 'habit-1' }];
+    render(<ResistModePanel />);
+    expect(screen.getByText('Choose a habit, play a short round, then check in and return to your day.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /Resume/ }));
+    await waitFor(() => expect(mocks.checkEncounterTrigger).toHaveBeenCalledWith('urge_resist', 'habit-1', undefined, undefined, undefined, { replacePending: false }));
+  });
+
   it("shows the Mac notice and disables Astral encounter CTAs on macOS", () => {
     mocks.isMacSession.mockReturnValue(true);
 
@@ -113,14 +124,16 @@ describe("ResistModePanel", () => {
       screen.queryByText("Astral Encounters are only available on iPhone and iPad."),
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Resist" }));
+    fireEvent.click(screen.getByRole("button", { name: /Play to resist/ }));
 
     await waitFor(() => {
       expect(mocks.checkEncounterTrigger).toHaveBeenCalledWith(
         "urge_resist",
         "habit-1",
         undefined,
-        "distraction",
+        undefined,
+        undefined,
+        { replacePending: false },
       );
     });
   });
@@ -161,10 +174,10 @@ describe("ResistModePanel", () => {
 
     render(<ResistModePanel />);
 
-    expect(screen.getByText("Daily Astral XP cap reached")).toBeInTheDocument();
+    expect(screen.getByText("Daily Resist XP limit reached")).toBeInTheDocument();
     expect(
-      screen.getByText(/will not award more XP until tomorrow/i),
+      screen.getByText(/XP returns tomorrow/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resist (no XP)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Play to resist/ })).toBeInTheDocument();
   });
 });

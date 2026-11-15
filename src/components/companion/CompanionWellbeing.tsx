@@ -1,137 +1,106 @@
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Brain, Heart, Leaf, X } from "lucide-react";
-import { requestWellbeingClip, WELLBEING_MESSAGES, type WellbeingClip as Clip } from "@/services/companionWellbeingVideo";
+import { useId, useState } from "react";
+import "./companionWellbeing.css";
+import { dailyWellbeingSuggestions } from "@/shared/dailyWellbeingSuggestions";
+import { Brain, Heart, Leaf, Check, Loader2, X } from "lucide-react";
+import { safeLocalStorage } from "@/utils/storage";
 import { useAuth } from "@/hooks/useAuth";
+import { useWellbeingCheckIns } from "@/hooks/useWellbeingCheckIns";
 import { getCurrentVisualStageBoundaryLevel } from "@/config/progression";
 import { WELLBEING_CATEGORIES, WELLBEING_OPTIONS, type WellbeingCategory } from "@/shared/companionWellbeing";
 
-export interface WellbeingPlayback { url: string; category: WellbeingCategory; sourceImageUrl: string; sceneImageUrl?: string }
 interface Props {
   companionId: string;
   currentStage: number;
   sourceImageUrl: string;
   isVisible: boolean;
-  prefersReducedMotion: boolean;
-  onPlay: (clip: WellbeingPlayback) => void;
 }
+type ActivityChoices = { day: string; titles: Partial<Record<WellbeingCategory, string>> };
+const readChoices = (key: string, day: string): ActivityChoices => {
+  try {
+    const saved = JSON.parse(safeLocalStorage.getItem(key) ?? "null");
+    if (saved?.day === day && saved.titles && typeof saved.titles === "object") {
+      return { day, titles: Object.fromEntries(WELLBEING_CATEGORIES.flatMap(category =>
+        WELLBEING_OPTIONS[category].suggestions.some(idea => idea.title === saved.titles[category])
+          ? [[category, saved.titles[category]]] : [])) };
+    }
+  } catch { /* A damaged local hint must never prevent a daily check-off. */ }
+  return { day, titles: {} };
+};
 const icons = { mind: Brain, body: Heart, soul: Leaf };
 
-/** Intentional, optional moments. No automatic task creation, XP, streak, or replay on resume. */
 export function CompanionWellbeing(props: Props) {
   const { user } = useAuth();
-  const stage = getCurrentVisualStageBoundaryLevel(props.currentStage);
-  const identity = `${user?.id}:${props.companionId}:${stage}:${props.sourceImageUrl}`;
-  // Remount inner state on an account, claimed form, or portrait change.
-  return <WellbeingSelection key={identity} {...props} currentStage={stage} signedIn={Boolean(user)} />;
+  if (!user || getCurrentVisualStageBoundaryLevel(props.currentStage) < 1) return null;
+  return <WellbeingCheckOffs key={`${user.id}:${props.companionId}`} isVisible={props.isVisible} userId={user.id} />;
 }
 
-function WellbeingSelection({ companionId, currentStage, sourceImageUrl, isVisible, prefersReducedMotion, signedIn, onPlay }: Props & { signedIn: boolean }) {
-  const navigate = useNavigate();
+function WellbeingCheckOffs({ isVisible, userId }: { isVisible: boolean; userId: string }) {
+  const { checked, pending, errors, toggle, loading, loadError, retry, day } = useWellbeingCheckIns();
+  const choiceKey = `cosmiq-care-choices:${userId}`;
+  const [choices, setChoices] = useState(() => readChoices(choiceKey, day));
   const [selected, setSelected] = useState<WellbeingCategory | null>(null);
-  const [clips, setClips] = useState<Partial<Record<WellbeingCategory, Clip>>>({});
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [slow, setSlow] = useState(false);
-  const [pollAttempt, setPollAttempt] = useState(0);
-  const request = useRef(0);
-  const mounted = useRef(true);
-  const visible = useRef(isVisible);
-  visible.current = isVisible;
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current++; }; }, []);
-  useEffect(() => { if (!isVisible) { request.current++; setLoading(false); } }, [isVisible]);
-
-  async function load(category: WellbeingCategory, action: "prepare" | "status" | "retry") {
-    return requestWellbeingClip({ action, companionId, category, stage: currentStage, sourceImageUrl });
-  }
-
-  const select = async (category: WellbeingCategory, retry = false) => {
-    const sequence = ++request.current;
-    setSelected(category); setError(null); setSlow(false);
-    setPollAttempt((attempt) => attempt + 1);
-    const cached = clips[category];
-    if (cached?.status === "succeeded" && cached.video_url) {
-      setLoading(false);
-      if (!prefersReducedMotion && document.visibilityState !== "hidden") onPlay({ url: cached.video_url, category, sourceImageUrl, sceneImageUrl: cached.scene_image_url ?? undefined });
-      return;
-    }
-    setLoading(true);
-    try {
-      const clip = await load(category, retry ? "retry" : "prepare");
-      if (!mounted.current || sequence !== request.current || !visible.current) return;
-      if (clip) setClips((previous) => ({ ...previous, [category]: clip }));
-      if (clip?.status === "succeeded" && clip.video_url && !prefersReducedMotion && document.visibilityState !== "hidden") onPlay({ url: clip.video_url, category, sourceImageUrl, sceneImageUrl: clip.scene_image_url ?? undefined });
-    } catch (cause) {
-      if (mounted.current && sequence === request.current) setError((cause as Error).message);
-    } finally {
-      if (mounted.current && sequence === request.current) setLoading(false);
-    }
-  };
-
-  const clip = selected ? clips[selected] : null;
-  const pending = clip && ["awaiting_portrait", "queued", "submitting", "processing"].includes(clip.status);
-  useEffect(() => {
-    if (!selected || !pending || !isVisible) return;
-    let cancelled = false;
-    const started = Date.now();
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      if (cancelled) return;
-      if (Date.now() - started > 3 * 60_000) { setSlow(true); return; }
-      if (document.visibilityState !== "hidden") {
-        try {
-          const next = await load(selected!, "status");
-          if (!cancelled && next) {
-            setClips((previous) => ({ ...previous, [selected!]: next }));
-            if (next.status === "succeeded" || next.status === "failed") return;
-          }
-        } catch { /* Transient offline state must not trigger another paid generation. */ }
-      }
-      timer = setTimeout(poll, 8000);
-    }
-    timer = setTimeout(poll, 8000);
-    return () => { cancelled = true; clearTimeout(timer); };
-    // Selection and appearance define the request; polling does not automatically play a result.
-  }, [selected, pending, isVisible, companionId, currentStage, sourceImageUrl, pollAttempt]);
-
-  if (!signedIn || currentStage < 1) return null;
+  const panelId = useId();
   const option = selected ? WELLBEING_OPTIONS[selected] : null;
-  return <section aria-label="Mind Body Soul" className="mt-4 w-full max-w-md text-sm">
-    <div className="flex items-center justify-center gap-1" aria-label="Choose a moment">
-      {WELLBEING_CATEGORIES.map((category) => {
-        const Icon = icons[category];
-        return <button key={category} type="button" aria-pressed={selected === category}
-          onClick={() => void select(category)} disabled={!isVisible}
-          className={`inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 sm:px-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected === category ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-          <Icon className="h-4 w-4" aria-hidden="true" />{WELLBEING_OPTIONS[category].label}
-        </button>;
-      })}
-    </div>
-    {option && selected ? <div className="mt-2 rounded-2xl bg-black/20 p-4" aria-label={`${option.label} ideas`}>
-      <div className="flex items-start gap-2">
-        <p className="flex-1 text-muted-foreground">{option.description} Only if it feels right.</p>
-        <button type="button" aria-label="Close ideas" className="-mr-2 -mt-2 flex h-11 w-11 items-center justify-center rounded-full"
-          onClick={() => { request.current++; setSelected(null); setLoading(false); }}><X className="h-4 w-4" /></button>
+  // Profile timezone may arrive after mounting; restore that day's local selection too.
+  const currentChoices = choices.day === day ? choices : readChoices(choiceKey, day);
+  const dailyIdeas = selected ? dailyWellbeingSuggestions(selected, day, userId) : [];
+  // Preserve a completed choice from the previous app version for the rest of today.
+  const completedIdea = selected && checked[selected]
+    ? option?.suggestions.find(idea => idea.title === currentChoices.titles[selected]) : undefined;
+  const ideas = completedIdea && !dailyIdeas.some(idea => idea.title === completedIdea.title)
+    ? [...dailyIdeas.slice(0, 2), completedIdea] : dailyIdeas;
+  return (
+    <section aria-label="Mind Body Soul" className="mt-4 w-full max-w-md text-sm">
+      <div className="flex items-center justify-center gap-1" aria-label="Choose a moment">
+        {WELLBEING_CATEGORIES.map(category => {
+          const Icon = icons[category];
+          const label = WELLBEING_OPTIONS[category].label;
+          return <button key={category} type="button" aria-label={label}
+            aria-pressed={selected === category} aria-expanded={selected === category}
+            aria-controls={selected === category ? panelId : undefined}
+            disabled={!isVisible} onClick={() => setSelected(old => old === category ? null : category)}
+            className={`inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4 ${selected === category ? "bg-white/10 text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            {label}
+            {checked[category] && <Check className="h-3 w-3" aria-hidden="true" />}
+          </button>;
+        })}
       </div>
-      <ul className="mt-2 space-y-1">{option.suggestions.map((idea) => <li key={idea.title}>
-        <button type="button" className="min-h-11 w-full rounded-lg py-2 text-left hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
-          aria-label={`Plan: ${idea.title}`} onClick={() => navigate("/journeys", { state: { journeysCreateQuestRequest: {
-            id: crypto.randomUUID(), prefill: { title: idea.title, durationMinutes: idea.minutes, category: selected },
-          } } })}>
-          <span className="block">{idea.title}</span><span className="block text-xs text-muted-foreground">{idea.minutes} min · Plan</span>
-        </button>
-      </li>)}</ul>
-      <div className="mt-2 text-xs text-muted-foreground" aria-live="polite">
-        {loading ? <p>Checking your companion video…</p> : error ? <p>{error} <button type="button" className="min-h-11 underline" onClick={() => void select(selected)}>Check again</button></p>
-          : clip?.status === "failed" ? <p>{WELLBEING_MESSAGES[clip.error_code ?? ""] ?? "Video preparation didn’t finish. Your activities are still here."}
-            {clip.can_retry ? <button type="button" className="ml-2 min-h-11 underline" onClick={() => void select(selected, true)}>Try animation again</button> : null}</p>
-          : clip?.status === "not_generated" ? <p>This video hasn’t been prepared yet. <button type="button" className="min-h-11 underline" onClick={() => void select(selected)}>Prepare video</button></p>
-          : pending ? <p>{slow ? "This is taking longer than expected. You can leave and check back later." : clip?.status === "awaiting_portrait" ? "Your companion’s portrait is still preparing. Its video will follow." : "Preparing this form’s video. You can keep using the app."}</p>
-          : null}
-        {slow && pending ? <button type="button" className="min-h-11 underline" onClick={() => void select(selected)}>Check again</button> : null}
-        {clip?.status === "succeeded" && clip.video_url ? <button type="button" className="min-h-11 underline underline-offset-4"
-          onClick={() => onPlay({ url: clip.video_url!, category: selected, sourceImageUrl, sceneImageUrl: clip.scene_image_url ?? undefined })}>Play companion moment</button> : null}
-      </div>
-    </div> : null}
-  </section>;
+      {selected && option && <div id={panelId} className="mt-2 rounded-2xl bg-black/20 p-4" aria-label={`${option.label} activities`}>
+        <div className="flex items-start gap-2">
+          <p className="flex-1 text-muted-foreground">{option.description} Only if it feels right.</p>
+          <button type="button" aria-label="Close ideas" disabled={!isVisible} onClick={() => setSelected(null)}
+            className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <ul className="mt-2 space-y-1">
+          {ideas.map(idea => {
+            const completed = !!checked[selected] && !pending[selected] && currentChoices.titles[selected] === idea.title;
+            return <li key={idea.title}>
+            <button type="button" aria-label={`${completed ? "Completed" : "Check off"}: ${idea.title}`}
+              disabled={!isVisible || loading || loadError || pending[selected] || checked[selected]}
+              onClick={() => {
+                const next = { day, titles: { ...currentChoices.titles, [selected]: idea.title } };
+                setChoices(next);
+                safeLocalStorage.setItem(choiceKey, JSON.stringify(next));
+                void toggle(selected);
+              }}
+              className="min-h-11 w-full rounded-lg py-2 text-left hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-default">
+              <span className="block"><span className={completed ? "wellbeing-activity-title line-through text-muted-foreground" : "wellbeing-activity-title"}>{idea.title}</span></span>
+              <span className="block text-xs text-muted-foreground">{idea.minutes} min{completed ? " · Completed" : !checked[selected] ? " · Check off" : ""}</span>
+            </button>
+          </li>;
+          })}
+        </ul>
+        {loadError && <p role="alert" className="mt-2">Couldn't load today's check-offs. <button type="button" disabled={!isVisible} className="min-h-11 underline" onClick={() => void retry()}>Retry</button></p>}
+        {errors[selected] && <p role="alert" className="mt-2 text-rose-200">{errors[selected]}</p>}
+        {pending[selected] ? <p role="status" className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />Saving check-off…</p> : checked[selected] && <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <p role="status">{option.label} completed for today</p>
+          <button type="button" aria-label={`Undo ${option.label} check-off`} disabled={!isVisible || loading || loadError}
+            onClick={() => void toggle(selected)} className="min-h-11 rounded-lg px-2 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Undo</button>
+        </div>}
+      </div>}
+    </section>
+  );
 }

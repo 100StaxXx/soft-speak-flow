@@ -1,22 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
 import { StoryOnboarding } from "@/components/onboarding";
-import { PageLoader } from "@/components/PageLoader";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanion } from "@/hooks/useCompanion";
 import { useProfile } from "@/hooks/useProfile";
 import { supabase } from "@/integrations/supabase/client";
-import {
-  deleteCurrentAccount,
-  getAccountDeletionErrorMetadata,
-  getAccountDeletionFailureMessage,
-  isAccountDeletionAuthError,
-} from "@/services/accountDeletion";
-import { logger } from "@/utils/logger";
+
 import {
   buildEstablishedProfileSelfHealPatch,
   getOnboardingGateState,
@@ -33,13 +26,15 @@ export default function Onboarding() {
   const { profile, loading: profileLoading } = useProfile();
   const { companion, isLoading: companionLoading } = useCompanion();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const repairCompanion = searchParams.get("repair") === "companion" && !companion;
   const queryClient = useQueryClient();
   const onboardingSelfHealAttemptedRef = useRef(false);
-  const legacyAccountDeletionAttemptedRef = useRef(false);
+
   const gateLoadStartedAtRef = useRef<number | null>(null);
   const gateLoadTimeoutRef = useRef<number | null>(null);
   const gateLoadSnapshotRef = useRef({ status, profileLoading, companionLoading });
-  const [isDeletingLegacyAccount, setIsDeletingLegacyAccount] = useState(false);
+  const [repairAppearance,setRepairAppearance] = useState(false);
   const [isSelfHealingProfile, setIsSelfHealingProfile] = useState(false);
   const [isShowingJourneyCinematic, setIsShowingJourneyCinematic] = useState(false);
   const [hasGateLoadTimedOut, setHasGateLoadTimedOut] = useState(false);
@@ -61,6 +56,12 @@ export default function Onboarding() {
     status !== "recovering" &&
     (!user || (!profileLoading && !companionLoading));
   const journeyResumeState = useMemo(() => {
+    if (repairCompanion) return {
+      stage: "companion" as const,
+      userName: typeof onboardingData?.userName === "string" ? onboardingData.userName : "You",
+      onboardingData,
+      faction: typeof profile?.faction === "string" ? profile.faction : null,
+    };
     if (!onboardingGate.resumeStep) return null;
 
     const trimmedUserName =
@@ -91,17 +92,17 @@ export default function Onboarding() {
       onboardingData,
       faction: typeof profile?.faction === "string" ? profile.faction : null,
     };
-  }, [companion, onboardingData, onboardingGate.resumeStep, profile?.faction]);
+  }, [companion, onboardingData, onboardingGate.resumeStep, profile?.faction, repairCompanion]);
 
   useEffect(() => {
     onboardingSelfHealAttemptedRef.current = false;
-    legacyAccountDeletionAttemptedRef.current = false;
+
     gateLoadStartedAtRef.current = null;
     if (gateLoadTimeoutRef.current !== null) {
       window.clearTimeout(gateLoadTimeoutRef.current);
       gateLoadTimeoutRef.current = null;
     }
-    setIsDeletingLegacyAccount(false);
+    setRepairAppearance(false);
     setIsSelfHealingProfile(false);
     setIsShowingJourneyCinematic(false);
     setHasGateLoadTimedOut(false);
@@ -193,119 +194,44 @@ export default function Onboarding() {
       });
   }, [user, onboardingGateReady, profile, hasCompanion, hasPresetCompanion, companionStage, hasCompanionImages, queryClient]);
 
-  const handleConfirmLegacyAccountReset = () => {
-    if (!user || !onboardingGate.needsCompanionMigration) return;
-    if (legacyAccountDeletionAttemptedRef.current) return;
-
-    legacyAccountDeletionAttemptedRef.current = true;
-    setIsDeletingLegacyAccount(true);
-
-    void (async () => {
-      try {
-        await deleteCurrentAccount({
-          queryClient,
-          userId: user.id,
-          signOut,
-        });
-
-        navigate("/auth", {
-          replace: true,
-          state: {
-            message: "Your previous account was removed so you can restart onboarding with the new companion system.",
-          },
-        });
-      } catch (error) {
-        legacyAccountDeletionAttemptedRef.current = false;
-        setIsDeletingLegacyAccount(false);
-
-        if (isAccountDeletionAuthError(error)) {
-          toast.error("Your session expired. Please sign in again.");
-          try {
-            await signOut();
-          } catch (signOutError) {
-            console.warn("Sign out after legacy account deletion auth error failed:", signOutError);
-          }
-          navigate("/auth", { replace: true });
-          return;
-        }
-
-        const errorMetadata = getAccountDeletionErrorMetadata(error);
-        logger.error("[Account Deletion] Legacy onboarding reset failed", {
-          surface: "onboarding_legacy_reset",
-          userId: user.id,
-          code: errorMetadata.code,
-          status: errorMetadata.status,
-          requestId: errorMetadata.requestId,
-          stage: errorMetadata.stage,
-          message: error instanceof Error ? error.message : String(error),
-        });
-
-        toast.error(getAccountDeletionFailureMessage(error));
-      }
-    })();
-  };
-
   useEffect(() => {
     if (!user || !onboardingGateReady) return;
     if (!onboardingGate.isEstablished) return;
+    if (repairCompanion) return;
     if (isShowingJourneyCinematic) return;
 
-    navigate(consumeAuthReturnPath() ?? "/journeys", { replace: true });
-  }, [user, onboardingGateReady, onboardingGate.isEstablished, isShowingJourneyCinematic, navigate]);
+    const tutorial = onboardingData?.guided_tutorial as Record<string, unknown> | undefined;
+    const firstLessonPending = onboardingData?.tutorial_experience === "first_day" &&
+      tutorial?.eligible === true && !tutorial.completed && !tutorial.dismissed &&
+      (tutorial.lesson === undefined || tutorial.lesson === 0);
+    // This redirect can race the child's final handoff after the profile saves.
+    // Both routes must show Guide for its first lesson. Preserve invitation links.
+    navigate(consumeAuthReturnPath() ?? (firstLessonPending ? "/mentor" : "/journeys"), { replace: true });
+  }, [user, onboardingGateReady, onboardingGate.isEstablished, isShowingJourneyCinematic, navigate, repairCompanion, onboardingData]);
 
   if (status === "loading" || status === "recovering") {
     return null;
   }
 
-  if (isDeletingLegacyAccount) {
-    return <PageLoader message="Resetting your account so you can restart onboarding..." />;
-  }
-
   if (user && onboardingGate.needsCompanionMigration) {
-    return (
-      <main className="min-h-screen bg-background px-4 py-safe flex items-center justify-center">
-        <section className="max-w-xl rounded-[28px] border border-destructive/25 bg-card/95 p-6 text-card-foreground shadow-2xl">
-          <div className="flex items-start gap-4">
-            <div className="rounded-full bg-destructive/10 p-3 text-destructive">
-              <AlertTriangle className="h-6 w-6" aria-hidden="true" />
-            </div>
-            <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.22em] text-destructive">
-                Account Reset Required
-              </p>
-              <h1 className="text-2xl font-semibold">Your old companion setup needs a reset</h1>
-              <p className="text-sm leading-6 text-muted-foreground">
-                This account was created before the current companion system. Resetting removes the old account data so
-                you can restart onboarding cleanly with the new companion flow. We will not do this unless you confirm.
-              </p>
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={handleConfirmLegacyAccountReset}
-                >
-                  Reset my account
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => signOut()}
-                >
-                  Not now
-                </Button>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-    );
+    if (repairAppearance) return <StoryOnboarding key={user.id} mode="migration" existingCompanion={companion} resumeState={journeyResumeState} />;
+    return <main className="min-h-screen bg-background px-4 py-safe flex items-center justify-center">
+      <section className="max-w-xl space-y-4 rounded-[28px] border border-border bg-card p-6 text-card-foreground">
+        <AlertTriangle className="h-6 w-6 text-amber-300" aria-hidden="true" />
+        <h1 className="text-2xl font-semibold">Restore your companion’s appearance</h1>
+        <p className="text-sm leading-6 text-muted-foreground">Your older companion setup needs a compatible appearance. Choose a form to repair it. Your account, quests, XP, campaigns, and story history stay saved. Its stage is recovered from earned evolution history.</p>
+        <Button onClick={()=>setRepairAppearance(true)}>Choose a companion appearance</Button>
+        <Button variant="outline" onClick={handleRetryGateLoad}>Retry loading</Button>
+        <Button variant="ghost" onClick={()=>signOut()}>Sign out</Button>
+      </section>
+    </main>;
   }
 
   if (user && (
     profileLoading
     || companionLoading
     || isSelfHealingProfile
-    || (onboardingGate.isEstablished && !isShowingJourneyCinematic)
+    || (onboardingGate.isEstablished && !isShowingJourneyCinematic && !repairCompanion)
   )) {
     if (hasGateLoadTimedOut && (profileLoading || companionLoading)) {
       return (
@@ -336,6 +262,7 @@ export default function Onboarding() {
 
   return (
     <StoryOnboarding
+      key={user?.id ?? "signed-out"}
       mode={onboardingGate.needsProgressionReset ? "reset" : "standard"}
       resumeState={journeyResumeState}
       onJourneyCinematicStart={() => setIsShowingJourneyCinematic(true)}

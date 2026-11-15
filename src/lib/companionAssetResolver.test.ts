@@ -178,7 +178,7 @@ describe("companion asset resolver", () => {
 
   it("exposes transparent stage 0 elemental egg cutouts for launcher art", () => {
     expect(getUniversalEggCutoutAssetUrl("storm")).toBe(
-      "/companion-eggs/egg__t0_egg__normal__storm.png",
+      "/companion-eggs/v3/egg__t0_egg__normal__storm.webp",
     );
   });
 

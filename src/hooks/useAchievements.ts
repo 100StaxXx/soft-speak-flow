@@ -1,10 +1,11 @@
 import { useCallback, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/components/ui/sonner";
 import { playAchievementUnlock } from "@/utils/soundEffects";
 import { AdversaryTheme } from "@/types/astralEncounters";
-import { STORY_TYPE_BADGES } from "@/types/epicRewards";
+import { isCoreBadge } from "@/config/collectionMilestones";
 import {
   getAchievementTypeVariants,
   normalizeAchievementType,
@@ -29,18 +30,22 @@ interface AchievementData {
 
 export const useAchievements = () => {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const activeUserId = useRef(user?.id);
+  activeUserId.current = user?.id;
 
   // Track achievements already handled this session to prevent duplicate toasts and writes.
   const notifiedAchievements = useRef<Set<string>>(new Set());
-  const achievementsTableUnavailable = useRef(false);
+  const achievementsTableUnavailable = useRef<string | null>(null);
 
   const awardAchievement = useCallback(async (achievement: AchievementData) => {
     if (!user) return;
-    if (achievementsTableUnavailable.current) return;
+    if (achievementsTableUnavailable.current === user.id) return;
 
     const canonicalType = normalizeAchievementType(achievement.type);
-    if (!canonicalType) return;
-    if (notifiedAchievements.current.has(canonicalType)) return;
+    if (!isCoreBadge(canonicalType)) return;
+    const sessionKey = `${user.id}:${canonicalType}`;
+    if (notifiedAchievements.current.has(sessionKey)) return;
 
     try {
       let existingAchievements: Array<{ id: string }> | null = null;
@@ -55,7 +60,7 @@ export const useAchievements = () => {
 
         if (error) {
           if (isSupabaseMissingRelationError(error, "achievements")) {
-            achievementsTableUnavailable.current = true;
+            achievementsTableUnavailable.current = user.id;
             return;
           }
           throw error;
@@ -71,7 +76,7 @@ export const useAchievements = () => {
 
         if (error) {
           if (isSupabaseMissingRelationError(error, "achievements")) {
-            achievementsTableUnavailable.current = true;
+            achievementsTableUnavailable.current = user.id;
             return;
           }
           throw error;
@@ -80,7 +85,7 @@ export const useAchievements = () => {
       }
 
       if (existingAchievements && existingAchievements.length > 0) {
-        notifiedAchievements.current.add(canonicalType);
+        notifiedAchievements.current.add(sessionKey);
         return;
       }
 
@@ -103,15 +108,18 @@ export const useAchievements = () => {
 
       if (error) {
         if (isSupabaseMissingRelationError(error, "achievements")) {
-          achievementsTableUnavailable.current = true;
+          achievementsTableUnavailable.current = user.id;
           return;
         }
         throw error;
       }
 
-      notifiedAchievements.current.add(canonicalType);
+      notifiedAchievements.current.add(sessionKey);
 
       if (data) {
+        void queryClient.invalidateQueries({ queryKey: ["achievements", user.id] });
+        void queryClient.invalidateQueries({ queryKey: ["achievement-pep-talks", user.id] });
+        if (activeUserId.current !== user.id) return;
         toast.success("🏆 Achievement Unlocked!", {
           description: achievement.title,
         });
@@ -120,7 +128,7 @@ export const useAchievements = () => {
     } catch (error) {
       console.error("Error awarding achievement:", error);
     }
-  }, [user]);
+  }, [user, queryClient]);
 
   const checkStreakAchievements = async (streak: number) => {
     if (streak >= 3) {
@@ -419,72 +427,8 @@ export const useAchievements = () => {
     }
   };
 
-  const checkDailyCompletionAchievement = useCallback(async (date?: string) => {
-    if (!user?.id) return;
-
-    const effectiveDate = date ?? new Date().toISOString().split("T")[0];
-    const [
-      { count: habitCount },
-      { count: habitCompletionCount },
-      { count: checkInCount },
-      { count: chapterCount },
-      { count: completedChapterCount },
-    ] = await Promise.all([
-      supabase
-        .from("habits")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("is_active", true),
-      supabase
-        .from("habit_completions")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("date", effectiveDate),
-      supabase
-        .from("daily_check_ins")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("check_in_date", effectiveDate),
-      supabase
-        .from("daily_mission_threads")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("mission_date", effectiveDate),
-      supabase
-        .from("daily_mission_threads")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("mission_date", effectiveDate)
-        .in("status", ["completed", "reflected"]),
-    ]);
-
-    const activeHabits = habitCount ?? 0;
-    const completedHabits = habitCompletionCount ?? 0;
-    const completedCheckIns = checkInCount ?? 0;
-    const chaptersForDay = chapterCount ?? 0;
-    const completedChapters = completedChapterCount ?? 0;
-
-    if (activeHabits === 0 || completedHabits < activeHabits || completedCheckIns === 0) {
-      return;
-    }
-
-    if (chaptersForDay > 0 && completedChapters < chaptersForDay) {
-      return;
-    }
-
-    await awardAchievement({
-      type: "perfect_day",
-      title: "Perfect Day",
-      description: "Completed all daily activities",
-      icon: "check-circle",
-      tier: "gold",
-      metadata: {
-        pepTalkDuration: "2-3 min",
-        pepTalkMessage: "You did it all today. Every. Single. Thing.",
-        pepTalkCategory: "encouragement",
-      },
-    });
-  }, [awardAchievement, user?.id]);
+  // Retained for existing callers; the perfect-day badge has been retired.
+  const checkDailyCompletionAchievement = useCallback(async (_date?: string) => {}, []);
 
   const checkStoryChapterAchievement = async () => {
     await awardAchievement({
@@ -619,19 +563,14 @@ export const useAchievements = () => {
   }, [awardAchievement]);
 
   const checkStoryCompletionAchievement = useCallback(async (storyTypeSlug: string | null | undefined) => {
-    if (!storyTypeSlug) return;
-
-    const badgeInfo = STORY_TYPE_BADGES[storyTypeSlug];
-    if (!badgeInfo) return;
-
     await awardAchievement({
-      type: badgeInfo.achievementType,
-      title: badgeInfo.title,
-      description: badgeInfo.description,
-      icon: badgeInfo.icon,
-      tier: badgeInfo.tier,
+      type: "journey_complete",
+      title: "Journey Finisher",
+      description: "Completed your first journey",
+      icon: "flag",
+      tier: "gold",
       metadata: {
-        storyTypeSlug,
+        storyTypeSlug: storyTypeSlug ?? undefined,
       },
     });
   }, [awardAchievement]);

@@ -1,10 +1,13 @@
+import { storedMilestoneRule, type StoredMilestoneRule, type DraftMilestoneRule } from "@/features/campaign-plan/milestoneProgression";
+import { milestoneCelebrations } from "@/lib/milestoneCelebrations";
+import { normalizeCampaignSchedule } from "@/utils/campaignFrequency";
 import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./useAuth";
 import { toast } from "@/components/ui/sonner";
 import { useXPRewards } from "@/hooks/useXPRewards";
-import { CAMPAIGN_XP_REWARDS } from "@/config/xpRewards";
+import { CAMPAIGN_XP_REWARDS, getCampaignCompletionXP } from "@/config/xpRewards";
 import { useAIInteractionTracker } from "@/hooks/useAIInteractionTracker";
 import { useAchievements } from "@/hooks/useAchievements";
 import { addDays, format, getDay } from "date-fns";
@@ -70,16 +73,6 @@ const normalizeDifficulty = (value: string): "easy" | "medium" | "hard" => {
   if (["easy", "simple", "beginner", "low"].includes(lower)) return "easy";
   if (["hard", "difficult", "advanced", "high", "challenging"].includes(lower)) return "hard";
   return "medium";
-};
-
-const normalizeFrequency = (value: string): "daily" | "5x_week" | "3x_week" | "monthly" | "custom" => {
-  const lower = value?.toLowerCase()?.trim()?.replace(/\s+/g, "_") || "daily";
-  if (["daily", "everyday", "every_day", "7x_week", "7x"].includes(lower)) return "daily";
-  if (["5x_week", "5x", "weekdays", "five_times", "5_times"].includes(lower)) return "5x_week";
-  if (["3x_week", "3x", "three_times", "3_times", "thrice"].includes(lower)) return "3x_week";
-  if (["monthly", "month", "every_month"].includes(lower)) return "monthly";
-  if (["weekly", "biweekly", "twice", "2x", "2x_week", "once", "1x", "custom", "twice_daily"].includes(lower)) return "custom";
-  return "daily";
 };
 
 const normalizeThemeColor = (value: string | undefined): "heroic" | "warrior" | "mystic" | "nature" | "solar" => {
@@ -234,7 +227,7 @@ type LocalEpicPayload = {
   habits: LocalHabitRow[];
   epicHabits: Array<{ id: string; epic_id: string; habit_id: string }>;
   phases: Array<{ id: string; epic_id: string; user_id: string; name: string; description: string; start_date: string; end_date: string; phase_order: number }>;
-  milestones: Array<{ id: string; epic_id: string; user_id: string; title: string; description: string | null; target_date: string; milestone_percent: number; is_postcard_milestone: boolean; phase_order: number; phase_name: string | null }>;
+  milestones: Array<StoredMilestoneRule & { id: string; epic_id: string; user_id: string; title: string; description: string | null; target_date: string; milestone_percent: number; is_postcard_milestone: boolean; phase_order: number; phase_name: string | null }>;
 };
 
 type LocalEpicHabitRow = {
@@ -256,6 +249,7 @@ type TaskQueueAction = (
 type HabitTaskReconciliationAggregate = HabitTaskReconciliationResult;
 
 type CreateEpicInput = {
+  preserveReviewedTimes?: boolean;
   title: string;
   description?: string;
   target_days: number;
@@ -263,6 +257,7 @@ type CreateEpicInput = {
   theme_color?: string;
   story_type_slug?: StoryTypeSlug;
   habits: Array<{
+    draftId?: string;
     title: string;
     description?: string;
     difficulty: string;
@@ -278,6 +273,7 @@ type CreateEpicInput = {
     category?: string | null;
   }>;
   milestones?: Array<{
+    rule?: DraftMilestoneRule;
     title: string;
     description?: string;
     target_date: string;
@@ -810,9 +806,6 @@ const chooseSmartCampaignRitualTime = ({
   return selectedTime ?? normalizedPreferred ?? normalizedFallback;
 };
 
-const sortNumbers = (values: number[] | null | undefined): number[] | null =>
-  values?.length ? [...values].sort((left, right) => left - right) : null;
-
 const sortByStableJson = <T,>(items: T[]): T[] =>
   items
     .slice()
@@ -837,9 +830,7 @@ const normalizeFingerprintHabit = (
   title: normalizeFingerprintText(habit.title) ?? "",
   description: normalizeFingerprintText(habit.description),
   difficulty: normalizeDifficulty(habit.difficulty ?? "medium"),
-  frequency: normalizeFrequency(habit.frequency),
-  custom_days: sortNumbers(habit.custom_days),
-  custom_month_days: sortNumbers(habit.custom_month_days),
+  ...normalizeCampaignSchedule(habit.frequency,habit.custom_days,habit.custom_month_days),
   // Preferred times can be shifted by smart scheduling, so they are not part of create idempotency.
   preferred_time: null,
   estimated_minutes: habit.estimated_minutes ?? null,
@@ -884,6 +875,16 @@ const normalizeFingerprintMilestone = (
   phase_name: normalizeFingerprintText(milestone.phase_name),
 });
 
+// Draft IDs change when saved. Use the linked ritual's identity in both
+// representations so offline replay and repeated submissions compare equally.
+function fingerprintRule(fields: StoredMilestoneRule, ritualKey: (id: string) => string | undefined) {
+  if (!fields.done_when && !fields.linked_habit_ids?.length && !fields.helper_habit_ids?.length && !fields.practice_instruction && fields.target_value == null) return {};
+  return { done_when: fields.done_when || null, target_value: fields.target_value ?? null,
+    ...(fields.helper_habit_ids?.length ? { helpers: fields.helper_habit_ids.map(id => ritualKey(id) ?? id).sort() } : {}),
+    ...(fields.practice_instruction ? { instruction:fields.practice_instruction } : {}),
+    supporting: (fields.linked_habit_ids ?? []).map(id => ritualKey(id) ?? id).sort() };
+}
+
 const normalizeFingerprintInputMilestone = (
   milestone: NonNullable<CreateEpicInput["milestones"]>[number],
   normalizedPercent = milestone.milestone_percent,
@@ -895,7 +896,7 @@ const normalizeFingerprintInputMilestone = (
     milestone_percent: milestone.milestone_percent,
     is_postcard_milestone: milestone.is_postcard_milestone,
     phase_name: milestone.phase_name ?? milestone.phaseName ?? null,
-  });
+  }, normalizedPercent);
 
 const normalizeFingerprintPhase = (
   phase: Pick<LocalEpicPayload["phases"][number], "name" | "description" | "start_date" | "end_date" | "phase_order">,
@@ -920,10 +921,13 @@ const buildCampaignCreateFingerprint = (userId: string, epicData: CreateEpicInpu
     story_type_slug: normalizeFingerprintText(epicData.story_type_slug ?? null),
     habits: sortByStableJson(epicData.habits.map(normalizeFingerprintInputHabit)),
     milestones: sortByStableJson(
-      milestones.map((milestone, index) => normalizeFingerprintInputMilestone(
-        milestone,
-        normalizedMilestonePercents[index],
-      )),
+      milestones.map((milestone, index) => ({
+        ...normalizeFingerprintInputMilestone(milestone, normalizedMilestonePercents[index]),
+        ...fingerprintRule(storedMilestoneRule(milestone.rule, id => id), id => {
+          const i = epicData.habits.findIndex(h => h.draftId === id);
+          return i < 0 ? undefined : JSON.stringify(normalizeFingerprintInputHabit(epicData.habits[i], i));
+        }),
+      })),
     ),
     phases: sortByStableJson((epicData.phases ?? []).map(normalizeFingerprintPhase)),
   });
@@ -941,10 +945,13 @@ const buildCampaignCreateFingerprintFromPayload = (userId: string, payload: Loca
     story_type_slug: normalizeFingerprintText(payload.epic.story_type_slug ?? null),
     habits: sortByStableJson(payload.habits.map(normalizeFingerprintHabit)),
     milestones: sortByStableJson(
-      payload.milestones.map((milestone, index) => normalizeFingerprintMilestone(
-        milestone,
-        normalizedMilestonePercents[index],
-      )),
+      payload.milestones.map((milestone, index) => ({
+        ...normalizeFingerprintMilestone(milestone, normalizedMilestonePercents[index]),
+        ...fingerprintRule(milestone, id => {
+          const habit = payload.habits.find(h => h.id === id);
+          return habit ? JSON.stringify(normalizeFingerprintHabit(habit)) : undefined;
+        }),
+      })),
     ),
     phases: sortByStableJson(payload.phases.map(normalizeFingerprintPhase)),
   });
@@ -2220,19 +2227,19 @@ export const useEpics = (options: EpicsOptions = {}) => {
           ? withNormalizedCampaignMilestonePercents(rememberedPayload)
           : (() => {
             const nowIso = new Date().toISOString();
-            const startDate = nowIso.split("T")[0];
+            const startDate = format(new Date(nowIso), "yyyy-MM-dd");
             const epicId = createOfflinePlannerId("epic");
             const inviteCode = `EPIC-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
             const occupiedRitualBlocks = [...existingCampaignRitualSchedulingBlocks];
             const habits = epicData.habits.map((habit, index) => {
-              const frequency = normalizeFrequency(habit.frequency);
-              const customDays = habit.custom_days?.length ? habit.custom_days : null;
-              const customMonthDays = habit.custom_month_days?.length ? habit.custom_month_days : null;
+              const {frequency,custom_days:customDays,custom_month_days:customMonthDays} = normalizeCampaignSchedule(habit.frequency,habit.custom_days,habit.custom_month_days);
               const estimatedMinutes = normalizeCampaignHabitEstimatedMinutes(
                 habit.estimated_minutes,
                 habit.estimatedMinutes,
               );
-              const preferredTime = chooseSmartCampaignRitualTime({
+              const preferredTime = epicData.preserveReviewedTimes
+                ? normalizeCampaignHabitPreferredTime([habit.preferred_time, habit.preferredTime], null)
+                : chooseSmartCampaignRitualTime({
                 preferredTime: normalizeCampaignHabitPreferredTime([habit.preferred_time, habit.preferredTime], null),
                 fallbackTime: CAMPAIGN_RITUAL_TIME_FALLBACKS[index % CAMPAIGN_RITUAL_TIME_FALLBACKS.length],
                 estimatedMinutes,
@@ -2275,6 +2282,7 @@ export const useEpics = (options: EpicsOptions = {}) => {
               description: epicData.description || null,
               status: "active",
               progress_percentage: 0,
+              milestone_progress_mode: "weighted",
               target_days: epicData.target_days,
               start_date: startDate,
               end_date: resolveEpicEndDate({
@@ -2282,7 +2290,7 @@ export const useEpics = (options: EpicsOptions = {}) => {
                 target_days: epicData.target_days,
               }),
               epic_habits: [],
-              xp_reward: Math.floor(epicData.target_days * 10),
+              xp_reward: getCampaignCompletionXP(epicData.milestones?.length ?? 0),
               is_public: epicData.is_public ?? false,
               invite_code: inviteCode,
               theme_color: normalizeThemeColor(epicData.theme_color),
@@ -2308,7 +2316,11 @@ export const useEpics = (options: EpicsOptions = {}) => {
               phase_order: phase.phase_order,
             }));
 
+            const habitIdsByDraft = new Map(epicData.habits.flatMap((habit, index) =>
+              habit.draftId ? [[habit.draftId, habits[index].id] as const] : []));
+            if (habitIdsByDraft.size !== epicData.habits.filter(h => h.draftId).length) throw new Error("Duplicate ritual in campaign draft.");
             const milestones = (epicData.milestones ?? []).map((milestone, index) => ({
+              ...storedMilestoneRule(milestone.rule, id => habitIdsByDraft.get(id)),
               id: createOfflinePlannerId("epic-milestone"),
               epic_id: epicId,
               user_id: user.id,
@@ -2330,7 +2342,20 @@ export const useEpics = (options: EpicsOptions = {}) => {
             };
           })();
 
-        if (!rememberedPayload) {
+        if (rememberedPayload && epicData.preserveReviewedTimes) {
+          // Retries keep their entity IDs, but a newly reviewed time must not be
+          // overwritten by the cached attempt. Match by content, allowing reorder.
+          const remainingInputs = epicData.habits.map((habit, index) => ({
+            habit, key: JSON.stringify(normalizeFingerprintInputHabit(habit, index)),
+          }));
+          payload.habits = payload.habits.map((habit) => {
+            const index = remainingInputs.findIndex(input => input.key === JSON.stringify(normalizeFingerprintHabit(habit)));
+            if (index < 0) throw new Error("Your campaign draft changed. Please review the plan again.");
+            const [input] = remainingInputs.splice(index, 1);
+            return {...habit, preferred_time: normalizeCampaignHabitPreferredTime([input.habit.preferred_time, input.habit.preferredTime], null)};
+          });
+        }
+        if (!rememberedPayload || epicData.preserveReviewedTimes) {
           rememberEpicCreateAttempt(fingerprint, payload);
         }
 
@@ -2692,6 +2717,13 @@ export const useEpics = (options: EpicsOptions = {}) => {
       }
 
       if (status === "completed" && !wasAlreadyCompleted) {
+        milestoneCelebrations.enqueue({
+          id: `campaign:${epic.id}`,
+          userId: epic.user_id,
+          kind: "campaign",
+          title: epic.title,
+          description: "An idea became a plan. A plan became small steps. And you saw it through.",
+        });
         try {
           await awardCustomXP(
             epic.xp_reward ?? 0,
@@ -2703,9 +2735,7 @@ export const useEpics = (options: EpicsOptions = {}) => {
           console.error("Failed to award epic completion XP:", error);
         }
         await checkStoryCompletionAchievement(epic.story_type_slug);
-        toast.success("Epic Completed! 🏆", {
-          description: `You've conquered the ${epic.title} epic! Your companion grows stronger!`,
-        });
+
       } else if (status === "abandoned") {
         toast("Epic abandoned", {
           description: "You can always start a new epic when ready.",
@@ -3041,12 +3071,11 @@ export const useEpics = (options: EpicsOptions = {}) => {
           throw new Error("Only active campaigns can receive new rituals");
         }
 
-        const frequency = normalizeFrequency(input.frequency);
-        const customDays = input.customDays?.length ? [...input.customDays] : null;
-        const customMonthDays = input.customMonthDays?.length ? [...input.customMonthDays] : null;
+        const {frequency,custom_days:customDays,custom_month_days:customMonthDays} = normalizeCampaignSchedule(input.frequency,input.customDays,input.customMonthDays);
         const estimatedMinutes = normalizeCampaignHabitEstimatedMinutes(input.estimatedMinutes);
         const occupiedRitualBlocks = collectActiveCampaignRitualSchedulingBlocks(localEpics);
-        const preferredTime = chooseSmartCampaignRitualTime({
+        // An explicit null means the user chose a flexible, unscheduled ritual.
+        const preferredTime = input.preferredTime === null ? null : chooseSmartCampaignRitualTime({
           preferredTime: normalizeCampaignHabitPreferredTime([input.preferredTime], null),
           fallbackTime: CAMPAIGN_RITUAL_TIME_FALLBACKS[
             (epic.epic_habits?.length ?? occupiedRitualBlocks.length) % CAMPAIGN_RITUAL_TIME_FALLBACKS.length

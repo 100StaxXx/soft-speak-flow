@@ -15,7 +15,10 @@ export type AdversaryTheme =
 
 export type AdversaryTier = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 
-export type MiniGameType = 
+export type MiniGameType =
+  | 'word_rush'
+  | 'word_connect'
+  | 'number_merge'
   | 'energy_beam' 
   | 'tap_sequence' 
   | 'astral_frequency'
@@ -32,6 +35,7 @@ export type TriggerType = 'quest_milestone' | 'weekly' | 'epic_checkpoint' | 'ur
 export type EncounterResult = 'perfect' | 'good' | 'fail';
 
 export interface MiniGameResult {
+  endReason?: 'defeat';
   success: boolean;
   accuracy: number;
   result: EncounterResult;
@@ -142,19 +146,22 @@ export interface EncounterPhase {
 export const DISABLED_ENCOUNTER_GAMES: MiniGameType[] = [
   'cosmiq_grid',
   'stellar_flow',
-];
-
-// Resist encounters can roll from this full random pool.
-export const RESIST_RANDOM_MINIGAME_POOL: MiniGameType[] = [
-  'energy_beam',
-  'tap_sequence',
   'orb_match',
-  'galactic_match',
-  'astral_frequency',
   'eclipse_timing',
   'starfall_dodge',
   'soul_serpent',
 ];
+
+// Resist encounters can roll from this full random pool.
+export const RESIST_RANDOM_MINIGAME_POOL: MiniGameType[] = [
+  'word_rush', 'word_connect', 'number_merge', 'energy_beam',
+  'tap_sequence', 'galactic_match', 'astral_frequency',
+];
+
+/** Keep saved legacy encounters playable without exposing shelved games again. */
+export function availableEncounterGame(game: MiniGameType): MiniGameType {
+  return RESIST_RANDOM_MINIGAME_POOL.includes(game) ? game : 'word_connect';
+}
 
 // Theme to mini-game mapping used for non-resist encounters and boss overrides.
 export const THEME_MINIGAME_MAP: Record<AdversaryTheme, MiniGameType> = {
@@ -162,11 +169,11 @@ export const THEME_MINIGAME_MAP: Record<AdversaryTheme, MiniGameType> = {
   chaos: 'galactic_match',          // Mind - pattern matching
   stagnation: 'energy_beam',        // Body - action required
   laziness: 'energy_beam',          // Body - get moving
-  anxiety: 'orb_match',             // Mind - calm focus matching
+  anxiety: 'number_merge',             // Mind - calm focus matching
   overthinking: 'galactic_match',   // Mind - visual pattern clarity
   doubt: 'tap_sequence',            // Mind - build confidence through memory
   fear: 'energy_beam',              // Body - face the challenge
-  confusion: 'orb_match',           // Mind - find matching patterns
+  confusion: 'word_connect',           // Mind - find matching patterns
   vulnerability: 'energy_beam',     // Body - defensive action
   imbalance: 'tap_sequence',        // Mind - restore order
 };
@@ -229,9 +236,7 @@ export interface PresetBadHabit {
 export const PRESET_BAD_HABITS: PresetBadHabit[] = [
   { name: 'Doomscrolling', icon: '📱', theme: 'distraction' },
   { name: 'Sugar Cravings', icon: '🍬', theme: 'laziness' },
-  { name: 'Skipping Workouts', icon: '🏃', theme: 'stagnation' },
   { name: 'Stress Eating', icon: '🍕', theme: 'anxiety' },
-  { name: 'Procrastination', icon: '⏰', theme: 'stagnation' },
   { name: 'Negative Self-Talk', icon: '💭', theme: 'doubt' },
   { name: 'Nail Biting', icon: '💅', theme: 'anxiety' },
   { name: 'Junk Food', icon: '🍔', theme: 'laziness' },

@@ -309,7 +309,7 @@ export function DailyMissionThreadCard({
                 {adventureStory.chapterTitle}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {adventureStory.openingScene} Choose a route and your companion will turn it into one realistic agenda quest.
+                {adventureStory.openingScene} Choose a route to shape one realistic agenda quest.
               </p>
             </div>
             <div className="rounded-full border border-cyan-300/20 bg-cyan-300/10 p-2 text-cyan-100">

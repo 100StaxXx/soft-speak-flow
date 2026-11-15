@@ -47,6 +47,15 @@ const postcard: CompanionPostcard = {
 };
 
 describe("living narrative prompt builders", () => {
+  it("records narrator-style outcomes rather than new companion dialogue", () => {
+    const prompts = [buildStoryLivingNarrativePrompt({ story, companionName: "Kiri", chapterLabel: "Awakened" }), buildPostcardLivingNarrativePrompt({ postcard, companionName: "Kiri" })];
+    for (const prompt of prompts) {
+      for (const option of prompt.options) {
+        expect(option.companionReply).not.toMatch(/\b(I|me|my|we|us|our)\b/i);
+        expect(option.companionReply).toMatch(/^The /);
+      }
+    }
+  });
   it("turns a story into three distinct, consequential choices", () => {
     const prompt = buildStoryLivingNarrativePrompt({
       story,

@@ -197,21 +197,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const signOutPromise = (async () => {
       authRevisionRef.current += 1;
-      let signOutError: unknown = null;
-
-      try {
-        await supabase.auth.signOut();
-      } catch (error) {
-        signOutError = error;
-      }
+      // Supabase resolves with { error } for network/server failures and keeps
+      // the saved session. Do not pretend logout succeeded or clear the UI
+      // while that session can still be restored on the next app launch.
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
 
       await clearAuthScopedState(sessionRef.current?.user?.id ?? null);
       applySessionState(null, "unauthenticated");
-
-      if (signOutError) {
-        console.error("Sign out error:", signOutError);
-        throw signOutError;
-      }
     })().finally(() => {
       signOutInFlightRef.current = null;
     });

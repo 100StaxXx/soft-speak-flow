@@ -7,10 +7,13 @@ import type { CompanionStatAnalysis } from "./useCompanionStatAnalysis";
 
 const mocks = vi.hoisted(() => ({
   invokeMock: vi.fn(),
+  classCompanionMock: vi.fn(),
+  characterClass: undefined as string | undefined,
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    from: () => { const q: any = { select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,abortSignal:()=>q,maybeSingle:()=>mocks.classCompanionMock() }; return q; },
     functions: {
       invoke: (...args: unknown[]) => mocks.invokeMock(...args),
     },
@@ -25,7 +28,7 @@ vi.mock("./useAuth", () => ({
 
 vi.mock("./useProfile", () => ({
   useProfile: () => ({
-    profile: { timezone: "America/Los_Angeles" },
+    profile: { timezone: "America/Los_Angeles", onboarding_data: {character_class:mocks.characterClass} },
   }),
 }));
 
@@ -253,6 +256,23 @@ describe("useCompanionStatAnalysis", () => {
       body: { forceRefresh: false },
     });
     expect(result.current.cached).toBe(true);
+  });
+
+  it("picks up another device's completed reflection and then stops polling", async () => {
+    vi.useFakeTimers();
+    mocks.invokeMock
+      .mockResolvedValueOnce({ data: { analysis: baseAnalysis, cached: true, isGenerating: true }, error: null })
+      .mockResolvedValue({ data: { analysis: { ...baseAnalysis, summary: "A new saved week" }, cached: true, isGenerating: false }, error: null });
+    const { result, unmount } = renderHook(() => useCompanionStatAnalysis(), { wrapper: createWrapper() });
+    await act(async () => { await vi.waitFor(() => expect(result.current.isGenerating).toBe(true)); });
+    expect(result.current.analysis?.summary).toBe(baseAnalysis.summary);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.waitFor(() => expect(result.current.isGenerating).toBe(false)); });
+    expect(result.current.analysis?.summary).toBe("A new saved week");
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(mocks.invokeMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invokeMock).toHaveBeenLastCalledWith("generate-companion-stat-analysis", { body: { forceRefresh: false } });
+    unmount();
   });
 
   it("refreshes analysis by forcing regeneration and replaces cached data", async () => {
@@ -998,4 +1018,36 @@ describe("useCompanionStatAnalysis", () => {
 
     expect(result.current.analysis).toBeNull();
   });
+});
+
+it('reflects the chosen class on saved stats without changing scores or requesting a fresh analysis',async()=>{
+ mocks.characterClass='mage';
+ mocks.classCompanionMock.mockResolvedValue({data:{current_stage:5,current_xp:1000,progression_policy_version:'cosmiq_long_growth_v3'},error:null});
+ mocks.invokeMock.mockResolvedValue({data:{analysis:baseAnalysis,cached:true},error:null});
+ const {result,rerender,unmount}=renderHook(()=>useCompanionStatAnalysis(),{wrapper:createWrapper()});
+ try {
+  await waitFor(()=>expect(result.current.analysis?.characterClass).toBe('mage'));
+  await waitFor(()=>expect(result.current.analysis?.classProgression).toEqual(expect.objectContaining({level:3,stage:2,companionLevel:5})));
+  expect(result.current.analysis?.statBreakdowns).toEqual(baseAnalysis.statBreakdowns);
+  expect(result.current.analysis?.analysisDate).toBe(baseAnalysis.analysisDate);
+  const count=mocks.invokeMock.mock.calls.filter(call=>call[0]==='generate-companion-stat-analysis').length;
+  mocks.characterClass='rogue';rerender();
+  expect(result.current.analysis?.characterClass).toBe('rogue');
+  expect(mocks.invokeMock.mock.calls.filter(call=>call[0]==='generate-companion-stat-analysis')).toHaveLength(count);
+ } finally {unmount();mocks.characterClass=undefined;}
+});
+
+it.each([
+ {data:null,error:new Error('Read unavailable')},
+ {data:{current_stage:5,current_xp:null},error:null},
+])('does not fabricate class progress when the companion read fails or is incomplete',async response=>{
+ mocks.characterClass='mage';
+ mocks.classCompanionMock.mockResolvedValue(response);
+ mocks.invokeMock.mockResolvedValue({data:{analysis:baseAnalysis,cached:true},error:null});
+ const {result,unmount}=renderHook(()=>useCompanionStatAnalysis(),{wrapper:createWrapper()});
+ try {
+  await waitFor(()=>expect(result.current.analysis?.classProgressionUnavailable).toBe(true));
+  expect(result.current.analysis?.classProgression).toBeUndefined();
+  expect(result.current.analysis?.statBreakdowns).toEqual(baseAnalysis.statBreakdowns);
+ } finally {unmount();mocks.characterClass=undefined;}
 });

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { ChevronLeft } from "lucide-react";
+import { Check, ChevronLeft } from "lucide-react";
 import { type FactionType } from "./FactionSelector";
 import { cn } from "@/lib/utils";
 import { logger } from "@/utils/logger";
@@ -11,10 +11,7 @@ import {
   ONBOARDING_SCHEDULE_ARCHETYPE_OPTIONS,
   ONBOARDING_SCHEDULE_ARCHETYPE_QUESTION_ID,
 } from "@/shared/onboardingScheduleArchetype";
-import {
-  ONBOARDING_VISUAL_PERSONA_OPTIONS,
-  ONBOARDING_VISUAL_PERSONA_QUESTION_ID,
-} from "@/shared/onboardingVisualPersona";
+
 
 interface QuestionOption {
   optionId: string;
@@ -27,6 +24,7 @@ interface StoryQuestion {
   narrative: string;
   question: string;
   options: QuestionOption[];
+  multiple?: boolean;
 }
 
 type InteractionSource = "click" | "pointerdown" | "touchstart";
@@ -63,19 +61,10 @@ const getFactionNarrative = (faction: FactionType, questionIndex: number): strin
     ],
   };
   const factionNarratives = narratives[faction] ?? narratives.stellar;
-  return factionNarratives[questionIndex] || factionNarratives[0];
+  return factionNarratives[questionIndex + 1] || factionNarratives[1];
 };
 
 const questions: StoryQuestion[] = [
-  {
-    id: ONBOARDING_VISUAL_PERSONA_QUESTION_ID,
-    narrative: "",
-    question: "For generated title art, what kind of persona should we show?",
-    options: ONBOARDING_VISUAL_PERSONA_OPTIONS.map((option) => ({
-      ...option,
-      tags: [...option.tags],
-    })),
-  },
   {
     id: "mentor_energy",
     narrative: "",
@@ -88,6 +77,7 @@ const questions: StoryQuestion[] = [
   },
   {
     id: "focus_area",
+    multiple: true,
     narrative: "",
     question: "What do you want to work on right now?",
     options: [
@@ -133,6 +123,7 @@ const questions: StoryQuestion[] = [
 export interface OnboardingAnswer {
   questionId: string;
   optionId: string;
+  optionIds?: string[];
   answer: string;
   tags: string[];
 }
@@ -158,11 +149,17 @@ export const StoryQuestionnaire = ({
 
     questions.forEach((question, index) => {
       const answer = answersByQuestionId.get(question.id);
-      if (
-        answer
-        && question.options.some((option) => option.optionId === answer.optionId)
-      ) {
-        nextAnswers[index] = answer;
+      if (!answer) return;
+      const ids = question.multiple ? answer.optionIds ?? [answer.optionId] : [answer.optionId];
+      const selected = question.options.filter(option => ids.includes(option.optionId));
+      if (selected.length) {
+        nextAnswers[index] = question.multiple ? {
+          questionId: question.id,
+          optionId: selected[0].optionId,
+          optionIds: selected.map(option => option.optionId),
+          answer: selected.map(option => option.text).join("; "),
+          tags: [...new Set(selected.flatMap(option => option.tags))],
+        } : answer;
       }
     });
 
@@ -255,7 +252,21 @@ export const StoryQuestionnaire = ({
 
     setAnswers((prev) => {
       const next = prev.slice();
-      next[currentQuestionIndex] = nextAnswer;
+      if (currentQuestion.multiple) {
+        const previous = prev[currentQuestionIndex];
+        const ids = new Set(previous?.optionIds ?? (previous ? [previous.optionId] : []));
+        if (ids.has(option.optionId)) ids.delete(option.optionId);
+        else ids.add(option.optionId);
+        const selected = currentQuestion.options.filter(candidate => ids.has(candidate.optionId));
+        if (!selected.length) delete next[currentQuestionIndex];
+        else next[currentQuestionIndex] = {
+          questionId: currentQuestion.id,
+          optionId: selected[0].optionId,
+          optionIds: selected.map(candidate => candidate.optionId),
+          answer: selected.map(candidate => candidate.text).join("; "),
+          tags: [...new Set(selected.flatMap(candidate => candidate.tags))],
+        };
+      } else next[currentQuestionIndex] = nextAnswer;
       return next;
     });
   };
@@ -426,10 +437,12 @@ export const StoryQuestionnaire = ({
               {currentQuestion.question}
             </motion.h2>
 
+            {currentQuestion.multiple && <p className="-mt-5 mb-6 text-center text-sm text-white/70">Choose all that feel right. You can select more than one.</p>}
+
             {/* Options */}
             <div className="space-y-4 w-full max-w-xl mx-auto">
               {currentQuestion.options.map((option, index) => {
-                const isSelected = currentAnswer?.optionId === option.optionId;
+                const isSelected = (currentAnswer?.optionIds ?? [currentAnswer?.optionId]).includes(option.optionId);
 
                 return (
                   <motion.div
@@ -481,7 +494,7 @@ export const StoryQuestionnaire = ({
                           background: isSelected ? `${factionColor}55` : undefined,
                         }}
                       >
-                        {String.fromCharCode(65 + index)}
+                        {currentQuestion.multiple && isSelected ? <Check aria-hidden="true" className="h-5 w-5" /> : String.fromCharCode(65 + index)}
                       </span>
                       <span
                         className={cn(

@@ -81,8 +81,9 @@ export const CompanionSkins = memo(() => {
               </p>
 
               {unlocked ? (
-                <Button
-                  size="sm"
+                      <Button
+                        size="sm"
+                        disabled={equipSkin.isPending || unequipSkin.isPending}
                   variant={equipped ? "outline" : "default"}
                   className="w-full"
                   onClick={() => {

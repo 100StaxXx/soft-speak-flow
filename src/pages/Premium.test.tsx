@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const access = vi.hoisted(() => ({ hasAccess: false, loading: false }));
+const access = vi.hoisted(() => ({ hasAccess: false, hasEntitlement: false, loading: false }));
 
 vi.mock("@/hooks/useAccessStatus", () => ({
   useAccessStatus: () => access,
@@ -21,6 +21,7 @@ import Premium from "./Premium";
 describe("Premium", () => {
   beforeEach(() => {
     access.hasAccess = false;
+    access.hasEntitlement = false;
     access.loading = false;
   });
 
@@ -31,6 +32,7 @@ describe("Premium", () => {
 
   it("routes an active subscriber to subscription management", () => {
     access.hasAccess = true;
+    access.hasEntitlement = true;
     render(
       <MemoryRouter initialEntries={["/premium"]}>
         <Routes>
@@ -40,5 +42,11 @@ describe("Premium", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Subscription profile")).toBeInTheDocument();
+  });
+
+  it("still offers checkout to users with only tutorial preview access", () => {
+    access.hasAccess = true;
+    render(<MemoryRouter><Premium /></MemoryRouter>);
+    expect(screen.getByText("Cosmiq purchase options")).toBeInTheDocument();
   });
 });

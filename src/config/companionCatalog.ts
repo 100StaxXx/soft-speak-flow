@@ -71,7 +71,8 @@ export type CompanionStoryTone =
   | "epic_adventure"
   | "emotional_heartfelt"
   | "dark_intense"
-  | "whimsical_playful";
+  | "whimsical_playful"
+  | "romantic_fantasy";
 
 export interface CompanionPresetDefinition {
   id: CompanionPresetId;
@@ -357,6 +358,7 @@ export const COMPANION_ELEMENTS: readonly CompanionElementDefinition[] = [
 ] as const;
 
 export const COMPANION_STORY_TONES: readonly CompanionStoryToneDefinition[] = [
+  { value: "romantic_fantasy", label: "Romantic Fantasy", summary: "Enchanted worlds, deep connections, and a bond you choose." },
   {
     value: "soft_gentle",
     label: "Soft & Gentle",

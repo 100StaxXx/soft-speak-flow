@@ -4,10 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   authStatus: "authenticated",
+  userId: "11111111-1111-4111-8111-111111111111",
   addAppListener: vi.fn(),
   addCustomerInfoUpdateListener: vi.fn(),
   configure: vi.fn(),
   getCustomerInfo: vi.fn(),
+  invalidateCustomerInfoCache: vi.fn(),
   getOfferings: vi.fn(),
   getProducts: vi.fn(),
   logIn: vi.fn(),
@@ -26,9 +28,20 @@ const inactiveCustomerInfo = {
   requestDate: "2026-01-01T00:00:00.000Z",
 };
 
+const activeCustomerInfo = (expirationDate = "2099-01-01T00:00:00Z", entitlementId = "cosmiq_pro") => ({
+  ...inactiveCustomerInfo,
+  entitlements: { active: { [entitlementId]: {
+    isActive: true, willRenew: false, productIdentifier: "cosmiq_premium_yearly",
+    latestPurchaseDate: "2026-09-19T00:00:00Z", expirationDate, isSandbox: true,
+  } }, all: {} },
+  subscriptionsByProductIdentifier: { cosmiq_premium_yearly: {
+    storeTransactionId: `tx:${expirationDate}`, expiresDate: expirationDate, isActive: true,
+  } },
+});
+
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
-    user: { id: "11111111-1111-4111-8111-111111111111" },
+    user: { id: mocks.userId },
     status: mocks.authStatus,
   }),
 }));
@@ -74,6 +87,7 @@ vi.mock("@revenuecat/purchases-capacitor", () => ({
     ),
     configure: (...args: unknown[]) => mocks.configure(...args),
     getCustomerInfo: (...args: unknown[]) => mocks.getCustomerInfo(...args),
+    invalidateCustomerInfoCache: (...args: unknown[]) => mocks.invalidateCustomerInfoCache(...args),
     getOfferings: (...args: unknown[]) => mocks.getOfferings(...args),
     getProducts: (...args: unknown[]) => mocks.getProducts(...args) ?? Promise.resolve({ products: [] }),
     logIn: (...args: unknown[]) => mocks.logIn(...args),
@@ -108,6 +122,7 @@ const Probe = () => {
       <span data-testid="products-loading">{String(storeKit.productsLoading)}</span>
       <span data-testid="entitlement-error">{String(storeKit.entitlementError)}</span>
       <span data-testid="entitlement-product">{storeKit.currentEntitlement?.productId ?? ""}</span>
+      <span data-testid="entitlement-expiration">{storeKit.currentEntitlement?.expirationDate ?? ""}</span>
       <span data-testid="entitlement-app-token">{storeKit.currentEntitlement?.appAccountToken ?? ""}</span>
       <span data-testid="entitlement-rc-original-user">
         {storeKit.currentEntitlement?.revenueCatOriginalAppUserId ?? ""}
@@ -170,6 +185,7 @@ describe("StoreKitProvider", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     mocks.authStatus = "authenticated";
+    mocks.userId = "11111111-1111-4111-8111-111111111111";
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -177,6 +193,7 @@ describe("StoreKitProvider", () => {
     mocks.addCustomerInfoUpdateListener.mockResolvedValue("listener-1");
     mocks.configure.mockResolvedValue(undefined);
     mocks.getCustomerInfo.mockResolvedValue({ customerInfo: inactiveCustomerInfo });
+    mocks.invalidateCustomerInfoCache.mockResolvedValue(undefined);
     mocks.getOfferings.mockResolvedValue({ current: null, all: {} });
     mocks.getProducts.mockResolvedValue({ products: [] });
     mocks.checkTrialEligibility.mockResolvedValue({});
@@ -212,7 +229,7 @@ describe("StoreKitProvider", () => {
 
     await waitFor(() => {
       expect(mocks.configure).toHaveBeenCalledTimes(1);
-      expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(2);
+      expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(3);
       expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false");
     });
     expect(screen.getByTestId("products-loading")).toHaveTextContent("false");
@@ -236,6 +253,7 @@ describe("StoreKitProvider", () => {
       },
     };
     mocks.getCustomerInfo
+      .mockResolvedValueOnce({ customerInfo: inactiveCustomerInfo })
       .mockResolvedValueOnce({ customerInfo: inactiveCustomerInfo })
       .mockResolvedValueOnce({ customerInfo: recoveredCustomerInfo });
 
@@ -529,7 +547,7 @@ describe("StoreKitProvider", () => {
 
     await vi.waitFor(() => {
       expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false");
-      expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(2);
+      expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(3);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh Products" }));
@@ -577,6 +595,124 @@ describe("StoreKitProvider", () => {
     mocks.authStatus = "recovering";
     view.rerender(<StoreKitProvider><Probe /></StoreKitProvider>);
     expect(screen.getByTestId("entitlement-product")).toHaveTextContent("cosmiq_premium_yearly");
+  });
+
+  it("fetches the renewal before accepting an expired cached active entitlement", async () => {
+    vi.useRealTimers();
+    mocks.getCustomerInfo
+      .mockResolvedValueOnce({ customerInfo: activeCustomerInfo("2000-01-01T00:00:00Z") })
+      .mockResolvedValue({ customerInfo: activeCustomerInfo() });
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099"));
+    expect(mocks.invalidateCustomerInfoCache).toHaveBeenCalledTimes(1);
+    expect(mocks.syncPurchases).not.toHaveBeenCalled();
+  });
+
+  it("does not expose the previous account's entitlement during an account switch", async () => {
+    vi.useRealTimers();
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: activeCustomerInfo() });
+    const view = render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099"));
+    const oldListener = mocks.addCustomerInfoUpdateListener.mock.calls[0]?.[0];
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: inactiveCustomerInfo });
+    mocks.userId = "22222222-2222-4222-8222-222222222222";
+    view.rerender(<StoreKitProvider><Probe /></StoreKitProvider>);
+    expect(screen.getByTestId("entitlement-product")).toBeEmptyDOMElement();
+    await waitFor(() => expect(mocks.logIn).toHaveBeenCalledWith({ appUserID: mocks.userId }));
+    await waitFor(() => expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false"));
+    act(() => oldListener?.(activeCustomerInfo()));
+    expect(screen.getByTestId("entitlement-product")).toBeEmptyDOMElement();
+  });
+
+  it("finishes bootstrapping the new account when the old account is still configuring", async () => {
+    vi.useRealTimers();
+    let finishConfigure!: () => void;
+    mocks.configure.mockReturnValue(new Promise<void>((resolve) => { finishConfigure = resolve; }));
+    const view = render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(mocks.configure).toHaveBeenCalledTimes(1));
+    mocks.userId = "22222222-2222-4222-8222-222222222222";
+    view.rerender(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await act(async () => { finishConfigure(); });
+    await waitFor(() => expect(mocks.logIn).toHaveBeenCalledWith({ appUserID: mocks.userId }));
+    await waitFor(() => expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false"));
+    expect(screen.getByTestId("entitlement-product")).toBeEmptyDOMElement();
+  });
+
+  it("retries configuration for a new account after the departed account's configuration fails", async () => {
+    vi.useRealTimers();
+    let failConfigure!: (reason: Error) => void;
+    mocks.configure.mockReturnValueOnce(new Promise<void>((_resolve, reject) => { failConfigure = reject; }))
+      .mockResolvedValue(undefined);
+    const view = render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(mocks.configure).toHaveBeenCalledTimes(1));
+    mocks.userId = "22222222-2222-4222-8222-222222222222";
+    view.rerender(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await act(async () => { failConfigure(new Error("Old account setup failed")); });
+    await waitFor(() => expect(mocks.configure).toHaveBeenLastCalledWith(expect.objectContaining({ appUserID: mocks.userId })));
+    await waitFor(() => expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false"));
+    expect(screen.getByTestId("entitlement-error")).toHaveTextContent("false");
+  });
+
+  it("keeps loading during an overlapping refresh when purchase recovery finishes first", async () => {
+    vi.useRealTimers();
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: activeCustomerInfo() });
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099"));
+    let finishRefresh!: (result: { customerInfo: ReturnType<typeof activeCustomerInfo> }) => void;
+    mocks.getCustomerInfo.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Entitlement" }));
+    await waitFor(() => expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Recover" }));
+    await waitFor(() => expect(mocks.getCustomerInfo).toHaveBeenCalledTimes(3));
+    await act(async () => {});
+    expect(screen.getByTestId("storekit-loading")).toHaveTextContent("true");
+    await act(async () => { finishRefresh({ customerInfo: activeCustomerInfo() }); });
+    expect(screen.getByTestId("storekit-loading")).toHaveTextContent("false");
+  });
+
+  it("uses the unexpired SDK cache without forcing a network request", async () => {
+    vi.useRealTimers();
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: activeCustomerInfo() });
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099"));
+    expect(mocks.invalidateCustomerInfoCache).not.toHaveBeenCalled();
+  });
+
+  it.each(["cosmiq_pro", "Cosmiq Pro"])("does not present hosted checkout for an active %s subscriber", async (entitlementId) => {
+    vi.useRealTimers();
+    const { RevenueCatUI } = await import("@revenuecat/purchases-capacitor-ui");
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: activeCustomerInfo(undefined, entitlementId) });
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099"));
+    fireEvent.click(screen.getByRole("button", { name: "Paywall" }));
+    await waitFor(() => expect(mocks.invalidateCustomerInfoCache).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(RevenueCatUI.presentPaywallIfNeeded).not.toHaveBeenCalled();
+  });
+
+  it("refreshes at expiration while open and retains a renewed subscription", async () => {
+    const expiration = new Date(Date.now() + 60_000).toISOString();
+    const initial = activeCustomerInfo(expiration);
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: initial });
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent(expiration);
+    // SDK initially returns the same stale snapshot at the renewal boundary.
+    mocks.getCustomerInfo.mockResolvedValueOnce({ customerInfo: initial })
+      .mockResolvedValue({ customerInfo: activeCustomerInfo() });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+    expect(mocks.invalidateCustomerInfoCache).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("entitlement-expiration")).toHaveTextContent("2099");
+    expect(screen.getByTestId("entitlement-error")).toHaveTextContent("false");
+  });
+
+  it("reports unknown if a stale expired snapshot cannot be refreshed", async () => {
+    vi.useRealTimers();
+    mocks.getCustomerInfo.mockResolvedValue({ customerInfo: activeCustomerInfo("2000-01-01T00:00:00Z") });
+    mocks.invalidateCustomerInfoCache.mockRejectedValue(new Error("Offline"));
+    render(<StoreKitProvider><Probe /></StoreKitProvider>);
+    await waitFor(() => expect(screen.getByTestId("entitlement-error")).toHaveTextContent("true"));
+    expect(screen.getByTestId("entitlement-product")).toHaveTextContent("");
   });
 
   it("keeps direct products when offerings fail", async () => {

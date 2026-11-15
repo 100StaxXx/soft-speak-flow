@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { playStorySound } from '@/utils/storySounds';
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Repeat, CheckCircle2 } from "lucide-react";
 import Confetti from "react-confetti";
@@ -7,6 +8,7 @@ interface CampaignCreatedAnimationProps {
   isVisible: boolean;
   campaignTitle: string;
   habits: Array<{ title: string }>;
+  itemLabel?: "ritual" | "quest";
   onComplete: () => void;
 }
 
@@ -14,8 +16,15 @@ export function CampaignCreatedAnimation({
   isVisible,
   campaignTitle,
   habits,
+  itemLabel = "ritual",
   onComplete,
 }: CampaignCreatedAnimationProps) {
+  const visibleItems = habits.slice(0, 4);
+  const sounded = useRef(false);
+  useEffect(() => {
+    if (isVisible && !sounded.current) void playStorySound('campaign');
+    sounded.current = isVisible;
+  }, [isVisible]);
   const [showConfetti, setShowConfetti] = useState(false);
   const [phase, setPhase] = useState<'title' | 'habits' | 'flyout'>('title');
 
@@ -29,8 +38,8 @@ export function CampaignCreatedAnimation({
     // Phase timing
     const titleTimer = setTimeout(() => setPhase('habits'), 800);
     const confettiTimer = setTimeout(() => setShowConfetti(true), 1200);
-    const flyoutTimer = setTimeout(() => setPhase('flyout'), 2500 + habits.length * 200);
-    const completeTimer = setTimeout(onComplete, 3500 + habits.length * 200);
+    const flyoutTimer = setTimeout(() => setPhase('flyout'), 2500 + visibleItems.length * 200);
+    const completeTimer = setTimeout(onComplete, 3500 + visibleItems.length * 200);
 
     return () => {
       clearTimeout(titleTimer);
@@ -38,7 +47,7 @@ export function CampaignCreatedAnimation({
       clearTimeout(flyoutTimer);
       clearTimeout(completeTimer);
     };
-  }, [isVisible, habits.length, onComplete]);
+  }, [isVisible, visibleItems.length, onComplete]);
 
   if (!isVisible) return null;
 
@@ -48,6 +57,7 @@ export function CampaignCreatedAnimation({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
+        data-blocking-celebration
         className="fixed inset-0 z-[100] flex items-center justify-center bg-background/95 backdrop-blur-sm"
         onClick={onComplete}
       >
@@ -98,7 +108,7 @@ export function CampaignCreatedAnimation({
               </span>
               <Sparkles className="w-6 h-6 text-stardust-gold" />
             </motion.div>
-            <h2 className="text-2xl font-bold bg-gradient-to-r from-primary via-purple-500 to-accent bg-clip-text text-transparent">
+            <h2 className="text-2xl font-bold bg-gradient-to-r from-primary via-primary to-accent bg-clip-text text-transparent">
               {campaignTitle}
             </h2>
           </motion.div>
@@ -116,10 +126,10 @@ export function CampaignCreatedAnimation({
                   animate={{ opacity: 1 }}
                   className="text-center text-sm text-muted-foreground mb-3"
                 >
-                  Cosmiq Rituals added to Today's Agenda
+                  {itemLabel === "quest" ? "Your quests are scheduled" : "Cosmiq Rituals added to Today's Agenda"}
                 </motion.p>
 
-                {habits.map((habit, index) => (
+                {visibleItems.map((habit, index) => (
                   <motion.div
                     key={index}
                     initial={{ opacity: 0, x: -30, scale: 0.9 }}
@@ -165,12 +175,12 @@ export function CampaignCreatedAnimation({
             <motion.div
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ delay: habits.length * 0.15 + 0.3 }}
+              transition={{ delay: visibleItems.length * 0.15 + 0.3 }}
               className="flex items-center gap-2 px-4 py-2 rounded-full bg-accent/20 border border-accent/40"
             >
               <Sparkles className="w-4 h-4 text-accent" />
               <span className="text-sm font-semibold text-accent">
-                {habits.length} Cosmiq Ritual{habits.length !== 1 ? 's' : ''} Ready
+                {habits.length} {itemLabel === "quest" ? "Quest" : "Cosmiq Ritual"}{habits.length !== 1 ? 's' : ''} Ready
               </span>
             </motion.div>
           )}

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNaturalLanguageParser, ParsedTask } from "@/features/tasks/hooks";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { VoiceInputFeedback } from "@/components/voice/VoiceInputFeedback";
 import { cn } from "@/lib/utils";
 import { DIFFICULTY_COLORS, QUEST_FORM_STYLES } from "@/components/quest-shared";
 
@@ -17,16 +18,12 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
   const { input, setInput, parsed, reset } = useNaturalLanguageParser();
   const isQuestSoft = visualStyle === "quest-soft";
 
-  const { isRecording, toggleRecording, isSupported: isVoiceSupported } = useVoiceInput({
-    onInterimResult: (transcript) => {
-      setInput(prev => prev + " " + transcript);
-    },
-    onFinalResult: (transcript) => {
-      setInput(prev => (prev + " " + transcript).trim());
-    },
-    language: "en-US",
-    autoStopOnSilence: true,
+  const [voiceError, setVoiceError] = useState('');
+  const voice = useVoiceInput({
+    onFinalResult: transcript => setInput(prev => (prev + " " + transcript).trim()),
+    onError: setVoiceError,
   });
+  const { isRecording, toggleRecording, isSupported: isVoiceSupported } = voice;
 
   const hasParsedValues = parsed && (
     // Set values
@@ -85,6 +82,7 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
 
       <div className="flex gap-2">
         <Input
+          disabled={isRecording}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="e.g., 'at 3pm for 1 hour daily for body'"
@@ -94,7 +92,11 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
           <Button
             variant={isRecording ? "destructive" : "outline"}
             size="icon"
-            onClick={toggleRecording}
+            type="button"
+            aria-label={isRecording ? "Stop voice input" : "Use voice input"}
+            aria-pressed={isRecording}
+            disabled={voice.state === "stopping"}
+            onClick={() => { setVoiceError(''); toggleRecording(); }}
             className={cn("shrink-0", isQuestSoft && QUEST_FORM_STYLES.iconSecondaryButton)}
           >
             {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -102,6 +104,8 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
         )}
       </div>
 
+      <VoiceInputFeedback {...voice} onStop={voice.stopRecording} onCancel={voice.cancelRecording}/>
+      {voiceError && <p role="alert" className="text-sm text-destructive">{voiceError}</p>}
       {hasParsedValues && (
         <div className="flex flex-wrap gap-2">
           {/* Set values */}
@@ -223,6 +227,7 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
           variant="ghost"
           size="sm"
           onClick={() => {
+            voice.cancelRecording();
             reset();
             setIsExpanded(false);
           }}
@@ -233,7 +238,7 @@ export function NaturalLanguageEditor({ onApply, visualStyle = "default" }: Natu
         <Button
           size="sm"
           onClick={handleApply}
-          disabled={!hasParsedValues}
+          disabled={!hasParsedValues || isRecording}
           className={cn("flex-1 gap-1", isQuestSoft && DIFFICULTY_COLORS.medium.primaryButton)}
         >
           <Check className="h-3 w-3" />

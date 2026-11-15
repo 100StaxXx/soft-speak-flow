@@ -30,7 +30,7 @@ import {
   type WallpaperPageKey,
 } from "@/shared/wallpaperCatalog";
 
-type LiveWallpaperManifestRow = Database["public"]["Views"]["live_wallpaper_manifest_v"]["Row"];
+type LiveWallpaperManifestRow = Database["public"]["Views"]["cosmiq_live_wallpaper_manifest_v"]["Row"];
 
 export interface ResolvedWallpaper {
   dateKey: string;
@@ -56,7 +56,7 @@ interface WallpaperManifestContextValue {
 
 const WallpaperManifestContext = createContext<WallpaperManifestContextValue | null>(null);
 
-const CACHE_KEY = "wallpaper-manifest-cache-v2";
+const CACHE_KEY = "cosmiq-wallpaper-manifest-cache-v1";
 const CACHE_VERSION = 3;
 
 interface WallpaperManifestCachePayload {
@@ -213,7 +213,7 @@ export const fetchWallpaperManifest = async (
   }
 
   const { data, error } = await supabase
-    .from("live_wallpaper_manifest_v")
+    .from("cosmiq_live_wallpaper_manifest_v")
     .select("for_date, page_key, assignment_source, image_url, mobile_focus_x, mobile_focus_y, desktop_focus_x, desktop_focus_y, updated_at")
     .in("for_date", uniqueDates);
 

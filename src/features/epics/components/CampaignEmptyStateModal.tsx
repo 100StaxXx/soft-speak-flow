@@ -82,7 +82,7 @@ export const CampaignEmptyStateModal = memo(function CampaignEmptyStateModal({ o
             {/* Loading shimmer effect */}
             {isLoading && (
               <motion.div
-                className="absolute inset-0 bg-gradient-to-br from-primary/20 via-purple-500/10 to-pink-500/20"
+                className="absolute inset-0 bg-gradient-to-br from-primary/20 via-primary/10 to-primary/20"
                 animate={{ opacity: [0.5, 0.8, 0.5] }}
                 transition={{ duration: 2, repeat: Infinity }}
               />
@@ -182,7 +182,7 @@ export const CampaignEmptyStateModal = memo(function CampaignEmptyStateModal({ o
                   
                   {/* Trail behind rocket */}
                   <motion.div 
-                    className="absolute left-1.5 top-1/2 -translate-y-1/2 h-10 rounded-full bg-gradient-to-r from-primary/60 via-purple-500/40 to-transparent"
+                    className="absolute left-1.5 top-1/2 -translate-y-1/2 h-10 rounded-full bg-gradient-to-r from-primary/60 via-primary/40 to-transparent"
                     style={{ 
                       width: trailWidth,
                       opacity: trailOpacity,
@@ -219,7 +219,7 @@ export const CampaignEmptyStateModal = memo(function CampaignEmptyStateModal({ o
                     }}
                     whileDrag={{ scale: 1.15 }}
                     whileHover={{ scale: 1.05 }}
-                    className="relative w-13 h-13 rounded-full bg-gradient-to-br from-primary via-purple-500 to-pink-500 flex items-center justify-center cursor-grab active:cursor-grabbing z-10"
+                    className="relative w-13 h-13 rounded-full bg-gradient-to-br from-primary via-primary to-primary flex items-center justify-center cursor-grab active:cursor-grabbing z-10"
                     style={{ 
                       x: dragX, 
                       width: 52, 
@@ -228,7 +228,7 @@ export const CampaignEmptyStateModal = memo(function CampaignEmptyStateModal({ o
                     }}
                   >
                     <motion.div style={{ rotate: rocketRotation }}>
-                      <Rocket className="w-6 h-6 text-white" />
+                      <Rocket className="w-6 h-6 text-primary-foreground" />
                     </motion.div>
                   </motion.div>
                   

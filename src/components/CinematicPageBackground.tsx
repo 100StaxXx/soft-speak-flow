@@ -9,6 +9,7 @@ import { useResolvedWallpaper, useWallpaperManifest } from "@/contexts/Wallpaper
 import { useMotionProfile } from "@/hooks/useMotionProfile";
 import { useDeviceOrientation } from "@/hooks/useDeviceOrientation";
 import { useTimeColors } from "@/hooks/useTimeColors";
+import "./cinematicBackgroundMotion.css";
 
 interface CinematicPageBackgroundProps {
   preset: CinematicPageBackgroundKey;
@@ -58,11 +59,15 @@ export const CinematicPageBackground = memo(({ preset }: CinematicPageBackground
     return Boolean(capacitor?.isNativePlatform?.() && capacitor?.getPlatform?.() === "ios");
   }, []);
 
+  // Keep the native performance policy elsewhere. The companion scene uses only
+  // inexpensive CSS transform/opacity motion; it does not enable native parallax.
+  const allowCompanionAmbient = preset === "companion" && isNativeIOS && !signals.isLowPowerMode;
   const shouldAnimateOverlay = isTabActive
-    && capabilities.allowBackgroundAnimation
+    && (capabilities.allowBackgroundAnimation || allowCompanionAmbient)
     && !signals.isBackgrounded
     && !signals.prefersReducedMotion
-    && !isNativeIOS
+    && (!isNativeIOS || allowCompanionAmbient)
+    && !signals.isLowPowerMode
     && presetConfig.showCosmicOverlay;
 
   const shouldRunParallax = isTabActive
@@ -73,8 +78,8 @@ export const CinematicPageBackground = memo(({ preset }: CinematicPageBackground
 
   const { gamma, beta, permitted } = useDeviceOrientation({ enabled: shouldRunParallax });
   const stars = useMemo(
-    () => generateAmbientStars(presetConfig.showCosmicOverlay ? (shouldAnimateOverlay ? 12 : 8) : 0),
-    [presetConfig.showCosmicOverlay, shouldAnimateOverlay],
+    () => generateAmbientStars(presetConfig.showCosmicOverlay ? Math.min(capabilities.maxParticles, isNativeIOS ? 8 : 12) : 0),
+    [presetConfig.showCosmicOverlay, capabilities.maxParticles, isNativeIOS],
   );
 
   const syncParallaxTarget = useCallback((x: number, y: number) => {
@@ -152,7 +157,8 @@ export const CinematicPageBackground = memo(({ preset }: CinematicPageBackground
       />
 
       {resolvedWallpaper ? (
-        <>
+        <div className={preset === "companion" ? "cinematic-companion-drift" : "absolute inset-0"}
+          data-testid="cinematic-wallpaper-layer" data-active={shouldAnimateOverlay}>
           <StaticBackgroundImage
             background={resolvedWallpaper.background}
             className="absolute inset-0 h-full w-full object-cover select-none md:hidden"
@@ -169,7 +175,7 @@ export const CinematicPageBackground = memo(({ preset }: CinematicPageBackground
             onError={() => reportWallpaperRenderError(preset, resolvedWallpaper.imageUrl)}
             testId="cinematic-background-image-desktop"
           />
-        </>
+        </div>
       ) : null}
 
       <div

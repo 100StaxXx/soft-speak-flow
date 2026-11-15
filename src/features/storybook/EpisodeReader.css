@@ -1,0 +1,134 @@
+/* The book frame stays still while its pages scroll. */
+.episode-reader {
+  color-scheme: dark;
+  --muted-foreground: 239 19% 78%;
+  --background: 241 30% 12%;
+  --accent: 246 24% 26%;
+  --accent-foreground: 40 65% 93%;
+  --border: 247 17% 35%;
+  color: #f3e9dc;
+  border: 1px solid #a18457;
+  background:
+    radial-gradient(ellipse at 85% 0%, #533950ab, transparent 52%),
+    radial-gradient(ellipse at 6% 10%, #29335f, transparent 57%),
+    #181729;
+  box-shadow: inset 0 0 0 4px #171628, inset 0 0 0 5px #786341,
+    0 18px 65px #080810b3;
+}
+.episode-reader__scroll {
+  min-width: 0;
+  margin: 6px;
+  padding: clamp(1rem, 4vw, 2.75rem);
+  scrollbar-width: thin;
+  scrollbar-color: #766a83 transparent;
+}
+.episode-reader > button:last-child {
+  width: 44px;
+  height: 44px;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  color: #f8e9c0;
+  opacity: 1;
+}
+.episode-reader__masthead {
+  position: relative;
+  padding: 0 1rem 1.35rem;
+  text-align: center;
+}
+.episode-reader__masthead::after, .episode-reader__star::before, .episode-reader__star::after {
+  content: "";
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #bf9e66, transparent);
+}
+.episode-reader__masthead::after {
+  position: absolute;
+  inset: auto 4% 0;
+}
+.episode-reader__star {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  margin: .15rem auto .5rem;
+  color: #edcd90;
+  font-size: 1.15rem;
+  line-height: 1;
+}
+.episode-reader__star::before, .episode-reader__star::after { width: 2.8rem; }
+.episode-reader .episode-reader__title {
+  font-family: 'Cinzel', 'Palatino Linotype', Palatino, Georgia, serif;
+  font-size: clamp(1.95rem, 6.8vw, 3.45rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: #f5d6a0;
+}
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .episode-reader__masthead .episode-reader__title {
+    background: linear-gradient(172deg, #fff6d6 20%, #e6bd7c 52%, #fff0c7 66%, #dfb37a 92%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+.episode-reader__date { margin-top: .65rem; color: #c8c3d7; }
+.episode-reader__folio {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .15em;
+  text-transform: uppercase;
+  color: #e7c993;
+}
+.episode-reader__folio::after {
+  content: "";
+  width: 2.75rem;
+  height: 1px;
+  background: linear-gradient(90deg, #b39a70, transparent);
+}
+.episode-reader__prose {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  font-size: clamp(1.1rem, 2.5vw, 1.26rem);
+  line-height: 1.65;
+  color: #f3eadf;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  .episode-reader__masthead .episode-reader__title { background: none; color: CanvasText; }
+}
+.episode-reader {
+  --foreground: 38 46% 90%;
+  --card: 245 22% 17%;
+  --primary: 39 60% 76%;
+  --primary-foreground: 242 32% 14%;
+}
+.episode-reader__prose[data-opening="true"]::first-letter {
+  font-family: 'Cinzel', Palatino, Georgia, serif;
+  font-size: 1.75em;
+  line-height: 1;
+  color: #f2d29c;
+}
+.episode-reader__scroll { grid-template-columns: minmax(0, 1fr); }
+.episode-reader__scroll button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.episode-reader__tablist { display: flex; width: 100%; margin-bottom: .9rem; background: #252339; border-color: #c7ae733d; }
+.episode-reader__tablist button { flex: 1; min-height: 40px; }
+.episode-reader__tablist button[data-state="active"] { background: #efe0b7; color: #282239; }
+.episode-reader__notes { display: grid; gap: .8rem; padding: .65rem .25rem 1rem; line-height: 1.6; }
+.episode-reader__notes h2, .episode-reader__notes h3, .episode-reader__notes dt { color: #f2dca8; font-family: Georgia, serif; }
+.episode-reader__notes h2 { font-size: 1.35rem; }
+.episode-reader__notes dl > div + div, .episode-reader__notes article + article { margin-top: .8rem; }
+.episode-reader__notes blockquote { margin-top: .5rem; padding-left: .9rem; border-left: 2px solid #c7ae7370; }
+.episode-reader__notes cite { display: block; font-size: .8rem; margin-top: .35rem; }
+.episode-reader__tabs [role="tabpanel"][hidden] { display: none; }

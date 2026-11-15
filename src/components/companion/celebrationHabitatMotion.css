@@ -1,0 +1,306 @@
+/* Transform/opacity-only motion. No new media, shaders, or per-frame JS. */
+.celebration-habitat-motion {
+  --habitat-play-state: paused;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.celebration-habitat-motion[data-active="true"] {
+  --habitat-play-state: running;
+}
+.celebration-habitat-pan {
+  position: absolute;
+  inset: -4%;
+  animation: habitat-depth-drift 12s ease-in-out infinite alternate;
+  animation-play-state: var(--habitat-play-state);
+}
+.celebration-habitat-atmosphere {
+  /* Keep the creature's face/body clear, including portraits with baked-in scenery. */
+  -webkit-mask-image: radial-gradient(
+    ellipse at 50% 54%,
+    transparent 18%,
+    #0008 42%,
+    #000 72%
+  );
+  mask-image: radial-gradient(
+    ellipse at 50% 54%,
+    transparent 18%,
+    #0008 42%,
+    #000 72%
+  );
+}
+.celebration-habitat-sky, .celebration-habitat-ground {
+  position: absolute;
+  pointer-events: none;
+  animation: habitat-light-drift 8s ease-in-out infinite alternate;
+  animation-play-state: var(--habitat-play-state);
+}
+.celebration-habitat-sky {
+  inset: -12% -16% 22%;
+  background: radial-gradient(ellipse at 40% 20%, #ffebbd35, transparent 65%);
+}
+.celebration-habitat-ground {
+  inset: 67% -18% -10%;
+  background: radial-gradient(ellipse at 50% 60%, #fff0ca22, transparent 65%);
+  animation-name: habitat-ground-shimmer;
+  animation-duration: 7s;
+}
+.celebration-habitat-particle {
+  position: absolute;
+  width: var(--particle-size);
+  height: var(--particle-size);
+  border-radius: 50%;
+  background: #fff1c1;
+  opacity: 0.45;
+  box-shadow: 0 0 5px #fff2b64d;
+  animation: habitat-mote-rise var(--particle-duration) ease-in-out
+    var(--particle-delay) infinite both;
+  animation-play-state: var(--habitat-play-state);
+}
+
+/* Ice: moving aurora, falling snow, low icy reflection. */
+.celebration-habitat-atmosphere[data-element="ice"] .celebration-habitat-sky {
+  background:
+    linear-gradient(
+      115deg,
+      transparent 22%,
+      #86ffd635 34%,
+      #a6bbff40 47%,
+      transparent 61%
+    ),
+    radial-gradient(ellipse at 75% 8%, #caf5ff55, transparent 65%);
+  animation-name: habitat-aurora-sway;
+}
+.celebration-habitat-atmosphere[data-element="ice"]
+  .celebration-habitat-ground {
+  background: repeating-linear-gradient(
+    174deg,
+    transparent 0 16px,
+    #d5ffff24 18px,
+    transparent 22px 32px
+  );
+  opacity: 0.4;
+}
+.celebration-habitat-atmosphere[data-element="ice"]
+  .celebration-habitat-particle {
+  background: #efffff;
+  box-shadow: 0 0 4px #c5f9ff55;
+  animation-name: habitat-snow-fall;
+  animation-timing-function: linear;
+}
+/* Fire: warm moving light and slow rising embers, never flashing flames. */
+.celebration-habitat-atmosphere[data-element="fire"] .celebration-habitat-sky {
+  background:
+    radial-gradient(ellipse at 12% 70%, #ff9f493a, transparent 65%),
+    radial-gradient(ellipse at 100% 35%, #ff765731, transparent 65%);
+}
+.celebration-habitat-atmosphere[data-element="fire"]
+  .celebration-habitat-ground {
+  background: radial-gradient(ellipse at 60% 100%, #ffc06e60, transparent 70%);
+}
+.celebration-habitat-atmosphere[data-element="fire"]
+  .celebration-habitat-particle {
+  background: #ffd28d;
+  box-shadow: 0 0 6px #ff9b6473;
+  animation-name: habitat-ember-rise;
+}
+/* Nature: swaying sunbeams and a few drifting leaves. */
+.celebration-habitat-atmosphere[data-element="nature"]
+  .celebration-habitat-sky {
+  background:
+    repeating-linear-gradient(
+      114deg,
+      transparent 0 15%,
+      #e9ffd220 18%,
+      transparent 23% 36%
+    ),
+    radial-gradient(ellipse at 10% 5%, #fff0a842, transparent 60%);
+}
+.celebration-habitat-atmosphere[data-element="nature"]
+  .celebration-habitat-ground {
+  background: radial-gradient(ellipse at 70% 85%, #b9ec9440, transparent 65%);
+}
+.celebration-habitat-atmosphere[data-element="nature"]
+  .celebration-habitat-particle {
+  width: 5px;
+  height: 9px;
+  border-radius: 2px 90% 2px 90%;
+  background: #c4e5a3;
+  box-shadow: none;
+  animation-name: habitat-leaf-drift;
+}
+/* Storm: sliding cloud mist and fine windblown rain. No lightning/strobes. */
+.celebration-habitat-atmosphere[data-element="storm"] .celebration-habitat-sky {
+  background:
+    radial-gradient(ellipse at 20% 22%, #cad4f13d, transparent 55%),
+    radial-gradient(ellipse at 85% 12%, #a5bde84d, transparent 53%);
+}
+.celebration-habitat-atmosphere[data-element="storm"]
+  .celebration-habitat-ground {
+  background: radial-gradient(ellipse at 30% 65%, #d2e6f242, transparent 70%);
+}
+.celebration-habitat-atmosphere[data-element="storm"]
+  .celebration-habitat-particle {
+  width: 1px;
+  height: 12px;
+  background: linear-gradient(transparent, #d6e8ff80);
+  box-shadow: none;
+  animation-name: habitat-rain-drift;
+  animation-timing-function: linear;
+}
+/* Light: golden shafts and suspended, glowing dust. */
+.celebration-habitat-atmosphere[data-element="light"] .celebration-habitat-sky {
+  background:
+    repeating-linear-gradient(
+      110deg,
+      transparent 0 18%,
+      #ffe9a631 22%,
+      transparent 29% 39%
+    ),
+    radial-gradient(ellipse at 40% 0%, #ffefbb52, transparent 65%);
+}
+.celebration-habitat-atmosphere[data-element="light"]
+  .celebration-habitat-ground {
+  background: radial-gradient(ellipse at 50% 70%, #ffe3ac45, transparent 68%);
+}
+/* Void: drifting nebula light and slowly breathing stars. */
+.celebration-habitat-atmosphere[data-element="void"] .celebration-habitat-sky {
+  background:
+    radial-gradient(ellipse at 10% 20%, #c4a1ff50, transparent 57%),
+    radial-gradient(ellipse at 85% 42%, #a3bdff40, transparent 62%);
+  animation-name: habitat-aurora-sway;
+}
+.celebration-habitat-atmosphere[data-element="void"]
+  .celebration-habitat-ground {
+  background: radial-gradient(ellipse at 30% 60%, #a090ff3d, transparent 66%);
+}
+.celebration-habitat-atmosphere[data-element="void"]
+  .celebration-habitat-particle {
+  background: #e9dfff;
+  box-shadow: 0 0 7px #c9aeff70;
+  animation-name: habitat-star-drift;
+}
+
+@keyframes habitat-depth-drift {
+  from {
+    transform: translate3d(-0.6%, 0.2%, 0) scale(1.01);
+  }
+  to {
+    transform: translate3d(0.6%, -0.4%, 0) scale(1.035);
+  }
+}
+@keyframes habitat-light-drift {
+  from {
+    transform: translate3d(-4%, 0, 0);
+    opacity: 0.5;
+  }
+  to {
+    transform: translate3d(5%, 2%, 0);
+    opacity: 0.85;
+  }
+}
+@keyframes habitat-aurora-sway {
+  from {
+    transform: translate3d(-5%, -2%, 0) skewX(-6deg);
+    opacity: 0.5;
+  }
+  to {
+    transform: translate3d(5%, 2%, 0) skewX(6deg);
+    opacity: 0.8;
+  }
+}
+@keyframes habitat-ground-shimmer {
+  from {
+    transform: translate3d(-4%, 0, 0) scaleX(0.96);
+    opacity: 0.25;
+  }
+  to {
+    transform: translate3d(4%, 1%, 0) scaleX(1.04);
+    opacity: 0.5;
+  }
+}
+@keyframes habitat-snow-fall {
+  0% {
+    transform: translate3d(0, -40px, 0);
+    opacity: 0;
+  }
+  20%, 70% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(var(--particle-drift), 110px, 0);
+    opacity: 0;
+  }
+}
+@keyframes habitat-ember-rise {
+  0% {
+    transform: translate3d(0, 50px, 0) scale(0.8);
+    opacity: 0;
+  }
+  25%, 65% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(var(--particle-drift), -100px, 0) scale(0.5);
+    opacity: 0;
+  }
+}
+@keyframes habitat-leaf-drift {
+  0% {
+    transform: translate3d(-15px, -40px, 0) rotate(-20deg);
+    opacity: 0;
+  }
+  20%, 70% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: translate3d(var(--particle-drift), 85px, 0) rotate(80deg);
+    opacity: 0;
+  }
+}
+@keyframes habitat-rain-drift {
+  0% {
+    transform: translate3d(20px, -70px, 0) rotate(14deg);
+    opacity: 0;
+  }
+  20%, 75% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: translate3d(-18px, 120px, 0) rotate(14deg);
+    opacity: 0;
+  }
+}
+@keyframes habitat-mote-rise {
+  0% {
+    transform: translate3d(0, 20px, 0);
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate3d(var(--particle-drift), -40px, 0);
+    opacity: 0;
+  }
+}
+@keyframes habitat-star-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.7);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(6px, -10px, 0) scale(1);
+    opacity: 0.7;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .celebration-habitat-motion *,
+  .celebration-habitat-motion *::before,
+  .celebration-habitat-motion *::after {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}

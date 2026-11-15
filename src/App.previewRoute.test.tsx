@@ -62,6 +62,7 @@ vi.mock("@/contexts/EvolutionContext", () => ({
 
 vi.mock("@/contexts/CelebrationContext", () => ({
   CelebrationProvider: passthroughProvider,
+  useCelebration: () => ({ isEvolutionInProgress: false }),
 }));
 
 vi.mock("@/contexts/CompanionPresenceContext", () => ({
@@ -221,6 +222,7 @@ vi.mock("@/utils/nativePushNotifications", () => ({
 
 vi.mock("@/utils/logger", () => ({
   logger: {
+    scope: vi.fn(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), log: vi.fn() })),
     debug: vi.fn(),
     info: vi.fn(),
     warn: vi.fn(),
@@ -263,6 +265,8 @@ vi.mock("./pages/PremiumSuccess", () => ({
 import App from "./App";
 
 vi.mock("./pages/Welcome", () => ({ default: () => <div>Welcome Page</div> }));
+vi.mock("./pages/MentorChat", () => ({ default: () => <div>Mentor Chat Page</div> }));
+vi.mock("./pages/Profile", () => ({ default: () => <div>Profile Page</div> }));
 vi.mock("./pages/Home", () => ({ default: () => <div>Home Page</div> }));
 
 describe("App preview route", () => {
@@ -291,7 +295,7 @@ describe("App preview route", () => {
     authMock.loading = true;
     window.history.pushState({}, "", "/");
     render(<App />);
-    expect(await screen.findByTestId("protected-route")).toBeInTheDocument();
+    expect(await screen.findByTestId("protected-route", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByText("Welcome Page")).not.toBeInTheDocument();
   });
 

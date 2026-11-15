@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(() => vi.restoreAllMocks());
 
 const mocks = vi.hoisted(() => {
   const fromMock = vi.fn();
 
   return {
     fromMock,
+    persistCompletion: vi.fn(),
     isMacSession: vi.fn(),
     insertPayload: null as Record<string, unknown> | null,
     recentEncounterRows: [] as Array<Record<string, unknown>>,
@@ -19,6 +22,8 @@ vi.mock("@/integrations/supabase/client", () => ({
     from: mocks.fromMock,
   },
 }));
+
+vi.mock('@/services/encounterCompletion', () => ({ persistEncounterCompletion: mocks.persistCompletion }));
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -260,7 +265,7 @@ describe("generateAdversary reusable roster", () => {
         { recentMiniGames: ["energy_beam", "tap_sequence"] },
       );
 
-      expect(adversary.miniGameType).toBe("orb_match");
+      expect(adversary.miniGameType).toBe("word_rush");
       expect(adversary.miniGameType).not.toBe("energy_beam");
       expect(adversary.miniGameType).not.toBe("tap_sequence");
     });
@@ -276,15 +281,31 @@ describe("generateAdversary reusable roster", () => {
         { recentMiniGames: [...RESIST_RANDOM_MINIGAME_POOL] },
       );
 
-      expect(adversary.miniGameType).toBe("energy_beam");
+      expect(adversary.miniGameType).toBe(RESIST_RANDOM_MINIGAME_POOL[0]);
       expect(RESIST_RANDOM_MINIGAME_POOL).toContain(adversary.miniGameType);
     });
   });
 });
 
+it('selects all eleven games across 8000 new Resist sessions without repeating the last two', () => {
+  let seed=0x12345678;
+  const random=vi.spyOn(Math,'random').mockImplementation(() => { seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; });
+  const seen=new Map<string,number>(); let recent: typeof RESIST_RANDOM_MINIGAME_POOL[number][]=[];
+  try {
+    for (let i=0;i<8000;i++) {
+      const game=generateAdversary('urge_resist',undefined,'distraction',undefined,{recentMiniGames:recent}).miniGameType;
+      expect(recent).not.toContain(game); expect(RESIST_RANDOM_MINIGAME_POOL).toContain(game);
+      seen.set(game,(seen.get(game)??0)+1); recent=[game,...recent].slice(0,2);
+    }
+    expect(seen.size).toBe(RESIST_RANDOM_MINIGAME_POOL.length); for (const count of seen.values()) expect(count).toBeGreaterThan(500);
+  } finally { random.mockRestore(); }
+});
+
 describe("useAstralEncounters roster integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    mocks.persistCompletion.mockReset();
     mocks.isMacSession.mockReset();
     mocks.isMacSession.mockReturnValue(false);
     mocks.insertPayload = null;
@@ -346,6 +367,7 @@ describe("useAstralEncounters roster integration", () => {
         "Enemy 10",
       ],
       recentMiniGames: ["orb_match", "energy_beam"],
+      recentThemes: Array(12).fill("distraction"),
     });
 
     expect(mocks.insertPayload).toMatchObject({
@@ -416,4 +438,46 @@ describe("useAstralEncounters roster integration", () => {
     expect(mocks.insertPayload).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
   });
+  it('resumes the same habit without drawing another game', async () => {
+    mocks.recentEncounterRows=[{...createEncounterRow('pending','Saved enemy','orb_match'),trigger_type:'urge_resist',trigger_source_id:'habit-1'}];
+    const {result}=renderHook(()=>useAstralEncounters(),{wrapper:createWrapper()});
+    let outcome;
+    await act(async()=>{outcome=await result.current.checkEncounterTrigger('urge_resist','habit-1');});
+    expect(outcome).toMatchObject({ok:true,resumed:true,started:false});
+    expect(mocks.insertPayload).toBeNull(); expect(result.current.activeEncounter?.adversary.miniGameType).toBe('orb_match');
+  });
+  it('never attributes another habit’s pending session to the newly tapped habit', async () => {
+    mocks.recentEncounterRows=[{...createEncounterRow('pending','Saved enemy','orb_match'),trigger_type:'urge_resist',trigger_source_id:'habit-1'}];
+    const {result}=renderHook(()=>useAstralEncounters(),{wrapper:createWrapper()});
+    let outcome;
+    await act(async()=>{outcome=await result.current.checkEncounterTrigger('urge_resist','habit-2');});
+    expect(outcome).toMatchObject({ok:false,reason:'different_pending'}); expect(mocks.insertPayload).toBeNull();
+    await act(async()=>{outcome=await result.current.checkEncounterTrigger('urge_resist','habit-2',undefined,'anxiety',undefined,{replacePending:true});});
+    expect(outcome).toMatchObject({ok:true,started:true,resumed:false});
+    expect(mocks.insertPayload).toMatchObject({trigger_source_id:'habit-2',trigger_type:'urge_resist'});
+  });
+
+  it('does not abandon an unsaved result when another habit is selected', async () => {
+    localStorage.setItem('cosmiq:encounter-results:user-1',JSON.stringify([{encounterId:'pending',accuracy:90,phasesCompleted:1,usedTiltControls:false,resisted:true}]));
+    mocks.persistCompletion.mockRejectedValue(new Error('offline'));
+    const {result}=renderHook(()=>useAstralEncounters(),{wrapper:createWrapper()});
+    let outcome;
+    await act(async()=>{outcome=await result.current.checkEncounterTrigger('urge_resist','habit-2',undefined,'anxiety',undefined,{replacePending:true});});
+    expect(outcome).toMatchObject({ok:false,reason:'save_pending'}); expect(mocks.insertPayload).toBeNull();
+    expect(localStorage.getItem('cosmiq:encounter-results:user-1')).toContain('pending');
+    localStorage.clear();
+  });
+
+});
+
+it('rotates all eleven challenger themes independently of the bad habit category', () => {
+  const recent: string[] = [];
+  const names: string[] = [];
+  for (let n=0; n<44; n++) {
+    const adversary = generateAdversary('urge_resist', undefined, 'distraction', undefined, {recentThemes: recent.slice(0,10), avoidNames: names.slice(0,10)});
+    expect(recent.slice(0,10)).not.toContain(adversary.theme);
+    expect(names.slice(0,10)).not.toContain(adversary.name);
+    recent.unshift(adversary.theme); names.unshift(adversary.name);
+  }
+  expect(new Set(recent.slice(0,11)).size).toBe(11);
 });

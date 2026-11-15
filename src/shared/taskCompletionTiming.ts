@@ -1,9 +1,12 @@
+import { calendarZonedDate } from '../../supabase/functions/_shared/calendarTime';
 export interface TaskCompletionDisciplineAwardInput {
   taskId: string;
   taskDate: string;
   habitSourceId: string | null;
   scheduledTime: string | null;
   completedAt: Date;
+  estimatedDuration?: number | null;
+  scheduleTimezone?: string | null;
 }
 
 export type TaskCompletionDisciplineAward =
@@ -14,13 +17,20 @@ export type TaskCompletionDisciplineAward =
 export const isTaskCompletionOnTime = (
   scheduledTime: string | null,
   completedAt: Date,
+  schedule?: {taskDate?: string | null; estimatedDuration?: number | null; scheduleTimezone?: string | null},
 ): boolean | null => {
   if (!scheduledTime) return null;
-
-  const scheduledHour = Number.parseInt(scheduledTime.split(":")[0] ?? "", 10);
-  if (Number.isNaN(scheduledHour)) return null;
-
-  return Math.abs(scheduledHour - completedAt.getHours()) <= 1;
+  const zone = schedule?.scheduleTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const date = schedule?.taskDate || `${completedAt.getFullYear()}-${String(completedAt.getMonth()+1).padStart(2,'0')}-${String(completedAt.getDate()).padStart(2,'0')}`;
+  try {
+    const start = calendarZonedDate(date, scheduledTime.slice(0,5), zone).getTime();
+    const duration = schedule?.estimatedDuration;
+    if (duration != null && (!Number.isFinite(duration) || duration < 0)) return null;
+    // Completing during the planned task, or within an hour of its end, counts.
+    // Use full instants so long and overnight quests do not lose their credit.
+    const end = start + (duration ?? 0) * 60000;
+    return completedAt.getTime() >= start && completedAt.getTime() <= end + 60 * 60000;
+  } catch { return null; }
 };
 
 export const getTaskCompletionDisciplineAward = ({
@@ -29,6 +39,8 @@ export const getTaskCompletionDisciplineAward = ({
   habitSourceId,
   scheduledTime,
   completedAt,
+  estimatedDuration,
+  scheduleTimezone,
 }: TaskCompletionDisciplineAwardInput): TaskCompletionDisciplineAward => {
   if (habitSourceId) {
     return {
@@ -38,7 +50,7 @@ export const getTaskCompletionDisciplineAward = ({
     };
   }
 
-  if (isTaskCompletionOnTime(scheduledTime, completedAt)) {
+  if (isTaskCompletionOnTime(scheduledTime, completedAt, {taskDate, estimatedDuration, scheduleTimezone})) {
     return {
       kind: "planned_task_on_time",
       taskId,

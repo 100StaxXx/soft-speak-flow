@@ -5,6 +5,7 @@ export interface EpicHabitRecord {
   habit_id: string;
   habits: {
     id: string;
+  ritual_settings?: import("@/utils/ritualPlan").RitualSettings | null;
     user_id?: string | null;
     title: string;
     difficulty: string;
@@ -14,11 +15,16 @@ export interface EpicHabitRecord {
     custom_days?: number[] | null;
     custom_month_days?: number[] | null;
     preferred_time?: string | null;
+    reminder_enabled?: boolean | null;
+    reminder_minutes_before?: number | null;
+    created_at?: string | null;
+    is_active?: boolean | null;
     category?: string | null;
   } | null;
 }
 
 export interface EpicRecord {
+  planning_mode?: "rituals" | "manual";
   id: string;
   user_id: string;
   owner_user_id?: string | null;
@@ -52,7 +58,7 @@ type EpicHabitRemoteRecord = EpicHabitRecord & {
 const EPIC_HABITS_SELECT = `
   epic_id,
   habit_id,
-  habits(id, user_id, title, difficulty, description, frequency, estimated_minutes, custom_days, custom_month_days, preferred_time, category)
+  habits(*)
 `;
 
 const normalizeEpicForViewer = (epic: EpicRecord, viewerUserId: string): EpicRecord => ({

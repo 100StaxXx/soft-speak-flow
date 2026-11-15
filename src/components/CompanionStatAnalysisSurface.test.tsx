@@ -118,8 +118,8 @@ vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: ReactNode }) => (
     <div data-testid="responsive-container">{children}</div>
   ),
-  RadarChart: ({ children }: { children: ReactNode }) => (
-    <div data-testid="radar-chart">{children}</div>
+  RadarChart: ({ children, data }: { children: ReactNode; data: unknown[] }) => (
+    <div data-testid="radar-chart" data-values={JSON.stringify(data)}>{children}</div>
   ),
   PolarGrid: () => <div data-testid="polar-grid" />,
   PolarAngleAxis: () => <div data-testid="polar-angle-axis" />,
@@ -336,6 +336,16 @@ describe("CompanionStatAnalysisSurface", () => {
     globalThis.Image = originalImage;
   });
 
+  it('shows the chosen class and live synchronized level while retaining the saved stats reading', () => {
+    mocks.useCompanionStatAnalysisMock.mockReturnValue({analysis:{...analysis,characterClass:'mage',classProgression:{level:8,stage:3,companionLevel:13,nextLevelAtCompanionLevel:15}},cached:true,isLoading:false,isRefreshing:false,isRegeneratingTitleCard:false,refreshAnalysis:mocks.refreshAnalysisMock,regenerateTitleCard:mocks.regenerateTitleCardMock});
+    render(<CompanionStatAnalysisSurface open onOpenChange={vi.fn()} layoutMode="mobile" />);
+    expect(screen.getByLabelText('Your character class')).toHaveTextContent('Mage');
+    expect(screen.getByLabelText('Your character class')).toHaveTextContent('Level 8 / 60');
+    fireEvent.click(screen.getByRole('button',{name:'Show stat analysis'}));
+    expect(screen.getByText('Your Mage path')).toBeInTheDocument();
+    expect(mocks.refreshAnalysisMock).not.toHaveBeenCalled();
+  });
+
   it("uses a drawer on mobile and renders the minimal title-card front", () => {
     render(
       <CompanionStatAnalysisSurface
@@ -347,7 +357,7 @@ describe("CompanionStatAnalysisSurface", () => {
 
     expect(screen.getByTestId("drawer-root")).toBeInTheDocument();
     expect(screen.getByTestId("companion-stats-analysis-drawer")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Generating title art")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Preparing your weekly analysis")).not.toBeInTheDocument();
     expect(screen.getByTestId("companion-cosmiq-title-card")).toBeInTheDocument();
     expect(screen.getByAltText("The Oathbound Pathfinder archetype illustration")).toHaveAttribute(
       "src",
@@ -362,11 +372,10 @@ describe("CompanionStatAnalysisSurface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show stat analysis" }));
 
-    expect(screen.getByText("Stat Reading")).toBeInTheDocument();
-    expect(screen.getByText("Current Build")).toBeInTheDocument();
-    expect(screen.getAllByText("Discipline / Alignment").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Eli")).toBeInTheDocument();
-    expect(screen.getByText("Cached for today")).toBeInTheDocument();
+    expect(screen.getByText("Your weekly character")).toBeInTheDocument();
+    expect(screen.getByText("Your life, reflected in fantasy")).toBeInTheDocument();
+    expect(screen.getByTestId("companion-character-reflection")).toHaveTextContent("Discipline and Alignment");
+    expect(screen.getByText("Saved reading")).toBeInTheDocument();
   });
 
   it("shares the ready title-card front without private stat details", async () => {
@@ -446,7 +455,7 @@ describe("CompanionStatAnalysisSurface", () => {
     );
 
     expect(screen.getByTestId("companion-stats-analysis-drawer")).toBeInTheDocument();
-    expect(screen.getByLabelText("Generating title art")).toBeInTheDocument();
+    expect(screen.getByLabelText("Preparing your weekly analysis")).toBeInTheDocument();
     expect(screen.getByTestId("companion-stats-title-loading-indicator")).toBeInTheDocument();
   });
 
@@ -466,48 +475,40 @@ describe("CompanionStatAnalysisSurface", () => {
 
     const flippedCard = screen.getByTestId("companion-cosmiq-title-card");
     expect(within(flippedCard).getByTestId("companion-cosmiq-title-card-back")).toBeInTheDocument();
-    expect(within(flippedCard).getByTestId("companion-stat-radar")).toBeInTheDocument();
-    expect(within(flippedCard).getByTestId("radar-chart")).toBeInTheDocument();
-    expect(within(flippedCard).getByTestId("polar-radius-axis")).toHaveAttribute("data-domain", "0-100");
-    expect(screen.getByText("Stat shape based on normalized 0-100 power from your 100-1000 scores.")).toBeInTheDocument();
+    expect(within(flippedCard).getByTestId("companion-character-reflection")).toHaveTextContent("The Oathbound Pathfinder");
+    const graph = within(flippedCard).getByTestId("companion-stat-radar");
+    expect(JSON.parse(within(graph).getByTestId("radar-chart").dataset.values!)).toEqual([
+      {attribute:"Vitality",score:420,percent:36}, {attribute:"Wisdom",score:510,percent:46},
+      {attribute:"Discipline",score:560,percent:51}, {attribute:"Resolve",score:480,percent:42},
+      {attribute:"Creativity",score:360,percent:29}, {attribute:"Alignment",score:530,percent:48},
+    ]);
+    expect(within(graph).getByTestId("polar-radius-axis")).toHaveAttribute("data-domain", "0-100");
 
-    fireEvent.click(within(flippedCard).getByRole("button", { name: "Refresh analysis" }));
+    fireEvent.click(screen.getByRole("button", { name: "Analyze this week" }));
     expect(mocks.refreshAnalysisMock).toHaveBeenCalledTimes(1);
   });
 
-  it("renders all six RPG stat cards with score ranks", () => {
-    render(
-      <CompanionStatAnalysisSurface
-        open={true}
-        onOpenChange={vi.fn()}
-        layoutMode="desktop"
-      />,
-    );
-
+  it("connects the assigned character to two defining stats without the old long report", () => {
+    render(<CompanionStatAnalysisSurface open onOpenChange={vi.fn()} layoutMode="mobile" />);
     fireEvent.click(screen.getByRole("button", { name: "Show stat analysis" }));
+    expect(screen.getByRole("img", {name: /Companion stats.*Discipline 560.*Alignment 530/})).toBeInTheDocument();
+    expect(screen.getByTestId("companion-character-stat-discipline")).toHaveTextContent("560");
+    expect(screen.getByTestId("companion-character-stat-alignment")).toHaveTextContent("530");
+    expect(screen.getAllByTestId(/^companion-character-stat-/)).toHaveLength(2);
+    expect(screen.getByTestId("companion-character-reflection")).toHaveTextContent("5 habit completions");
+    expect(screen.queryByText(analysis.narrativeBrief)).not.toBeInTheDocument();
+    expect(screen.queryByText("Battle Log & Stat Intel")).not.toBeInTheDocument();
+    expect(screen.queryByText(analysis.weeklyNarrative)).not.toBeInTheDocument();
+  });
 
-    const vitalityCard = screen.getByTestId("companion-rpg-stat-card-vitality");
-    expect(within(vitalityCard).getByText("Vitality")).toBeInTheDocument();
-    expect(within(vitalityCard).getByText("420")).toBeInTheDocument();
-    expect(within(vitalityCard).getByText("Rank B")).toBeInTheDocument();
-    expect(within(vitalityCard).getByRole("progressbar", { name: "Vitality score meter" })).toHaveAttribute(
-      "aria-valuenow",
-      "36",
-    );
-    expect(within(vitalityCard).getByRole("progressbar", { name: "Vitality score meter" })).toHaveAttribute(
-      "aria-valuetext",
-      "420 out of 1000",
-    );
-
-    const wisdomCard = screen.getByTestId("companion-rpg-stat-card-wisdom");
-    expect(within(wisdomCard).getByText("Wisdom")).toBeInTheDocument();
-    expect(within(wisdomCard).getByText("510")).toBeInTheDocument();
-    expect(within(wisdomCard).getByText("Rank A")).toBeInTheDocument();
-
-    expect(screen.getByTestId("companion-rpg-stat-card-discipline")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-rpg-stat-card-resolve")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-rpg-stat-card-creativity")).toBeInTheDocument();
-    expect(screen.getByTestId("companion-rpg-stat-card-alignment")).toBeInTheDocument();
+  it("uses the new concise character comparison when present", () => {
+    const characterReflection = "Your five habit completions echo the Oathbound Pathfinder's steadiness. Discipline and Alignment turn everyday follow-through into a guiding compass.";
+    mocks.useCompanionStatAnalysisMock.mockReturnValue({
+      ...mocks.useCompanionStatAnalysisMock(), analysis: { ...analysis, characterReflection },
+    });
+    render(<CompanionStatAnalysisSurface open onOpenChange={vi.fn()} layoutMode="mobile" />);
+    fireEvent.click(screen.getByRole("button", { name: "Show stat analysis" }));
+    expect(screen.getByTestId("companion-character-reflection")).toHaveTextContent(characterReflection);
   });
 
   it("uses the animated reveal path when reduced motion is not preferred", () => {
@@ -556,9 +557,9 @@ describe("CompanionStatAnalysisSurface", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show stat analysis" }));
 
-    expect(screen.getByText("Recommended Quest")).toBeInTheDocument();
+    expect(screen.getByText("Your next chapter")).toBeInTheDocument();
     expect(screen.getByText("Pair one morning check-in with one on-time task today.")).toBeInTheDocument();
-    expect(screen.getByText("Rebalance Creativity")).toBeInTheDocument();
+    expect(screen.queryByText("Rebalance Creativity")).not.toBeInTheDocument();
   });
 
   it("uses generic prelude cards while the initial stat analysis loads", () => {
@@ -708,6 +709,8 @@ describe("CompanionStatAnalysisSurface", () => {
     );
 
     expect(screen.getByTestId("companion-title-art-loading")).toBeInTheDocument();
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
     expect(screen.getByTestId("companion-stat-analysis-prelude-card")).toHaveAttribute(
       "data-card-id",
       firstPreludeCard.id,
@@ -737,6 +740,8 @@ describe("CompanionStatAnalysisSurface", () => {
     );
 
     expect(screen.getByTestId("companion-title-art-loading")).toBeInTheDocument();
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
     const preview = screen.getByTestId("companion-title-art-loading-preview");
     expect(preview.querySelector("img")?.getAttribute("src")).toBe("https://example.com/cosmiq-card.png");
     expect(preview.querySelectorAll("img")).toHaveLength(1);
@@ -799,6 +804,8 @@ describe("CompanionStatAnalysisSurface", () => {
     );
 
     expect(screen.getByTestId("companion-title-art-loading")).toBeInTheDocument();
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
     expect(screen.getByText(COMPANION_STAT_ANALYSIS_PRELUDE_CARDS[0].title)).toBeInTheDocument();
 
     act(() => {
@@ -847,6 +854,8 @@ describe("CompanionStatAnalysisSurface", () => {
     );
 
     expect(screen.getByTestId("companion-title-art-loading")).toBeInTheDocument();
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
     expect(screen.getByText(COMPANION_STAT_ANALYSIS_PRELUDE_CARDS[0].title)).toBeInTheDocument();
 
     act(() => {
@@ -854,6 +863,8 @@ describe("CompanionStatAnalysisSurface", () => {
     });
 
     expect(screen.getByTestId("companion-title-art-loading")).toBeInTheDocument();
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
     expect(screen.getByTestId("companion-stat-analysis-prelude-card")).toBeInTheDocument();
     expect(screen.queryByTestId("companion-cosmiq-title-card")).not.toBeInTheDocument();
 
@@ -967,8 +978,20 @@ describe("CompanionStatAnalysisSurface", () => {
       expect.objectContaining({ analysisDate: "2026-04-18" }),
     );
 
-    expect(screen.getByText("Current Build")).toBeInTheDocument();
-    expect(screen.getByText("Recommended Quest")).toBeInTheDocument();
+    expect(screen.getByText("Your life, reflected in fantasy")).toBeInTheDocument();
+    expect(screen.getByText("Your next chapter")).toBeInTheDocument();
+  });
+
+  it("shows clear card progress while retrying unavailable artwork", () => {
+    mocks.useCompanionStatAnalysisMock.mockReturnValue({
+      ...mocks.useCompanionStatAnalysisMock(),
+      analysis: { ...analysis, cosmiqTitleCard: { ...analysis.cosmiqTitleCard, status: "unavailable", imageUrl: null, imageUrls: [] } },
+      isRegeneratingTitleCard: true,
+    });
+    render(<CompanionStatAnalysisSurface open onOpenChange={vi.fn()} layoutMode="mobile" />);
+    expect(screen.getByText("Creating your character card…")).toBeInTheDocument();
+    expect(screen.getByText("Your reading is ready. Your card is still taking shape.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Regenerate title art" })).not.toBeInTheDocument();
   });
 
   it("shows the inline unavailable card when validated analysis is missing", () => {

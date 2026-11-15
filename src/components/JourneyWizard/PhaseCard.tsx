@@ -136,7 +136,7 @@ export function PhaseCard({
                       milestone.isPostcardMilestone 
                         ? "Remove celebration milestone" 
                         : postcardCount >= maxPostcards 
-                          ? `Max ${maxPostcards} postcards reached` 
+                          ? `Max ${maxPostcards} celebration milestones reached` 
                           : "Mark as celebration milestone"
                     }
                   >
@@ -197,7 +197,7 @@ export function PhaseCard({
                   </Popover>
                   {milestone.isPostcardMilestone && (
                     <Badge variant="outline" className={cn(plannerPathfinderTheme.chip, "h-5 flex-shrink-0 px-2 py-0 text-[10px]")}>
-                      Postcard
+                      Celebration
                     </Badge>
                   )}
                 </div>

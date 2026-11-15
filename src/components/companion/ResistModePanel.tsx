@@ -1,3 +1,6 @@
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
+import './resistMode.css';
+import { toast } from '@/components/ui/sonner';
 import { memo, useCallback, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { GlassCard } from '@/components/ui/glass-card';
@@ -6,17 +9,18 @@ import { HabitResistCard } from './HabitResistCard';
 import { AddBadHabitDialog } from './AddBadHabitDialog';
 import { useResistMode, BadHabit } from '@/hooks/useResistMode';
 import { useAstralEncounterContext } from '@/contexts/AstralEncounterContext';
-import { AdversaryTheme } from '@/types/astralEncounters';
 import { isMacSession } from '@/utils/platformTargets';
 
 export const ResistModePanel = memo(() => {
   const { habits, stats, isLoading, addHabit, removeHabit, isAddingHabit } = useResistMode();
-  const { checkEncounterTrigger, isTriggeringEncounter } = useAstralEncounterContext();
+  const { checkEncounterTrigger, isTriggeringEncounter, encounters } = useAstralEncounterContext();
+  const [replaceHabit, setReplaceHabit] = useState<BadHabit | null>(null);
+  const pendingEncounter = encounters?.find(e => !e.completed_at);
   const [resistingHabitId, setResistingHabitId] = useState<string | null>(null);
   const [isStartingEncounter, setIsStartingEncounter] = useState(false);
   const isMacBlockedSession = isMacSession();
 
-  const handleResist = useCallback(async (habit: BadHabit) => {
+  const handleResist = useCallback(async (habit: BadHabit, replacePending = false) => {
     if (isMacBlockedSession || isStartingEncounter || isTriggeringEncounter) return;
 
     setResistingHabitId(habit.id);
@@ -24,21 +28,24 @@ export const ResistModePanel = memo(() => {
 
     try {
       // Trigger astral encounter with urge_resist type
-      // The theme is based on the habit's theme
-      await checkEncounterTrigger(
+      const outcome = await checkEncounterTrigger(
         'urge_resist',
         habit.id,
         undefined,
-        habit.habit_theme
+        undefined,
+        undefined,
+        { replacePending },
       );
+      if (outcome?.reason === 'different_pending') setReplaceHabit(habit);
+      else if (outcome && !outcome.ok) toast.error(outcome.reason === 'save_pending' ? 'Your last result is safe on this device. Reconnect to save it before starting another session.' : outcome.reason === 'companion_not_ready' ? 'Your companion is still loading. Please try again.' : 'Could not open your session. Please try again.');
     } finally {
       setResistingHabitId(null);
       setIsStartingEncounter(false);
     }
   }, [checkEncounterTrigger, isMacBlockedSession, isStartingEncounter, isTriggeringEncounter]);
 
-  const handleAddHabit = useCallback((params: { name: string; icon: string; theme: AdversaryTheme }) => {
-    addHabit(params);
+  const handleAddHabit = useCallback((params: { name: string; icon: string }) => {
+    return addHabit(params);
   }, [addHabit]);
 
   const handleRemoveHabit = useCallback((habitId: string) => {
@@ -46,9 +53,9 @@ export const ResistModePanel = memo(() => {
   }, [removeHabit]);
 
   return (
-      <div className="space-y-4">
+      <div className="resist-panel space-y-4">
       {/* Header */}
-      <GlassCard variant="pageShell" className="p-4 text-center space-y-2">
+      <GlassCard variant="pageShell" className="resist-surface p-4 text-center space-y-2">
         <div className="flex items-center justify-center gap-2 text-primary">
           <Shield className="h-5 w-5" />
           <span className="text-sm font-medium">Resist urges to grow stronger</span>
@@ -57,12 +64,12 @@ export const ResistModePanel = memo(() => {
         <p className="text-xs text-muted-foreground">
           {isMacBlockedSession
             ? 'Track your habits here, then continue Astral Encounters on iPhone or iPad.'
-            : 'Beat a quick game instead of giving in to bad habits'}
+            : 'Choose a habit, play a short round, then check in and return to your day.'}
         </p>
       </GlassCard>
 
       {isMacBlockedSession && (
-        <GlassCard variant="inset" className="p-4">
+        <GlassCard variant="inset" className="resist-surface p-4">
           <div className="flex items-start gap-3">
             <div className="rounded-full bg-primary/10 p-2 text-primary">
               <Smartphone className="h-5 w-5" />
@@ -80,17 +87,17 @@ export const ResistModePanel = memo(() => {
       )}
 
       {!isMacBlockedSession && stats.astralXpCapReached && (
-        <GlassCard variant="inset" className="p-4">
+        <GlassCard variant="inset" className="resist-surface p-4">
           <div className="flex items-start gap-3">
             <div className="rounded-full bg-primary/10 p-2 text-primary">
               <Sparkles className="h-5 w-5" />
             </div>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-foreground">
-                Daily Astral XP cap reached
+                Daily Resist XP limit reached
               </p>
               <p className="text-xs text-muted-foreground">
-                You can still resist urges to protect your streak and support your companion, but Resist games will not award more XP until tomorrow.
+                XP returns tomorrow. You can keep playing, and your habit progress still counts.
               </p>
             </div>
           </div>
@@ -100,21 +107,21 @@ export const ResistModePanel = memo(() => {
       {/* Stats Row */}
       {(stats.totalResisted > 0 || stats.bestStreak > 0) && (
         <div className="grid grid-cols-3 gap-2">
-          <GlassCard variant="inset" className="p-3 text-center">
+          <GlassCard variant="inset" className="resist-surface p-3 text-center">
             <div className="flex items-center justify-center gap-1 text-primary mb-1">
               <Target className="h-3.5 w-3.5" />
             </div>
             <div className="text-lg font-bold">{stats.totalResisted}</div>
             <div className="text-xs text-muted-foreground">Total</div>
           </GlassCard>
-          <GlassCard variant="inset" className="p-3 text-center">
+          <GlassCard variant="inset" className="resist-surface p-3 text-center">
             <div className="flex items-center justify-center gap-1 text-orange-400 mb-1">
               <Flame className="h-3.5 w-3.5" />
             </div>
             <div className="text-lg font-bold">{stats.bestStreak}</div>
             <div className="text-xs text-muted-foreground">Best Streak</div>
           </GlassCard>
-          <GlassCard variant="inset" className="p-3 text-center">
+          <GlassCard variant="inset" className="resist-surface p-3 text-center">
             <div className="flex items-center justify-center gap-1 text-green-400 mb-1">
               <Zap className="h-3.5 w-3.5" />
             </div>
@@ -139,8 +146,8 @@ export const ResistModePanel = memo(() => {
                 isMacBlockedSession
                   ? 'iPhone/iPad only'
                   : stats.astralXpCapReached
-                    ? 'Resist (no XP)'
-                    : 'Resist'
+                    ? (pendingEncounter?.trigger_source_id === habit.id ? 'Resume' : 'Play to resist')
+                    : (pendingEncounter?.trigger_source_id === habit.id ? 'Resume' : 'Play to resist')
               }
             />
           ))}
@@ -151,7 +158,7 @@ export const ResistModePanel = memo(() => {
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            className="py-8 text-center"
+            className="resist-surface rounded-2xl p-6 text-center"
           >
             <Shield className="h-12 w-12 mx-auto text-muted-foreground/50 mb-3" />
             <p className="text-sm text-muted-foreground mb-1">No habits tracked yet</p>
@@ -162,6 +169,12 @@ export const ResistModePanel = memo(() => {
         )}
       </div>
 
+      <AlertDialog open={!!replaceHabit} onOpenChange={open => { if (!open) setReplaceHabit(null); }}>
+        <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Start a new Resist session?</AlertDialogTitle>
+        <AlertDialogDescription>You have an unfinished session for another activity. Starting this one will end that session without changing its habit progress.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Keep current session</AlertDialogCancel><AlertDialogAction onClick={() => { const habit = replaceHabit; setReplaceHabit(null); if (habit) void handleResist(habit, true); }}>Start new session</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+      </AlertDialog>
+      {isLoading && <p role="status" className="py-6 text-center text-sm text-muted-foreground">Loading your habits…</p>}
       {/* Add Habit Button */}
       <AddBadHabitDialog onAdd={handleAddHabit} isLoading={isAddingHabit} />
     </div>

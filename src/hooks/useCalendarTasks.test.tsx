@@ -1,4 +1,5 @@
 import React from "react";
+vi.mock("@/services/materializeQuests", () => ({ materializeQuests: vi.fn().mockResolvedValue(undefined) }));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,7 +193,7 @@ describe("useCalendarTasks", () => {
     );
 
     await waitFor(() => {
-      expect(mocks.supabaseSelectMock).toHaveBeenCalledWith("*, epics(title)");
+      expect(mocks.supabaseSelectMock).toHaveBeenCalledWith("*, epics(title), agenda_milestone_credit");
       expect(
         mocks.replaceLocalTasksForDateMock.mock.calls.some(
           (call) => call[0] === "user-1" && call[1] === "2026-02-10",

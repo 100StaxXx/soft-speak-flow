@@ -5,7 +5,6 @@ import { parseNaturalLanguage } from "@/features/tasks/hooks/useNaturalLanguageP
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanion } from "@/hooks/useCompanion";
 import { useCompanionChat } from "@/hooks/useCompanionChat";
-import { useCompanionDialogue } from "@/hooks/useCompanionDialogue";
 import { useCompanionPlanner } from "@/hooks/useCompanionPlanner";
 import { useJourneysCompanionConversation } from "@/hooks/useJourneysCompanionConversation";
 import { useJourneysCompanionThreads } from "@/hooks/useJourneysCompanionThreads";
@@ -386,7 +385,7 @@ export function useLegacyCompanionAssistantAdapter({
     () => resolveCompanionDisplayLabel(companion, "Cosmiq"),
     [companion],
   );
-  const { greeting } = useCompanionDialogue();
+  const greeting = "What would you like to plan?";
   const companionChat = useCompanionChat({
     enabled: enabled && surface === "companion" && conversationEnabled,
   });

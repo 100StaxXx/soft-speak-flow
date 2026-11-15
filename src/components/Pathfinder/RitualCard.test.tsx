@@ -21,3 +21,12 @@ describe('RitualCard mobile editing', () => {
     expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({title:'Read a chapter'}));
   });
 });
+
+it('edits the latest generated routine instead of reviving an earlier draft',()=>{
+ const onUpdate=vi.fn();const view=render(<RitualCard ritual={ritual} onUpdate={onUpdate} onDelete={vi.fn()}/>);
+ view.rerender(<RitualCard ritual={{...ritual,title:'Read a chapter',estimatedMinutes:10,frequency:'weekly'}} onUpdate={onUpdate} onDelete={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Edit Read a chapter'}));
+ expect(screen.getByPlaceholderText('Ritual name')).toHaveValue('Read a chapter');
+ fireEvent.click(screen.getByRole('button',{name:'Save'}));
+ expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({title:'Read a chapter',estimatedMinutes:10,frequency:'weekly'}));
+});

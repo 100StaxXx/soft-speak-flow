@@ -87,6 +87,7 @@ export const PostcardUnlockCelebration = ({
         initial={shouldReduceMotion ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
+        data-blocking-celebration
         className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
         onClick={handleDismiss}
       >

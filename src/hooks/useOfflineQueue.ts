@@ -127,6 +127,10 @@ async function executeQueuedAction(userId: string, action: QueuedAction): Promis
         .eq("user_id", userId);
 
       if (error) throw error;
+      const { error: rewardError } = await supabase.rpc("reconcile_planner_completion_xp", {
+        p_task_id: taskId,
+      });
+      if (rewardError) throw rewardError;
       return;
     }
 
@@ -150,6 +154,10 @@ async function executeQueuedAction(userId: string, action: QueuedAction): Promis
         completed_at: (taskData.completed_at as string | null) ?? null,
         is_main_quest: (taskData.is_main_quest as boolean | null) ?? false,
         scheduled_time: (taskData.scheduled_time as string | null) ?? null,
+        flexibility: (taskData.flexibility as string | null) ?? "preferred",
+        must_calendar_block: taskData.must_calendar_block === true,
+        schedule_timezone: (taskData.schedule_timezone as string | null) ?? null,
+        schedule_end_time: (taskData.schedule_end_time as string | null) ?? null,
         estimated_duration: (taskData.estimated_duration as number | null) ?? null,
         recurrence_pattern: (taskData.recurrence_pattern as string | null) ?? null,
         recurrence_days: (taskData.recurrence_days as number[] | null) ?? null,
@@ -507,6 +515,11 @@ async function executeQueuedAction(userId: string, action: QueuedAction): Promis
         }, { onConflict: "user_id,habit_id,date" });
 
       if (error) throw error;
+      const { error: rewardError } = await supabase.rpc("reconcile_planner_completion_xp", {
+        p_habit_id: habitId,
+        p_date: date,
+      });
+      if (rewardError) throw rewardError;
       return;
     }
 

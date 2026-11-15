@@ -5,29 +5,29 @@ import { calendarQuestSnapshot } from "@/utils/calendarSyncMerge";
 import type { CalendarQuestImport } from "@/hooks/useCalendarQuestImports";
 import { planCalendarSync } from "../../supabase/functions/_shared/calendarSyncPlan.ts";
 
-const runs = new Map<string, Promise<void>>();
-export function syncImportedCalendarQuest(link: CalendarQuestImport, userId: string, resolution?: "local" | "remote") {
+const runs = new Map<string, Promise<"checked" | "unverified">>();
+export function syncImportedCalendarQuest(link: CalendarQuestImport, userId: string, resolution?: "local" | "remote", pullOnly = false) {
   const key = `${userId}:${link.id}`;
   const running = runs.get(key); if (running) return running;
-  const promise = sync(link, userId, resolution).finally(() => runs.delete(key));
+  const promise = sync(link, userId, resolution, pullOnly).finally(() => runs.delete(key));
   runs.set(key, promise); return promise;
 }
-async function sync(link: CalendarQuestImport, userId: string, resolution?: "local" | "remote") {
-  if (!link.sync_enabled) return;
+async function sync(link: CalendarQuestImport, userId: string, resolution?: "local" | "remote", pullOnly = false) {
+  if (!link.sync_enabled) return "unverified" as const;
   const { data: token, error: claimError } = await supabase.rpc("claim_calendar_quest_sync" as never, {
     p_link_id: link.id, p_revision: link.revision,
   } as never);
   if (claimError) throw claimError;
-  if (!token) return;
-  try { await syncClaimed(link, userId, String(token), resolution); }
+  if (!token) return "unverified" as const;
+  try { return await syncClaimed(link, userId, String(token), resolution, pullOnly); }
   finally { await supabase.rpc("release_calendar_quest_sync" as never, { p_link_id: link.id, p_token: token } as never); }
 }
-async function syncClaimed(link: CalendarQuestImport, userId: string, token: string, resolution?: "local" | "remote") {
+async function syncClaimed(link: CalendarQuestImport, userId: string, token: string, resolution?: "local" | "remote", pullOnly = false) {
   const { data: task, error: taskError } = await supabase.from("daily_tasks")
     .select("task_text,task_date,scheduled_time,estimated_duration,location,notes,completed")
     .eq("id", link.task_id).eq("user_id", userId).maybeSingle();
   if (taskError) throw taskError;
-  if (!task || !link.sync_enabled) return;
+  if (!task || !link.sync_enabled) return "unverified" as const;
   const isTask = link.resource_kind === "task";
   const local = calendarQuestSnapshot({ ...task, completed: isTask ? task.completed : undefined });
   const record = async (status: CalendarQuestImport["sync_status"], snapshot = local, error?: string) => {
@@ -58,14 +58,15 @@ async function syncClaimed(link: CalendarQuestImport, userId: string, token: str
       ? await NativeCalendar.getReminder({ id: link.external_id })
       : await NativeCalendar.getEvent({ eventId: link.external_id });
     if (response.missing || (isTask ? !response.task : !response.event)) {
-      await record("missing", local, "The outside item is missing. Your quest has been kept."); return;
+      await record("missing", local, "The outside item is missing. Your quest has been kept."); return "unverified" as const;
     }
     const item = isTask ? response.task : normalizeExternalCalendarEvent(response.event, link.provider, "Calendar");
     if (!item) throw new Error("This event could not be read safely.");
     const plan = planCalendarSync(link, local, item, resolution);
-    if (plan.status === "unchanged") return;
-    if (plan.status === "conflict") { await record("conflict", local, plan.error); return; }
+    if (plan.status === "unchanged") return "checked" as const;
+    if (plan.status === "conflict") { await record("conflict", local, plan.error); return "unverified" as const; }
     if (plan.task || plan.event) {
+      if (pullOnly) return "unverified" as const;
       if (link.provider === "apple") {
         await verifyNativeOwner();
         if (plan.task) await NativeCalendar.updateReminder({ ...plan.task, id: link.external_id, etag: response.task.etag ?? "" });
@@ -77,11 +78,13 @@ async function syncClaimed(link: CalendarQuestImport, userId: string, token: str
         }
       } else {
         const updated = await cloud("update", plan.task ? { task: plan.task, etag: response.task.etag } : { event: plan.event, etag: response.etag });
-        if (updated.missing) { await record("missing", local, "The outside item disappeared. Your quest has been kept."); return; }
+        if (updated.missing) { await record("missing", local, "The outside item disappeared. Your quest has been kept."); return "unverified" as const; }
       }
     }
     await record("linked", plan.snapshot);
+    return "checked" as const;
   } catch (error) {
     await record("retry", local, error instanceof Error ? error.message : "Calendar sync will retry.");
+    return "unverified" as const;
   }
 }

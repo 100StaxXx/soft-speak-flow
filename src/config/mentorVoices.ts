@@ -111,7 +111,7 @@ export const mentorVoices: Record<string, MentorVoiceConfig> = {
     mentorSlug: "rival",
     mentorName: "The Rival",
     voiceName: "The Rival",
-    voiceId: "V33LkP9pVLdcjeB2y5Na",
+    voiceId: "NxGA8X3YhTrnf3TRQf6Q",
     defaultIntensity: "high",
     categories: ["competition", "performance", "intensity"],
     voiceSettings: {

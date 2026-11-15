@@ -51,6 +51,28 @@ describe("JoinEpicDialog", () => {
     vi.clearAllMocks();
   });
 
+  it("joins private invitations through the Cosmiq-only endpoint", async () => {
+    mocks.rpcMock.mockResolvedValue({ data: "campaign", error: null });
+    const close = vi.fn();
+    render(<JoinEpicDialog open onOpenChange={close} />, { wrapper: createWrapper() });
+    const code = "CQM-0123456789ABCDEF0123456789ABCDEF";
+    fireEvent.change(screen.getByLabelText(/Invite Code/i), { target: { value: `cosmiq://join/${code}` } });
+    fireEvent.click(screen.getByRole("button", { name: /Join campaign/i }));
+    await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+    expect(mocks.rpcMock).toHaveBeenCalledWith("cosmiq_joint_join", { p_code: code });
+    expect(mocks.rpcMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an expired private invitation open with a useful error", async () => {
+    mocks.rpcMock.mockResolvedValue({ data: null, error: { message: "This invitation has expired" } });
+    const close = vi.fn();
+    render(<JoinEpicDialog open onOpenChange={close} />, { wrapper: createWrapper() });
+    fireEvent.change(screen.getByLabelText(/Invite Code/i), { target: { value: "CQM-0123456789ABCDEF0123456789ABCDEF" } });
+    fireEvent.click(screen.getByRole("button", { name: /Join campaign/i }));
+    await waitFor(() => expect(mocks.toastErrorMock).toHaveBeenCalledWith("This invitation has expired"));
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("shows the campaign limit message when joining would exceed the active campaign limit", async () => {
     mocks.rpcMock.mockResolvedValue({
       data: [
@@ -73,7 +95,7 @@ describe("JoinEpicDialog", () => {
     fireEvent.change(screen.getByLabelText(/Invite Code/i), {
       target: { value: "EPIC-ALPHA" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Join Epic/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Join campaign/i }));
 
     await waitFor(() => {
       expect(mocks.toastErrorMock).toHaveBeenCalledWith(ACTIVE_CAMPAIGN_LIMIT_MESSAGE);

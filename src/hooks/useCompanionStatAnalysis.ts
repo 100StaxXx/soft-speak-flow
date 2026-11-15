@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { resolveProgressionLevelFromXp } from '@/config/progression';
+import { personalClassProgression } from '@/shared/classProgression';
+import { characterClassFromOnboarding } from '@/shared/characterClass';
 import { useProfile } from "@/hooks/useProfile";
 import {
   type CompanionStatAnalysis,
@@ -185,14 +189,20 @@ export const useCompanionStatAnalysis = ({ enabled = true }: UseCompanionStatAna
     const rawResponse = await invokeAnalysis(forceRefresh);
     const validation = validateCompanionStatAnalysisResponseForClient(rawResponse);
     if (validation.ok) {
-      return validation.data;
+      return {
+        ...validation.data,
+        serverClockOffsetMs: validation.data.serverNow ? Date.parse(validation.data.serverNow) - Date.now() : 0,
+      };
     }
 
     if (!forceRefresh && allowMalformedCacheRecovery && isCachedMalformedAnalysisResponse(rawResponse)) {
       const refreshedResponse = await invokeAnalysis(true);
       const refreshedValidation = validateCompanionStatAnalysisResponseForClient(refreshedResponse);
       if (refreshedValidation.ok) {
-        return refreshedValidation.data;
+        return {
+          ...refreshedValidation.data,
+          serverClockOffsetMs: refreshedValidation.data.serverNow ? Date.parse(refreshedValidation.data.serverNow) - Date.now() : 0,
+        };
       }
 
       throw new Error(getMalformedAnalysisMessage(refreshedValidation.error, true));
@@ -205,6 +215,9 @@ export const useCompanionStatAnalysis = ({ enabled = true }: UseCompanionStatAna
     queryKey,
     enabled: enabled && !!user?.id,
     staleTime: 5 * 60 * 1000,
+    // Another device can be preparing the next report. Keep the saved one visible
+    // and check for completion only while that reservation is active.
+    refetchInterval: (state) => state.state.data?.isGenerating ? 5_000 : false,
     queryFn: () => loadAnalysis({ forceRefresh: false, allowMalformedCacheRecovery: true }),
   });
 
@@ -404,11 +417,40 @@ export const useCompanionStatAnalysis = ({ enabled = true }: UseCompanionStatAna
     user?.id,
   ]);
 
+  const characterClass = characterClassFromOnboarding(profile?.onboarding_data);
+  const classCompanion = useQuery({
+    queryKey: ['class-companion-progress', user?.id], enabled: enabled && !!user && !!characterClass,
+    staleTime: 30_000, refetchInterval: 30_000, refetchIntervalInBackground: false,
+    queryFn: async () => {
+      const { data, error } = await (supabase as SupabaseClient).from('user_companion')
+        .select('current_stage,current_xp,progression_policy_version').eq('user_id', user!.id)
+        .eq('product_mode', 'cosmiq').order('created_at', {ascending:false}).limit(1)
+        .abortSignal(AbortSignal.timeout(10_000)).maybeSingle();
+      if (error) throw error;
+      if (!data || typeof data.current_xp !== 'number' || !Number.isFinite(data.current_xp)
+        || typeof data.current_stage !== 'number' || !Number.isFinite(data.current_stage)) {
+        throw new Error('Class progress unavailable');
+      }
+      return personalClassProgression(resolveProgressionLevelFromXp(data.current_xp, data), data.current_stage);
+    },
+  });
+  const displayedAnalysis = useMemo(() => {
+    const analysis = query.data?.analysis;
+    if (!analysis || !characterClass) return analysis ?? null;
+    return {
+      ...analysis, characterClass,
+      classProgression: classCompanion.isError ? undefined : classCompanion.data,
+      classProgressionUnavailable: classCompanion.isError,
+    };
+  }, [query.data?.analysis, characterClass, classCompanion.data, classCompanion.isError]);
   return {
-    analysis: query.data?.analysis ?? null,
+    analysis: displayedAnalysis,
     cached: query.data?.cached ?? false,
+    nextAvailableAt: query.data?.nextAvailableAt ?? null,
+    serverClockOffsetMs: query.data?.serverClockOffsetMs ?? 0,
+    isGenerating: query.data?.isGenerating ?? false,
     isLoading: query.isLoading,
-    error: query.error ? getAnalysisErrorMessage(query.error) : null,
+    error: refreshMutation.error ? getAnalysisErrorMessage(refreshMutation.error) : query.error ? getAnalysisErrorMessage(query.error) : null,
     refreshAnalysis: refreshMutation.mutateAsync,
     isRefreshing: refreshMutation.isPending,
     refetchAnalysis: query.refetch,

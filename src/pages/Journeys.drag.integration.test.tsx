@@ -5,6 +5,10 @@ import { format, isSameDay } from "date-fns";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JOURNEYS_RESET_TO_TODAY_EVENT } from "@/pages/journeysDateSync";
+import { loadQuestScheduleAvailability } from "@/services/questScheduleAvailability";
+vi.mock("@/services/questScheduleAvailability", () => ({
+  loadQuestScheduleAvailability: vi.fn(async () => ({ tasks: [], events: [], incomplete: false })),
+}));
 import {
   getCampaignBuilderDraftStorageKey,
   getCreationPopupMarkerStorageKey,
@@ -386,10 +390,16 @@ vi.mock("@/components/DraggableFAB", () => ({
     onOpenCompanionPlanner,
     createPlanDayLaunchIntent,
     planDayLabel,
+    onCreateQuest,
+    onStartFocus,
+    onStartResist,
   }: {
     onOpenCompanionPlanner?: (intent?: unknown) => void;
     createPlanDayLaunchIntent?: () => unknown;
     planDayLabel?: string;
+    onCreateQuest?: () => void;
+    onStartFocus?: () => void;
+    onStartResist?: () => void;
   }) => {
     mocks.draggableFabRenderCount += 1;
     mocks.lastDraggableFabOnOpenCompanionPlanner = onOpenCompanionPlanner ?? null;
@@ -406,6 +416,9 @@ vi.mock("@/components/DraggableFAB", () => ({
         >
           fab
         </button>
+        <button onClick={onCreateQuest}>quick-add-quest</button>
+        <button onClick={onStartFocus}>quick-start-focus</button>
+        <button onClick={onStartResist}>quick-start-resist</button>
       </div>
     );
   },
@@ -612,7 +625,8 @@ vi.mock("@/contexts/DeepLinkContext", () => ({
   }),
 }));
 
-vi.mock("@/utils/platformTargets", () => ({
+vi.mock("@/utils/platformTargets", async importOriginal => ({
+  ...await importOriginal<typeof import("@/utils/platformTargets")>(),
   isMacDesignedForIPadIOSApp: () => mocks.isMacHostedIOSApp,
   isNativeIOSHandheld: () => false,
   isMacSession: () => mocks.isMacHostedIOSApp,
@@ -630,7 +644,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-vi.mock("@capacitor/core", () => ({
+vi.mock("@capacitor/core", async importOriginal => ({
+  ...await importOriginal<typeof import("@capacitor/core")>(),
   Capacitor: {
     isNativePlatform: () => false,
     getPlatform: () => "web",
@@ -701,6 +716,55 @@ const performTouchTimelineDrag = (row: HTMLElement, moveY: number, startY = 100)
 import Journeys from "./Journeys";
 
 describe("Journeys row drag integration", () => {
+  it('reports tutorial quest success only after a real save, and leaves a failed save retryable', async () => {
+    const result=vi.fn();window.addEventListener('cosmiq:first-day-quest-result',result);
+    const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[{pathname:'/journeys',state:{journeysCreateQuestRequest:{id:'tutorial-save',tutorial:true,prefill:{title:'Take five minutes for yourself',durationMinutes:5,category:'soul'}}}}]}><Journeys/></MemoryRouter></QueryClientProvider>);
+    await waitFor(()=>expect(mocks.lastAddQuestSheetProps?.open).toBe(true));
+    const draft={text:'Take five minutes for yourself',taskDate:'2026-02-13',difficulty:'easy' as const,category:'soul' as const,
+      scheduledTime:null,estimatedDuration:5,recurrencePattern:null,recurrenceDays:[],recurrenceMonthDays:[],recurrenceCustomPeriod:null,
+      reminderEnabled:false,reminderMinutesBefore:15,reminderOffsetsMinutes:[],moreInformation:null,location:null,contactId:null,
+      autoLogInteraction:false,sendToInbox:false,sendToCalendar:false,sendToCalendarTarget:null,subtasks:[],imageUrl:null,attachments:[] as [],creationSource:'manual' as const};
+    mocks.addTask.mockRejectedValueOnce(new Error('Offline'));
+    await act(async()=>{await expect(mocks.lastAddQuestSheetProps!.onAdd!(draft)).rejects.toThrow('Offline');});
+    expect(result).not.toHaveBeenCalled();expect(mocks.lastAddQuestSheetProps?.open).toBe(true);
+    mocks.addTask.mockResolvedValueOnce({id:'created-quest'});
+    await act(async()=>{await mocks.lastAddQuestSheetProps!.onAdd!(draft);});
+    expect(result).toHaveBeenCalledOnce();expect(result.mock.calls[0][0].detail).toEqual({requestId:'tutorial-save',saved:true});
+    expect(mocks.lastAddQuestSheetProps?.open).toBe(false);
+    window.removeEventListener('cosmiq:first-day-quest-result',result);
+  });
+
+  it('hands a tutorial suggestion to the real composer and reports cancel without creating a task', async () => {
+    const result=vi.fn();window.addEventListener('cosmiq:first-day-quest-result',result);
+    const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[{pathname:'/journeys',state:{journeysCreateQuestRequest:{id:'tutorial-qa',tutorial:true,prefill:{title:'Take five minutes for yourself',durationMinutes:5,category:'soul'}}}}]}><Journeys/></MemoryRouter></QueryClientProvider>);
+    await waitFor(()=>expect(mocks.lastAddQuestSheetProps?.open).toBe(true));
+    expect(mocks.lastAddQuestSheetProps?.prefillDraft).toMatchObject({text:'Take five minutes for yourself',estimatedDuration:5,category:'soul'});
+    expect(mocks.addTask).not.toHaveBeenCalled();
+    act(()=>mocks.lastAddQuestSheetProps?.onOpenChange?.(false));
+    expect(result).toHaveBeenCalledOnce();expect(result.mock.calls[0][0].detail).toEqual({requestId:'tutorial-qa',saved:false});
+    window.removeEventListener('cosmiq:first-day-quest-result',result);
+  });
+
+  it("reviews a new quest before creation and persists the user's selected opening", async () => {
+    vi.mocked(loadQuestScheduleAvailability).mockResolvedValueOnce({ tasks: [{ id: "workout", task_text: "Workout",
+      task_date: "2026-02-13", scheduled_time: "09:00", estimated_duration: 60 }], events: [], incomplete: false });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/journeys"]}><Journeys /></MemoryRouter></QueryClientProvider>);
+    await waitFor(() => expect(mocks.lastAddQuestSheetProps?.onAdd).toBeDefined());
+    let save: Promise<void> | undefined;
+    act(() => { save = mocks.lastAddQuestSheetProps?.onAdd?.({ text: "Read", taskDate: "2026-02-13", difficulty: "medium",
+      scheduledTime: "09:40", estimatedDuration: 30, recurrencePattern: null, recurrenceDays: [], recurrenceMonthDays: [],
+      recurrenceCustomPeriod: null, reminderEnabled: false, reminderMinutesBefore: 15, moreInformation: null, location: null,
+      contactId: null, autoLogInteraction: false, sendToInbox: false, sendToCalendar: false, sendToCalendarTarget: null,
+      subtasks: [], imageUrl: null, attachments: [], creationSource: "manual" }); });
+    await screen.findByText("A little overlap");
+    expect(mocks.addTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Next available time/ }));
+    await act(async () => { await save; });
+    expect(mocks.addTask).toHaveBeenCalledWith(expect.objectContaining({ scheduledTime: "10:00", taskDate: "2026-02-13", taskText: "Read" }));
+  });
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -1172,6 +1236,7 @@ describe("Journeys row drag integration", () => {
           state: {
             companionPlannerLaunchIntent: {
               id: "launch-intent-1",
+              selectedDate: "2026-10-27",
               message: "Help me plan my afternoon.",
               starterIntent: "plan_my_day",
               target: "planner",
@@ -1191,6 +1256,8 @@ describe("Journeys row drag integration", () => {
       id: "launch-intent-1",
       message: "Help me plan my afternoon.",
     }));
+    expect(mocks.lastCompanionPlannerModalProps?.selectedDate?.getDate()).toBe(27);
+    expect(mocks.lastCompanionPlannerModalProps?.selectedDate?.getMonth()).toBe(9);
     expect(screen.getByTestId("journeys-companion-planner-modal")).toBeInTheDocument();
   });
 
@@ -1949,7 +2016,7 @@ describe("Journeys row drag integration", () => {
     return <><button onClick={() => navigate("/mentor")}>leave-calendar</button>
       <button onClick={() => navigate("/journeys")}>return-calendar</button>
       <button onClick={() => navigate("/journeys?section=calendar")}>calendar-query</button>
-      <span data-testid="calendar-route">{location.pathname}</span><Journeys /></>;
+      <span data-testid="calendar-route">{location.pathname}</span><span data-testid="calendar-search">{location.search}</span><Journeys /></>;
   };
   const renderCalendar = (date = "2026-05-12T12:00:00") => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -1958,8 +2025,33 @@ describe("Journeys row drag integration", () => {
     const renderTree = () => <QueryClientProvider client={client}><MemoryRouter initialEntries={["/journeys"]}><CalendarHarness /></MemoryRouter></QueryClientProvider>;
     return { ...render(renderTree()), renderTree };
   };
+  it("swipes the day timeline forward and backward by exactly one day", async () => {
+    renderCalendar();
+    const surface = screen.getByTestId('journeys-calendar-swipe-surface');
+    fireEvent.touchStart(surface, { touches: [{ clientX: 250, clientY: 400 }] });
+    fireEvent.touchEnd(surface, { changedTouches: [{ clientX: 100, clientY: 400 }] });
+    await waitFor(() => expect(selectedDayLabel()).toBe('Wednesday, May 13, 2026'));
+    fireEvent.touchStart(surface, { touches: [{ clientX: 100, clientY: 400 }] });
+    fireEvent.touchEnd(surface, { changedTouches: [{ clientX: 250, clientY: 400 }] });
+    await waitFor(() => expect(selectedDayLabel()).toBe('Tuesday, May 12, 2026'));
+  });
   const choosePreviousWeek = () => fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
   const expectToday = () => expect(selectedDayLabel()).toBe("Tuesday, May 12, 2026");
+
+  it.each([["quick-start-focus", "focus"], ["quick-start-resist", "focus&mode=resist"]])("wires %s to the correct companion tab", (button, tab) => {
+    renderCalendar();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(screen.getByTestId("calendar-route")).toHaveTextContent("/companion");
+    expect(screen.getByTestId("calendar-search")).toHaveTextContent(`?tab=${tab}`);
+    expect(mocks.lastCompanionPlannerModalProps?.open).not.toBe(true);
+  });
+
+  it("wires quick Add Quest directly to the existing creation sheet", () => {
+    renderCalendar();
+    fireEvent.click(screen.getByRole("button", { name: "quick-add-quest" }));
+    expect(mocks.lastAddQuestSheetProps?.open).toBe(true);
+    expect(mocks.lastCompanionPlannerModalProps?.open).not.toBe(true);
+  });
 
   it("restores the mobile companion while keeping campaign sections off the calendar", () => {
     renderCalendar();
@@ -1971,7 +2063,7 @@ describe("Journeys row drag integration", () => {
   it("navigates weeks and returns to today from the compact toolbar", async () => {
     renderCalendar(); expectToday(); choosePreviousWeek();
     expect(selectedDayLabel()).toBe("Tuesday, May 5, 2026");
-    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to today" }));
     await waitFor(expectToday);
   });
   it("resets stale selection when returning to the calendar route", async () => {
@@ -2015,9 +2107,14 @@ describe("Journeys row drag integration", () => {
     act(() => mocks.lastAddQuestSheetProps?.onOpenChange?.(false));
     await waitFor(expectToday);
   });
-  it("uses the previous mission date before the 2 AM boundary", async () => {
-    renderCalendar("2026-05-12T01:30:00");
+  it.each([
+    ["2026-11-09T23:15:00", "Monday, November 9, 2026"],
+    ["2026-11-10T01:30:00", "Tuesday, November 10, 2026"],
+  ])("uses the phone’s calendar date at %s", async (instant, expected) => {
+    mocks.profileTimezone = 'UTC';
+    renderCalendar(instant);
     act(() => window.dispatchEvent(new Event("focus")));
-    await waitFor(() => expect(selectedDayLabel()).toBe("Monday, May 11, 2026"));
+    await waitFor(() => expect(selectedDayLabel()).toBe(expected));
+    expect(screen.getByRole("button", { name: expected })).toHaveAttribute("aria-current", "date");
   });
 });

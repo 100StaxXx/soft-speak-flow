@@ -1,3 +1,6 @@
+vi.mock('@/components/Paywall',()=>({Paywall:()=>null}));
+vi.mock('@/features/storybook/EpisodeSettings',()=>({EpisodeSettings:()=>null}));
+vi.mock('@/features/quest-planner/PlannerPreferences',()=>({PlannerPreferences:()=>null}));
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,6 +129,7 @@ vi.mock("@/components/SoundSettings", () => ({
   SoundSettings: () => null,
 }));
 
+vi.mock("@/components/CompanionEvolutionSettings", () => ({ CompanionEvolutionSettings: () => <div>Companion evolution</div> }));
 vi.mock("@/components/CompanionAccessibilitySettings", () => ({
   CompanionAccessibilitySettings: () => null,
 }));
@@ -182,10 +186,16 @@ describe("Profile feedback entry", () => {
     expect(screen.getByTestId("cinematic-background")).toHaveAttribute("data-preset", "profile");
   });
 
+  it("opens evening settings and saved moments without needing today's button", () => {
+    renderProfile();
+    fireEvent.click(screen.getByRole("button", { name: /Evening moments/ }));
+    expect(mocks.navigate).toHaveBeenCalledWith("/companion?celebration=menu");
+  });
+
   it("keeps connected tasks in Preferences, out of the main account view", () => {
     renderProfile();
     expect(screen.queryByText("Connected tasks and reminders")).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Prefs" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Preferences" }), { key: "Enter" });
     expect(screen.getByText("Connected tasks and reminders")).toBeInTheDocument();
   });
 

@@ -36,7 +36,7 @@ vi.mock("@capacitor/app", () => ({
   },
 }));
 
-const CACHE_KEY = "wallpaper-manifest-cache-v2";
+const CACHE_KEY = "cosmiq-wallpaper-manifest-cache-v1";
 
 const makeQueryClient = () => new QueryClient({
   defaultOptions: {
@@ -190,6 +190,8 @@ describe("WallpaperManifestProvider", () => {
     await renderProvider();
     await settleProvider();
 
+    expect(mocks.from).toHaveBeenCalledWith("cosmiq_live_wallpaper_manifest_v");
+    expect(mocks.from).not.toHaveBeenCalledWith("live_wallpaper_manifest_v");
     expect(screen.getByTestId("current-ready")).toHaveTextContent("true");
     expect(screen.getByTestId("wallpaper-source")).toHaveTextContent("remote");
     expect(screen.getByTestId("wallpaper-url")).toHaveTextContent("https://example.com/today.png");

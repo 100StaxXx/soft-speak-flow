@@ -66,6 +66,8 @@ export interface GuidedTutorialProgress {
   version: number;
   flowVersion?: number;
   eligible: boolean;
+  experience?: "first_day";
+  lesson?: number;
   completedSteps: GuidedTutorialStepId[];
   xpAwardedSteps: GuidedTutorialStepId[];
   milestonesCompleted?: GuidedMilestoneId[];

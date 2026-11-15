@@ -3,7 +3,9 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { MentorGrid } from "@/components/MentorGrid";
+import { GuideSelection } from "@/components/GuideSelection";
+import { StarfieldBackground } from "@/components/StarfieldBackground";
+import { factions } from "@/config/factions";
 import { useToast } from "@/hooks/use-toast";
 import { MentorSelectionSkeleton } from "@/components/skeletons/MentorSelectionSkeleton";
 import { Button } from "@/components/ui/button";
@@ -18,6 +20,7 @@ const MentorSelection = () => {
   const [loading, setLoading] = useState(true);
   const [selecting, setSelecting] = useState(false);
   const [currentMentorId, setCurrentMentorId] = useState<string | null>(null);
+  const [faction, setFaction] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchData = async () => {
@@ -38,10 +41,11 @@ const MentorSelection = () => {
       if (user) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("selected_mentor_id")
+          .select("selected_mentor_id, faction")
           .eq("id", user.id)
           .maybeSingle();
 
+        setFaction(profile?.faction ?? null);
         if (profile?.selected_mentor_id) {
           setCurrentMentorId(profile.selected_mentor_id);
         }
@@ -137,13 +141,16 @@ const MentorSelection = () => {
 
   return (
     <div
-      className="min-h-screen bg-obsidian px-4 md:px-8"
+      className="relative min-h-screen overflow-hidden bg-background px-6"
       style={{
-        paddingTop: "calc(env(safe-area-inset-top, 0px) + 4rem)",
+        paddingTop: "calc(env(safe-area-inset-top, 0px) + 1.5rem)",
         paddingBottom: "calc(var(--bottom-nav-runtime-offset, var(--bottom-nav-safe-offset)) + 2rem)",
       }}
     >
-      <div className="max-w-7xl mx-auto space-y-16">
+      {factions.find(item => item.id === faction) ? <div aria-hidden="true"
+        className="pointer-events-none fixed inset-0"
+        style={{ backgroundImage: `linear-gradient(180deg, rgba(5,8,20,.45), rgba(5,8,20,.82)), url(${factions.find(item => item.id === faction)?.image})`, backgroundSize: 'cover', backgroundPosition: 'center' }} /> : <StarfieldBackground />}
+      <div className="relative z-10 mx-auto max-w-6xl space-y-8">
         <Button
           type="button"
           variant="ghost"
@@ -153,17 +160,6 @@ const MentorSelection = () => {
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back
         </Button>
-
-        {/* Header */}
-        <div className="text-center space-y-6 animate-fade-in">
-          <div className="h-1 w-24 bg-royal-gold mx-auto animate-scale-in" />
-          <h1 className="text-5xl md:text-7xl font-black text-pure-white uppercase tracking-tight">
-            Choose Your Guide
-          </h1>
-          <p className="text-xl md:text-2xl text-steel max-w-2xl mx-auto">
-            Pick the voice you want guiding you.
-          </p>
-        </div>
 
         {loadError && mentors.length === 0 ? (
           <div role="alert" className="mx-auto max-w-lg border border-destructive/50 bg-destructive/10 p-6 text-center text-pure-white">
@@ -175,7 +171,8 @@ const MentorSelection = () => {
             </Button>
           </div>
         ) : (
-          <MentorGrid
+          <GuideSelection
+            appearance="story"
             mentors={mentors}
             onSelectMentor={handleSelectMentor}
             currentMentorId={currentMentorId}

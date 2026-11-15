@@ -2,22 +2,23 @@ import type { PendingActionView } from "@/types/companionAgent";
 import type { CompanionPlannerProposal } from "@/types/companionPlanner";
 
 const openings = [
-  "Hey, you! What shall we make room for today?",
-  "There you are. Have something on your mind, or shall we find a next step together?",
-  "Ready when you are. Tell me what you’d like to do and we’ll find a place for it.",
-  "A little adventure, a little breathing room. What does your day need?",
-  "Good to see you. We can sort out a quest, shuffle the day, or just talk.",
-  "I’m here. Big idea or tiny next step—where shall we start?",
+  "What would you like to plan?",
+  "Choose one thing to make room for today.",
+  "Review your day or shape the next step.",
+  "Start with a task, a goal, or a little breathing room.",
+  "What matters most on your agenda?",
+  "A clear next step starts here.",
 ] as const;
 let openingIndex = Math.floor(Math.random() * openings.length);
 
 /** Called on opening, never on each render. No network or generated media needed. */
-export function nextAgendaGreeting(date = new Date()) {
-  const opening = openings[openingIndex++ % openings.length];
-  const hour = date.getHours();
-  return hour < 6 || hour >= 21
-    ? `${opening} We can keep things gentle tonight.`
-    : opening;
+export function nextAgendaGreeting() {
+  return openings[openingIndex++ % openings.length];
+}
+
+export function formatPlannerMessage(message: string) {
+  const text = message.trim().replace(/^[“"]([\s\S]*)[”"]$/, "$1");
+  return text || "\u00a0";
 }
 
 /** Translate the agent's normalized draft into the existing quest editor contract. */

@@ -81,6 +81,10 @@ export function resolvePushNotificationDestination(
     case "daily_quote":
       return "/mentor";
     case "mentor_nudge":
+      return "/mentor";
+    case "cosmiq_episode":
+      return "/companion?tab=stories";
+    case "companion_celebration":
       return "/companion";
     case "habit_reminder":
     case "task_start":

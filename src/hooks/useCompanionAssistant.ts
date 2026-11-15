@@ -4,7 +4,6 @@ import { toast } from "@/components/ui/sonner";
 import { useAIInteractionTracker } from "@/hooks/useAIInteractionTracker";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanion } from "@/hooks/useCompanion";
-import { useCompanionDialogue } from "@/hooks/useCompanionDialogue";
 import { useLegacyCompanionAssistantAdapter } from "@/hooks/useLegacyCompanionAssistantAdapter";
 import { useCompanionVoiceSettings } from "@/hooks/useCompanionVoiceSettings";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
@@ -764,7 +763,8 @@ export function useCompanionAssistant({
 }: UseCompanionAssistantOptions) {
   const { user, refreshSession } = useAuth();
   const { companion } = useCompanion();
-  const { greeting, voiceStyle } = useCompanionDialogue();
+  const greeting = "What would you like to plan?";
+  const voiceStyle = "";
   const { trackInteraction } = useAIInteractionTracker();
   const { autoplayVoice, muteSpokenReplies } = useCompanionVoiceSettings();
   const queryClient = useQueryClient();
@@ -858,7 +858,7 @@ export function useCompanionAssistant({
         setAuthSessionUnavailable(true);
         if (!options?.silent) {
           toast.error(
-            "Your session has expired. Please sign in again and try to talk with your companion.",
+            "Your session has expired. Please sign in again and try Planner again.",
           );
         }
         return false;
@@ -1527,7 +1527,7 @@ export function useCompanionAssistant({
             );
           }
 
-          const reply = response.reply?.trim() || "I'm here with you.";
+          const reply = response.reply?.trim() || "What would you like to plan?";
           setMessages((previous) => [
             ...previous,
             createMessage("assistant", stripMarkdown(reply), {
@@ -2122,6 +2122,7 @@ export function useCompanionAssistant({
 
   const {
     isRecording,
+    audioLevel,
     isAutoStopping,
     isSupported,
     permissionStatus,
@@ -2217,6 +2218,7 @@ export function useCompanionAssistant({
       cancelPendingAction: () => resolvePendingAction("cancel"),
       confirmAllPendingActions: legacyAssistant.confirmAllPendingActions,
       isRecording,
+      audioLevel,
       isAutoStopping,
       isVoiceSupported: isSupported,
       permissionStatus,
@@ -2284,6 +2286,7 @@ export function useCompanionAssistant({
     cancelPendingAction: () => resolvePendingAction("cancel"),
     confirmAllPendingActions: () => resolvePendingAction("confirm"),
     isRecording,
+    audioLevel,
     isAutoStopping,
     isVoiceSupported: isSupported,
     permissionStatus,

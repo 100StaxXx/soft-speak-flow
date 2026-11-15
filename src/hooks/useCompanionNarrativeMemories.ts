@@ -16,10 +16,10 @@ export function useCompanionNarrativeMemories(companionId?: string) {
         .select("*")
         .eq("user_id", user.id)
         .eq("companion_id", companionId)
-        .eq("status", "active")
+        .in("status", ["active", "resolved"])
         .order("salience", { ascending: false })
         .order("updated_at", { ascending: false })
-        .limit(24);
+        .limit(100);
 
       if (error) throw error;
       return data as CompanionNarrativeMemory[];

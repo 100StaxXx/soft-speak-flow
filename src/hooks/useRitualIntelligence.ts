@@ -1,3 +1,6 @@
+import { useLocalDay } from "./useLocalDay";
+import { parseISO } from "date-fns";
+import { getRitualConsistency, type PlannedRitual, type RitualCompletion } from "@/utils/ritualPlan";
 import { useMemo } from 'react';
 
 export interface RitualInsight {
@@ -40,25 +43,19 @@ export interface RitualIntelligence {
 }
 
 interface UseRitualIntelligenceParams {
-  habits: Array<{
-    id: string;
-    title: string;
-    difficulty?: string;
-    frequency?: string;
-    estimated_minutes?: number | null;
-  }>;
-  completionData?: Array<{
-    habit_id: string;
-    completed_at: string;
-  }>;
+  habits: PlannedRitual[];
+  completionData?: RitualCompletion[];
+  historyReady?: boolean;
   daysToAnalyze?: number;
 }
 
 export function useRitualIntelligence({
   habits,
-  completionData = [],
+  completionData,
   daysToAnalyze = 14,
+  historyReady = completionData !== undefined,
 }: UseRitualIntelligenceParams): RitualIntelligence {
+  const day = useLocalDay(true);
   return useMemo(() => {
     if (!habits || habits.length === 0) {
       return {
@@ -73,34 +70,18 @@ export function useRitualIntelligence({
       };
     }
 
-    // Calculate completion rates per habit
-    const now = new Date();
-    const cutoffDate = new Date(now.getTime() - daysToAnalyze * 24 * 60 * 60 * 1000);
-    
-    const recentCompletions = completionData.filter(
-      c => new Date(c.completed_at) >= cutoffDate
-    );
-
-    const habitPatterns: HabitPattern[] = habits.map(habit => {
-      const habitCompletions = recentCompletions.filter(c => c.habit_id === habit.id);
-      const completionRate = Math.min(100, (habitCompletions.length / daysToAnalyze) * 100);
-      
-      // Determine trend (simple: compare first half vs second half)
-      const midpoint = new Date(now.getTime() - (daysToAnalyze / 2) * 24 * 60 * 60 * 1000);
-      const firstHalf = habitCompletions.filter(c => new Date(c.completed_at) < midpoint).length;
-      const secondHalf = habitCompletions.filter(c => new Date(c.completed_at) >= midpoint).length;
-      
-      let trend: 'improving' | 'declining' | 'stable' = 'stable';
-      if (secondHalf > firstHalf + 1) trend = 'improving';
-      if (secondHalf < firstHalf - 1) trend = 'declining';
-
-      return {
-        habitId: habit.id,
-        habitTitle: habit.title,
-        completionRate,
-        trend,
-      };
-    });
+    if (!historyReady) return {
+      shouldShowAdvisor: true, insights: [{ id: "history-unavailable", type: "suggestion" as const, title: "Not enough history yet", description: "We'll suggest changes once your recorded routine is available. You can still adjust your plan below." }],
+      habitPatterns: [], overallCompletionRate: 0, bestPerformingHabits: [], strugglingHabits: [], smartQuickActions: [], totalHabits: habits.length,
+    };
+    const measured = habits.map(habit => ({ habit, stats: getRitualConsistency(habit, completionData ?? [], parseISO(day), daysToAnalyze) }));
+    const habitPatterns: HabitPattern[] = measured.filter(item => item.stats.confirmed >= 2).map(({ habit, stats }) => ({
+      habitId: habit.id, habitTitle: habit.title, completionRate: stats.rate ?? 0, trend: stats.trend,
+    }));
+    if (!habitPatterns.length) return {
+      shouldShowAdvisor: true, insights: [{ id: "history-short", type: "suggestion" as const, title: "Your routine is taking shape", description: "Complete a few scheduled days before looking for consistency trends." }],
+      habitPatterns: [], overallCompletionRate: 0, bestPerformingHabits: [], strugglingHabits: [], smartQuickActions: [], totalHabits: habits.length,
+    };
 
     const overallCompletionRate = habitPatterns.length > 0
       ? habitPatterns.reduce((sum, p) => sum + p.completionRate, 0) / habitPatterns.length
@@ -241,5 +222,5 @@ export function useRitualIntelligence({
       smartQuickActions,
       totalHabits: habits.length,
     };
-  }, [habits, completionData, daysToAnalyze]);
+  }, [habits, completionData, daysToAnalyze, historyReady, day]);
 }

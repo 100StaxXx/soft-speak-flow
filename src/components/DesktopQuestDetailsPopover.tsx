@@ -1,3 +1,5 @@
+import { QuestCredit, type QuestCreditFields } from "@/components/calendar/QuestCredit";
+import { isSeriesTask } from "@/shared/taskItems";
 import { useCallback, useEffect, useRef, type CSSProperties, type ReactElement } from "react";
 import {
   Brain,
@@ -34,7 +36,7 @@ export interface DesktopQuestSubtask {
   sort_order?: number | null;
 }
 
-export interface DesktopQuestDetailsTask {
+export interface DesktopQuestDetailsTask extends QuestCreditFields {
   id: string;
   task_text: string;
   completed: boolean | null;
@@ -42,6 +44,8 @@ export interface DesktopQuestDetailsTask {
   scheduled_time?: string | null;
   estimated_duration?: number | null;
   is_main_quest?: boolean | null;
+  parent_template_id?: string | null;
+  manual_series_id?: string | null;
   habit_source_id?: string | null;
   notes?: string | null;
   priority?: string | null;
@@ -62,6 +66,7 @@ interface DesktopQuestDetailsPopoverProps<T extends DesktopQuestDetailsTask> {
   anchor: ReactElement;
   hasCalendarLink?: boolean;
   onEdit?: (task: T) => void;
+  onStartFocus?: (task: T) => void;
   onSendToCalendar?: (taskId: string) => void;
   onMoveQuestToNextDay?: (task: T) => void;
   onDelete?: (task: T) => void;
@@ -182,6 +187,7 @@ export function DesktopQuestDetailsPopover<T extends DesktopQuestDetailsTask>({
   anchor,
   hasCalendarLink = false,
   onEdit,
+  onStartFocus,
   onSendToCalendar,
   onMoveQuestToNextDay,
   onDelete,
@@ -222,6 +228,7 @@ export function DesktopQuestDetailsPopover<T extends DesktopQuestDetailsTask>({
                 >
                   {task.task_text}
                 </p>
+                <QuestCredit task={task} detailed />
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-1">
                     <Clock className="h-3 w-3" />
@@ -234,7 +241,7 @@ export function DesktopQuestDetailsPopover<T extends DesktopQuestDetailsTask>({
                     </span>
                   ) : null}
                   <span className="rounded-full border border-stardust-gold/25 bg-stardust-gold/10 px-2 py-1 font-semibold text-stardust-gold">
-                    +{task.xp_reward} XP
+                    ~{task.xp_reward} XP
                   </span>
                 </div>
               </div>
@@ -367,8 +374,9 @@ export function DesktopQuestDetailsPopover<T extends DesktopQuestDetailsTask>({
             </div>
           ) : null}
 
-          {(onEdit || onSendToCalendar || onMoveQuestToNextDay || onDelete) ? (
+          {(onStartFocus || onEdit || onSendToCalendar || onMoveQuestToNextDay || onDelete) ? (
             <div className="flex flex-wrap gap-2 border-t border-white/10 pt-3">
+              {onStartFocus && !task.completed && <Button variant="outline" size="sm" onClick={() => { onOpenChange(false); onStartFocus(task); }}><Timer className="h-4 w-4"/>Start focus</Button>}
               {onEdit ? (
                 <Button
                   type="button"
@@ -411,7 +419,7 @@ export function DesktopQuestDetailsPopover<T extends DesktopQuestDetailsTask>({
                   }}
                 >
                   <CalendarArrowUp className="h-3.5 w-3.5" />
-                  Move to tomorrow
+                  {isSeriesTask(task) ? "Move just this session" : "Move to tomorrow"}
                 </Button>
               ) : null}
               {onDelete ? (

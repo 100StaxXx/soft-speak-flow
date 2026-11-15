@@ -859,7 +859,7 @@ describe("useCompanionAssistant", () => {
     expect(submitted).toBe(false);
     expect(mocks.supabaseInvoke).not.toHaveBeenCalled();
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Your session has expired. Please sign in again and try to talk with your companion.",
+      "Your session has expired. Please sign in again and try Planner again.",
     );
     expect(
       result.current.messages.some(

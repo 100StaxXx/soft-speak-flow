@@ -150,21 +150,9 @@ export const getTierFromTrigger = (
 // Get theme based on epic category or random
 export const getThemeForTrigger = (
   triggerType: TriggerType,
-  epicCategory?: string
+  epicCategory?: string,
+  recentThemes: string[] = [],
 ): AdversaryTheme => {
-  // For urge_resist, the epicCategory is actually the habit theme
-  if (triggerType === 'urge_resist' && epicCategory) {
-    // Validate it's a valid theme
-    const validThemes: AdversaryTheme[] = [
-      'distraction', 'chaos', 'stagnation', 'laziness',
-      'anxiety', 'overthinking', 'doubt', 'fear',
-      'confusion', 'vulnerability', 'imbalance'
-    ];
-    if (validThemes.includes(epicCategory as AdversaryTheme)) {
-      return epicCategory as AdversaryTheme;
-    }
-  }
-
   // Map epic categories to themes
   if (triggerType === 'epic_checkpoint' && epicCategory) {
     const categoryMap: Record<string, AdversaryTheme[]> = {
@@ -195,7 +183,8 @@ export const getThemeForTrigger = (
     'anxiety', 'overthinking', 'doubt', 'fear',
     'confusion', 'vulnerability', 'imbalance'
   ];
-  return randomFrom(allThemes);
+  const available = allThemes.filter(theme => !recentThemes.slice(0, allThemes.length - 1).includes(theme));
+  return randomFrom(available.length ? available : allThemes);
 };
 
 // Boss override type for story-driven bosses
@@ -209,6 +198,7 @@ export interface BossOverride {
 export interface GenerateAdversaryOptions {
   avoidNames?: string[];
   recentMiniGames?: MiniGameType[];
+  recentThemes?: string[];
 }
 
 const getNamePoolForThemeAndTier = (
@@ -318,7 +308,7 @@ export const generateAdversary = (
   }
 
   const tier = getTierFromTrigger(triggerType, epicProgress);
-  const theme = getThemeForTrigger(triggerType, epicCategory);
+  const theme = getThemeForTrigger(triggerType, epicCategory, options?.recentThemes);
   const config = TIER_CONFIG[tier];
 
   const name = pickReusableName(theme, tier, options?.avoidNames);

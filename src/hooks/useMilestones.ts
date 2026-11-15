@@ -1,11 +1,32 @@
+import { milestoneDisplayTitle } from "@/utils/milestoneNames";
+import { PLANNER_SYNC_EVENT } from "@/utils/plannerSync";
+import { sortGoalMilestones, milestonePathPositions, milestoneProgress, milestoneDaysUntil, validateMilestoneDetails, type MilestoneDetails, type MilestoneProgressMode } from "@/utils/goalMilestones";
+import { getEpicsQueryKey, type EpicRecord } from "@/hooks/epicsQuery";
+import type { Json } from "@/integrations/supabase/types";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useEffect } from "react";
 import { toast } from "@/components/ui/sonner";
-import { differenceInDays } from "date-fns";
+import { differenceInDays, parseISO } from "date-fns";
 
 export interface Milestone {
+  helper_habit_ids?: string[];
+  helper_task_ids?: string[];
+  practice_instruction?: string | null;
+  outcome_prompt_dismissed_at?: string | null;
+  outcome_prompt_dismissed?: boolean;
+  linked_task_ids?: string[];
+  ritual_transition?: string | null;
+  done_when?: string | null;
+  target_value?: number | null;
+  current_value?: number;
+  unit?: string | null;
+  linked_habit_ids?: string[];
+  auto_complete?: boolean;
+  measure_kind?: "manual" | "ritual_completions" | "task_completions";
+  progress_weight?: number;
+  sort_order?: number | null;
   id: string;
   epic_id: string;
   user_id: string;
@@ -54,13 +75,24 @@ export interface JourneyHealth {
   currentPhaseHealth: 'on_track' | 'at_risk' | 'behind';
 }
 
-export const useMilestones = (epicId?: string) => {
+export const useMilestones = (epicId?: string, options: { enabled?: boolean; progressMode?: MilestoneProgressMode } = {}) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const { data: cachedEpics } = useQuery<EpicRecord[]>({ queryKey: getEpicsQueryKey(user?.id), enabled: false });
+  const progressMode: MilestoneProgressMode = options.progressMode ?? (cachedEpics?.find(epic => epic.id === epicId)?.milestone_progress_mode === "weighted" ? "weighted" : "legacy_checkpoint");
+
+  const epic = cachedEpics?.find(item => item.id === epicId);
+  const canChangeProgress = !!user && !!epic && (epic.owner_user_id ?? epic.user_id) === user.id;
+  useEffect(() => {
+    if (options.enabled === false || !epicId) return;
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["milestones", epicId] }); };
+    window.addEventListener(PLANNER_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(PLANNER_SYNC_EVENT, refresh);
+  }, [queryClient, epicId, options.enabled]);
 
   // Fetch milestones for a specific epic
-  const { data: milestones = [], isLoading, error } = useQuery({
-    queryKey: ["milestones", epicId],
+  const { data: milestones = [], isLoading, error, refetch } = useQuery({
+    queryKey: ["milestones", epicId, user?.id],
     queryFn: async () => {
       if (!user || !epicId) return [];
 
@@ -73,9 +105,9 @@ export const useMilestones = (epicId?: string) => {
         .order("milestone_percent", { ascending: true });
 
       if (error) throw error;
-      return data as Milestone[];
+      return sortGoalMilestones((data as Milestone[]).map(row => ({ ...row, title: milestoneDisplayTitle(row.title, row.milestone_percent) })));
     },
-    enabled: !!user && !!epicId,
+    enabled: options.enabled !== false && !!user && !!epicId,
     staleTime: 3 * 60 * 1000, // 3 minutes
   });
 
@@ -133,7 +165,7 @@ export const useMilestones = (epicId?: string) => {
       // Get date range
       const dates = phase.milestones
         .filter(m => m.target_date)
-        .map(m => new Date(m.target_date!))
+        .map(m => parseISO(m.target_date!))
         .sort((a, b) => a.getTime() - b.getTime());
       
       const startDate = dates[0] || null;
@@ -142,7 +174,7 @@ export const useMilestones = (epicId?: string) => {
       // Check overdue milestones
       const overdueMilestones = phase.milestones.filter(m => {
         if (m.completed_at || !m.target_date) return false;
-        return new Date(m.target_date) < today;
+        return parseISO(m.target_date) < today;
       });
       
       const daysUntilEnd = endDate ? differenceInDays(endDate, today) : null;
@@ -176,16 +208,16 @@ export const useMilestones = (epicId?: string) => {
     if (!epicStartDate || !epicEndDate || totalCount === 0) return null;
 
     const today = new Date();
-    const startDate = new Date(epicStartDate);
-    const endDate = new Date(epicEndDate);
+    const startDate = parseISO(epicStartDate);
+    const endDate = parseISO(epicEndDate);
     
     const totalDays = differenceInDays(endDate, startDate);
     const daysElapsed = differenceInDays(today, startDate);
     
     if (totalDays <= 0) return null;
 
-    const overallProgress = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
-    const expectedProgress = Math.min(100, (daysElapsed / totalDays) * 100);
+    const overallProgress = milestoneProgress(milestones, progressMode);
+    const expectedProgress = Math.min(100, Math.max(0, (daysElapsed / totalDays) * 100));
     const progressDelta = overallProgress - expectedProgress;
     
     // Calculate velocity (% completed per day)
@@ -233,12 +265,12 @@ export const useMilestones = (epicId?: string) => {
       daysAheadOrBehind,
       currentPhaseHealth,
     };
-  }, [completedCount, totalCount, getPhaseStats]);
+  }, [milestones, progressMode, totalCount, getPhaseStats]);
 
   // Check if a milestone is overdue
   const isMilestoneOverdue = useCallback((milestone: Milestone) => {
     if (milestone.completed_at || !milestone.target_date) return false;
-    const targetDate = new Date(milestone.target_date);
+    const targetDate = parseISO(milestone.target_date);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     targetDate.setHours(0, 0, 0, 0);
@@ -248,12 +280,7 @@ export const useMilestones = (epicId?: string) => {
   // Get days until milestone
   const getDaysUntilMilestone = useCallback((milestone: Milestone) => {
     if (!milestone.target_date) return null;
-    const targetDate = new Date(milestone.target_date);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    targetDate.setHours(0, 0, 0, 0);
-    const diffTime = targetDate.getTime() - today.getTime();
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    return milestoneDaysUntil(milestone.target_date);
   }, []);
 
   // Get next postcard milestone
@@ -266,8 +293,12 @@ export const useMilestones = (epicId?: string) => {
     const nextPostcard = getNextPostcardMilestone();
     if (!nextPostcard) return null;
     
-    const currentProgress = totalCount > 0 ? (completedCount / totalCount) * 100 : 0;
-    const targetPercent = nextPostcard.milestone_percent;
+    const prefix = milestones.slice(0, milestones.findIndex(m => m.id === nextPostcard.id) + 1);
+    const totalWeight = milestones.reduce((sum, m) => sum + (m.progress_weight ?? 1), 0);
+    const currentProgress = progressMode === "weighted" && totalWeight
+      ? 100 * prefix.filter(m => m.completed_at).reduce((sum, m) => sum + (m.progress_weight ?? 1), 0) / totalWeight
+      : milestoneProgress(milestones, progressMode);
+    const targetPercent = milestonePathPositions(milestones, progressMode).get(nextPostcard.id) ?? nextPostcard.milestone_percent;
     
     return {
       current: currentProgress,
@@ -275,7 +306,7 @@ export const useMilestones = (epicId?: string) => {
       remaining: Math.max(0, targetPercent - currentProgress),
       milestone: nextPostcard,
     };
-  }, [getNextPostcardMilestone, completedCount, totalCount]);
+  }, [getNextPostcardMilestone, milestones, progressMode]);
 
   // Complete milestone mutation
   const completeMilestone = useMutation({
@@ -309,6 +340,7 @@ export const useMilestones = (epicId?: string) => {
     onSuccess: ({ milestone, onPostcardTrigger }) => {
       queryClient.invalidateQueries({ queryKey: ["milestones", epicId] });
       queryClient.invalidateQueries({ queryKey: ["shared-campaign-path-markers", epicId] });
+      queryClient.invalidateQueries({ queryKey: ["cosmiq-joint-campaign", epicId] });
       queryClient.invalidateQueries({ queryKey: ["epics"] });
       
       toast.success(`Milestone completed: ${milestone.title}`);
@@ -333,6 +365,7 @@ export const useMilestones = (epicId?: string) => {
         .from("epic_milestones")
         .update({ 
           completed_at: null,
+          auto_complete: false,
           updated_at: new Date().toISOString(),
         })
         .eq("id", milestoneId)
@@ -343,6 +376,7 @@ export const useMilestones = (epicId?: string) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["milestones", epicId] });
       queryClient.invalidateQueries({ queryKey: ["shared-campaign-path-markers", epicId] });
+      queryClient.invalidateQueries({ queryKey: ["cosmiq-joint-campaign", epicId] });
       queryClient.invalidateQueries({ queryKey: ["epics"] });
       toast.success("Milestone unmarked");
     },
@@ -350,6 +384,34 @@ export const useMilestones = (epicId?: string) => {
       console.error("Failed to uncomplete milestone:", error);
       toast.error("Failed to update milestone");
     },
+  });
+
+  const invalidate = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["milestones", epicId] }),
+      queryClient.invalidateQueries({ queryKey: ["epics"] }),
+      queryClient.invalidateQueries({ queryKey: ["shared-campaign-path-markers", epicId] }),
+      queryClient.invalidateQueries({ queryKey: ["companion"] }),
+    ]);
+  };
+  const saveMilestone = useMutation({
+    mutationFn: async ({ id, requestId, details }: { id?: string; requestId?: string; details: MilestoneDetails }) => {
+      if (!user || !epicId) throw new Error("Sign in to save this milestone.");
+      const validation = validateMilestoneDetails(details);
+      if (validation) throw new Error(validation);
+      const { data, error } = await supabase.rpc("save_cosmiq_goal_milestone", { p_epic_id: epicId, p_milestone_id: id ?? null, p_request_id: requestId ?? null, p_details: details as unknown as Json });
+      if (error) throw error;
+      return data as Milestone;
+    },
+    onSuccess: invalidate,
+  });
+  const configureMilestones = useMutation({
+    mutationFn: async ({ order, useWeighted = false }: { order?: string[]; useWeighted?: boolean }) => {
+      if (!user || !epicId) throw new Error("Sign in to update this goal.");
+      const { error } = await supabase.rpc("configure_cosmiq_goal_milestones", { p_epic_id: epicId, p_order: order ?? null, p_use_weighted: useWeighted });
+      if (error) throw error;
+    },
+    onSuccess: invalidate,
   });
 
   // Backfill legacy epics that have no milestones
@@ -368,7 +430,7 @@ export const useMilestones = (epicId?: string) => {
       else if (epicData.targetDays <= 60) chapterCount = 5;
       else chapterCount = 6;
       
-      const startDate = new Date(epicData.startDate);
+      const startDate = parseISO(epicData.startDate);
       const milestonesToInsert = Array.from({ length: chapterCount }, (_, i) => {
         const percent = Math.round(((i + 1) / chapterCount) * 100);
         const daysOffset = Math.floor((epicData.targetDays * percent) / 100);
@@ -378,7 +440,7 @@ export const useMilestones = (epicId?: string) => {
         return {
           epic_id: epicData.epicId,
           user_id: user.id,
-          title: i === chapterCount - 1 ? 'The Finale' : `Chapter ${i + 1}`,
+          title: milestoneDisplayTitle(null, percent),
           description: i === chapterCount - 1 ? 'Complete your epic journey!' : `Reach ${percent}% of your goal`,
           target_date: targetDate.toISOString().split('T')[0],
           milestone_percent: percent,
@@ -411,6 +473,12 @@ export const useMilestones = (epicId?: string) => {
 
   return {
     milestones,
+    progressMode,
+    canChangeProgress,
+    progress: milestoneProgress(milestones, progressMode),
+    saveMilestone,
+    configureMilestones,
+    refetch,
     milestonesByPhase,
     isLoading,
     error,
@@ -429,7 +497,7 @@ export const useMilestones = (epicId?: string) => {
     getNextPostcardMilestone,
     getProgressToNextPostcard,
     backfillLegacyMilestones,
-    isCompleting: completeMilestone.isPending,
+    isCompleting: completeMilestone.isPending || uncompleteMilestone.isPending,
     isBackfilling: backfillLegacyMilestones.isPending,
   };
 };

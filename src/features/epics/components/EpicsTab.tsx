@@ -1,3 +1,4 @@
+import { useAuth } from "@/hooks/useAuth";
 import { memo, useState, useCallback } from "react";
 import { CampaignCard } from "@/components/CampaignCard";
 import { Pathfinder } from "@/components/Pathfinder";
@@ -17,6 +18,7 @@ interface CreatedCampaignData {
 }
 
 export const EpicsTab = memo(function EpicsTab() {
+  const { user } = useAuth();
   const { activeEpics, completedEpics, isLoading, createEpic, isCreating, updateEpicStatus } = useEpics();
   const [wizardOpen, setWizardOpen] = useState(false);
   const [showTemplatesFirst, setShowTemplatesFirst] = useState(false);
@@ -157,6 +159,7 @@ export const EpicsTab = memo(function EpicsTab() {
 
       {/* Pathfinder */}
       <Pathfinder
+        userId={user?.id}
         open={wizardOpen}
         onOpenChange={setWizardOpen}
         onCreateEpic={handleCreateEpic}

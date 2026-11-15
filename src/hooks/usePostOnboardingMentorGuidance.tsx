@@ -1,3 +1,4 @@
+import { COMPANION_HATCH_WAIT_MESSAGE } from "@/lib/companionPreparationCopy";
 import {
   createContext,
   useCallback,
@@ -23,8 +24,8 @@ import { resolveActiveMentorSlug, type ActiveMentorSlug } from "@/lib/mentorRost
 import {
   GUIDED_TUTORIAL_FLOW_VERSION,
   GUIDED_TUTORIAL_VERSION,
+  GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT,
   getGuidedTutorialLocalProgressKey,
-  hasCompletedFinalTutorialCloseout,
 } from "@/utils/guidedTutorial";
 import { safeLocalStorage } from "@/utils/storage";
 import { resolveTutorialTargetFromSelectors } from "@/utils/tutorialTargets";
@@ -270,7 +271,7 @@ const TUTORIAL_COMPLETION_BODY =
 const TUTORIAL_COMPLETION_CTA_LABEL = "Start my journey";
 const HATCH_WAITING_NOTICE_TITLE = "Your Companion is hatching.";
 const HATCH_WAITING_NOTICE_BODY =
-  "This can take a few minutes. You can come back when the reveal is ready.";
+  COMPANION_HATCH_WAIT_MESSAGE;
 const HATCH_WAITING_NOTICE_CTA_LABEL = "Dismiss";
 
 const TUTORIAL_DIALOGUE: Record<ActiveMentorSlug, Record<TutorialDialogueKey, MentorDialogueLine>> = {
@@ -550,16 +551,10 @@ const migrateGuidedTutorialProgress = ({
     completedSteps.filter((stepId) => ACTIVE_GUIDED_STEP_ID_SET.has(stepId))
   );
 
-  const hasFinalCloseoutEvidence = hasCompletedFinalTutorialCloseout({
-    completed,
-    completedSteps,
-    milestonesCompleted,
-  });
-  const isCurrentFlowPrematureCompletion =
-    completed && isCurrentFlowVersion && !hasFinalCloseoutEvidence;
+  // Completion is terminal across flow migrations. Reopening a completed
+  // tutorial also reopened its free preview and hid subscription checkout.
   const isLegacyTutorialComplete =
-    rawCompletedSet.has("mentor_closeout") ||
-    (completed && !isCurrentFlowPrematureCompletion);
+    rawCompletedSet.has("mentor_closeout") || completed;
   const shouldMarkNewGoalComplete =
     rawCompletedSet.has("new_goal") ||
     rawCompletedSet.has("meet_companion") ||
@@ -583,10 +578,10 @@ const migrateGuidedTutorialProgress = ({
   if (isLegacyTutorialComplete) {
     GUIDED_STEPS.forEach((step) => migratedCompletedSet.add(step.id));
   } else {
-    if (shouldMarkNewGoalComplete || isCurrentFlowPrematureCompletion) {
+    if (shouldMarkNewGoalComplete) {
       migratedCompletedSet.add("new_goal");
     }
-    if (shouldMarkHatchComplete || isCurrentFlowPrematureCompletion) {
+    if (shouldMarkHatchComplete) {
       migratedCompletedSet.add("hatch_companion");
     }
   }
@@ -606,9 +601,6 @@ const migrateGuidedTutorialProgress = ({
   const migratedMilestoneSet = new Set<GuidedMilestoneId>(
     milestonesCompleted.filter((milestoneId) => currentFlowMilestones.has(milestoneId)),
   );
-  if (isCurrentFlowPrematureCompletion) {
-    migratedMilestoneSet.add("mentor_intro_hello");
-  }
   if (migratedMilestoneSet.has("answer_plan_day_ai")) {
     migratedMilestoneSet.add("start_plan_my_day");
   }
@@ -892,6 +884,7 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
   const evolveCompanionBaselineUpdatedAtRef = useRef<number | null>(null);
   const evolutionStartRecordedRef = useRef(false);
   const hatchReadyTopUpInFlightRef = useRef(false);
+  const progressSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [sessionCompleted, setSessionCompleted] = useState<GuidedTutorialStepId[]>([]);
   const [sessionAwarded, setSessionAwarded] = useState<GuidedTutorialStepId[]>([]);
@@ -1134,13 +1127,15 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
   const companionQueryKey = useMemo(() => getCompanionQueryKey(user?.id), [user?.id]);
   const { data: cachedCompanionData, dataUpdatedAt: companionDataUpdatedAt } = useQuery<Companion | null>({
     queryKey: companionQueryKey,
-    queryFn: async () => queryClient.getQueryData<Companion | null>(companionQueryKey) ?? null,
+    queryFn: async () => user?.id ? fetchCompanion(user.id) : null,
     enabled: false,
   });
   const cachedCompanion = cachedCompanionData ?? null;
 
   const tutorialReady =
-    Boolean(user?.id) && !profileLoading && walkthroughCompleted && tutorialEligible;
+    Boolean(user?.id) && !profileLoading && walkthroughCompleted && tutorialEligible
+    && onboardingData?.tutorial_experience !== "first_day"
+    && new URLSearchParams(location.search).get("tutorial") !== "first-day";
 
   const tutorialMarkedComplete = migratedProgress.completed;
   const tutorialDismissed = sessionDismissed ?? persistedDismissed;
@@ -1173,10 +1168,12 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
 
   const persistProgress = useCallback(
     async (progress: GuidedTutorialProgressSnapshot) => {
-      if (!user?.id) return;
+      if (!user?.id || (profile?.onboarding_data as Record<string, unknown> | null)?.tutorial_experience === "first_day") return;
 
       const nowIso = new Date().toISOString();
       const localCurrent = readLocalProgress(user.id) ?? {};
+      const baseData = (profile?.onboarding_data as Record<string, unknown> | null) ?? {};
+      const currentGuided = (readRemoteProgress(baseData) as GuidedTutorialProgressSnapshot | null) ?? {};
       const localNext: GuidedTutorialProgressSnapshot = {
         ...localCurrent,
         ...progress,
@@ -1184,39 +1181,32 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
         flowVersion: GUIDED_TUTORIAL_FLOW_VERSION,
         eligible: true,
         lastUpdatedAt: nowIso,
+        // Late milestone writes must never undo Finish/Skip.
+        completed: localCurrent.completed === true || currentGuided.completed === true || progress.completed === true,
+        dismissed: localCurrent.dismissed === true || currentGuided.dismissed === true || progress.dismissed === true,
       };
       safeLocalStorage.setItem(
         getGuidedTutorialLocalProgressKey(user.id),
         JSON.stringify(localNext),
       );
+      // React does not receive a storage event for writes in this same window.
+      // Notify the access gate immediately, even if saving to the server is slow.
+      window.dispatchEvent(new Event(GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT));
 
-      const baseData = (profile?.onboarding_data as Record<string, unknown> | null) ?? {};
-      const currentGuided =
-        (readRemoteProgress(baseData) as GuidedTutorialProgressSnapshot | null) ?? {};
-      const remoteNext: GuidedTutorialProgressSnapshot = {
-        ...currentGuided,
-        ...progress,
-        version: GUIDED_TUTORIAL_VERSION,
-        flowVersion: GUIDED_TUTORIAL_FLOW_VERSION,
-        eligible: true,
-        lastUpdatedAt: nowIso,
+      const save = async () => {
+        // Serialize writes and include the latest local exit state so a slower
+        // earlier milestone cannot overwrite the completed subscription handoff.
+        const nextOnboardingData = {
+          ...baseData,
+          guided_tutorial: { ...currentGuided, ...localNext, ...readLocalProgress(user.id) },
+        } as unknown as Json;
+        const { error } = await supabase.from("profiles")
+          .update({ onboarding_data: nextOnboardingData }).eq("id", user.id);
+        if (!error) void queryClient.invalidateQueries({ queryKey: ["profile", user.id] });
       };
-
-      const nextOnboardingData = {
-        ...baseData,
-        guided_tutorial: remoteNext,
-      } as unknown as Json;
-
-      const { error } = await supabase
-        .from("profiles")
-        .update({
-          onboarding_data: nextOnboardingData,
-        })
-        .eq("id", user.id);
-
-      if (!error) {
-        queryClient.invalidateQueries({ queryKey: ["profile", user.id] });
-      }
+      const pendingSave = progressSaveQueueRef.current.then(save, save);
+      progressSaveQueueRef.current = pendingSave.catch(() => {});
+      await pendingSave;
     },
     [profile?.onboarding_data, queryClient, user?.id]
   );
@@ -2387,7 +2377,7 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
     : dialogue.support;
   const strictLockEnabled = milestoneUsesStrictLock(currentMilestone);
   const tutorialUnavailable =
-    tutorialSuppressed ||
+    !tutorialReady || tutorialSuppressed ||
     isCampaignBuilderTutorialPaused ||
     campaignCreationAnimationPending ||
     isHatchRevealGuidanceHidden;
@@ -2408,8 +2398,12 @@ const usePostOnboardingMentorGuidanceController = (): PostOnboardingMentorGuidan
     activeTargetSelectors: tutorialUnavailable ? [] : activeTargetSelectors,
     activeTargetSelector: tutorialUnavailable ? null : activeTargetSelector,
     isStrictLockActive: Boolean(isActive && activeTargetSelector && strictLockEnabled),
-    dialogueText: tutorialUnavailable ? "" : dialogue.text,
-    dialogueSupportText: tutorialUnavailable ? undefined : dialogueSupportText,
+    dialogueText: tutorialUnavailable ? "" : currentStepId === "hatch_companion" && !cachedCompanion && !isHatchRevealPending
+      ? "Let's get your companion ready."
+      : dialogue.text,
+    dialogueSupportText: tutorialUnavailable ? undefined : currentStepId === "hatch_companion" && !cachedCompanion && !isHatchRevealPending
+      ? "Choose your companion below to continue. You don't need to repeat the rest of onboarding."
+      : dialogueSupportText,
     speakerName: personality?.name ?? "Your guide",
     speakerPrimaryColor: personality?.primary_color ?? "#f59e0b",
     speakerSlug: personality?.slug,

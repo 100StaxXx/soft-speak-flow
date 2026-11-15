@@ -1,0 +1,23 @@
+/* Inline backgrounds follow each wrapped line instead of crossing empty card space.
+   A transition runs only when an already-rendered activity becomes completed;
+   reopening a completed activity displays its finished line without replaying. */
+.wellbeing-activity-title {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: left 55%;
+  background-repeat: no-repeat;
+  background-size: 0% 1.5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.wellbeing-activity-title.line-through {
+  text-decoration: none;
+  background-size: 100% 1.5px;
+  transition: background-size 1.2s ease-in-out, color 1.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wellbeing-activity-title.line-through {
+    transition: none;
+  }
+}

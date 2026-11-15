@@ -1,9 +1,9 @@
-import { useState, useEffect, memo } from "react";
+import { useState, useEffect, useRef, memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MentorAvatar } from "@/components/MentorAvatar";
+import { GuidePortrait } from "@/components/GuidePortrait";
 import { useMorningBriefing } from "@/hooks/useMorningBriefing";
 import { useMentorPersonality } from "@/hooks/useMentorPersonality";
 import { 
@@ -17,7 +17,6 @@ import {
   ChevronDown
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useToast } from "@/hooks/use-toast";
 import {
   parseFunctionInvokeError,
   toUserFacingFunctionError,
@@ -30,7 +29,16 @@ interface MorningBriefingProps {
 
 export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingProps) => {
   const navigate = useNavigate();
-  const { toast } = useToast();
+  const pending = useRef(false);
+  const [retryAt,setRetryAt] = useState(0);
+  const [clock,setClock] = useState(Date.now());
+  const remaining = Math.max(0,Math.ceil((retryAt-clock)/1000));
+  useEffect(()=>{
+    if(!retryAt)return;
+    const tick=()=>{const now=Date.now();setClock(now);if(now>=retryAt){setRetryAt(0);setLastErrorMessage(null);}};
+    const timer=setInterval(tick,1000);window.addEventListener('focus',tick);
+    return()=>{clearInterval(timer);window.removeEventListener('focus',tick);};
+  },[retryAt]);
   const personality = useMentorPersonality();
   const { 
     briefing, 
@@ -68,21 +76,22 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
   }, [briefing?.dismissed_at]);
 
   const handleGenerate = async () => {
+    if(pending.current || Date.now()<retryAt || isGenerating)return;
+    pending.current=true;
     try {
       setLastErrorMessage(null);
       await generateBriefing.mutateAsync();
     } catch (error) {
       console.error('Failed to generate briefing:', error);
       const parsedError = await parseFunctionInvokeError(error);
-      const message = toUserFacingFunctionError(parsedError, {
+      const wait = parsedError.category === "rate_limit" || parsedError.status === 429 ? Math.max(1,parsedError.retryAfterSeconds || 30) : 0;
+      if(wait){setClock(Date.now());setRetryAt(Date.now()+wait*1000);}
+      const message = wait ? "Your briefing needs a short pause. You can try again when the timer ends." : toUserFacingFunctionError(parsedError, {
         action: "prepare your briefing",
       });
       setLastErrorMessage(message);
-      toast({
-        title: "Couldn't prepare briefing",
-        description: message,
-        variant: "destructive",
-      });
+    } finally {
+      pending.current=false;
     }
   };
 
@@ -128,7 +137,7 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
       >
         <div className="flex items-center gap-3">
           {personality && (
-            <MentorAvatar
+            <GuidePortrait
               mentorSlug={(personality.slug || '').toLowerCase()}
               mentorName={personality.name}
               primaryColor={personality.primary_color || '#000'}
@@ -192,7 +201,7 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
             {personality && (
               <div className="relative flex-shrink-0">
                 <div className="absolute -inset-1 rounded-full bg-gradient-to-br from-red-500 to-pink-500 opacity-70" />
-                <MentorAvatar
+                <GuidePortrait
                   mentorSlug={(personality.slug || '').toLowerCase()}
                   mentorName={personality.name}
                   primaryColor={personality.primary_color || '#000'}
@@ -205,7 +214,7 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
             )}
             <div className="w-full space-y-4 text-center">
               {briefingError ? (
-                <div className="rounded-xl border border-destructive/35 bg-destructive/10 px-3 py-2 text-left">
+                <div role="status" className="rounded-xl border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-left">
                   <p className="text-sm font-medium text-destructive">Couldn't load today's briefing.</p>
                   <p className="mt-1 text-xs leading-relaxed text-destructive/90">
                     Please try again before preparing a new briefing.
@@ -225,7 +234,7 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
                   </p>
                   <Button
                     onClick={handleGenerate}
-                    disabled={isGenerating}
+                    disabled={isGenerating || remaining > 0}
                     variant="gradient"
                     className="w-full h-10 sm:h-12"
                     size="lg"
@@ -238,13 +247,13 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
                     ) : (
                       <>
                         <Sparkles className="h-5 w-5" />
-                        Prepare My Briefing
+                        {remaining > 0 ? `Try again in ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,"0")}` : "Prepare My Briefing"}
                       </>
                     )}
                   </Button>
                   {lastErrorMessage && (
-                    <div className="rounded-xl border border-destructive/35 bg-destructive/10 px-3 py-2 text-left">
-                      <p className="text-xs font-medium leading-relaxed text-destructive">
+                    <div role="status" className="rounded-xl border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-left">
+                      <p className="text-xs font-medium leading-relaxed text-foreground">
                         {lastErrorMessage}
                       </p>
                     </div>
@@ -273,7 +282,7 @@ export const MorningBriefing = memo(({ onAskMore, className }: MorningBriefingPr
       <div className="p-4 sm:p-6 border-b border-white/[0.06]">
         <div className="flex items-start gap-4">
           {personality && (
-            <MentorAvatar
+            <GuidePortrait
               mentorSlug={(personality.slug || '').toLowerCase()}
               mentorName={personality.name}
               primaryColor={personality.primary_color || '#000'}

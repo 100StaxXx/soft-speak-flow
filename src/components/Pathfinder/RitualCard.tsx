@@ -258,7 +258,7 @@ export const RitualCard = memo(function RitualCard({
           variant="ghost"
           className="h-11 w-11 rounded-lg p-0 text-muted-foreground hover:bg-white/5 hover:text-foreground"
           aria-label={`Edit ${ritual.title}`}
-          onClick={() => setIsEditing(true)}
+          onClick={() => { setEditedRitual(ritual); setIsEditing(true); }}
         >
           <Edit2 className="w-3.5 h-3.5" />
         </Button>

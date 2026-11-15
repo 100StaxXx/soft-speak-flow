@@ -58,6 +58,8 @@ type NotificationProfileUpdates = Partial<Pick<
   | "daily_quote_push_enabled"
   | "daily_quote_push_time"
   | "habit_reminders_enabled"
+  | "quest_suggestion_names"
+  | "quest_suggestion_limit"
   | "task_reminders_enabled"
   | "checkin_reminders_enabled"
 >>;
@@ -415,17 +417,17 @@ export const PushNotificationSettings = memo(() => {
               </p>
             </div>
             <Switch
-              checked={profile?.daily_push_enabled ?? false}
+              checked={profile?.daily_push_enabled ?? true}
               onCheckedChange={handleTogglePepTalk}
               disabled={!pushEnabled}
             />
           </div>
           
-          {profile?.daily_push_enabled && (
+          {(profile?.daily_push_enabled ?? true) && (
             <div className="ml-0 space-y-2">
               <Label className="text-sm text-muted-foreground">Delivery Time</Label>
               <Select
-                value={normalizeTimeSelectValue(profile.daily_push_time, "08:00")}
+                value={normalizeTimeSelectValue(profile?.daily_push_time, "08:00")}
                 onValueChange={(value) => handleUpdateTime("daily_push_time", value)}
               >
                 <SelectTrigger className="w-full bg-background">
@@ -469,17 +471,17 @@ export const PushNotificationSettings = memo(() => {
               </p>
             </div>
             <Switch
-              checked={profile?.daily_quote_push_enabled ?? false}
+              checked={profile?.daily_quote_push_enabled ?? true}
               onCheckedChange={handleToggleQuote}
               disabled={!pushEnabled}
             />
           </div>
           
-          {profile?.daily_quote_push_enabled && (
+          {(profile?.daily_quote_push_enabled ?? true) && (
             <div className="ml-0 space-y-2">
               <Label className="text-sm text-muted-foreground">Delivery Time</Label>
               <Select
-                value={normalizeTimeSelectValue(profile.daily_quote_push_time, "14:00")}
+                value={normalizeTimeSelectValue(profile?.daily_quote_push_time, "14:00")}
                 onValueChange={(value) => handleUpdateTime("daily_quote_push_time", value)}
               >
                 <SelectTrigger className="w-full bg-background">
@@ -530,6 +532,18 @@ export const PushNotificationSettings = memo(() => {
               disabled={!pushEnabled}
             />
           </div>
+          <label className="mt-3 block text-sm font-medium">Quest suggestions
+            <select className="mt-1 block w-full rounded-lg border bg-background p-2"
+              value={profile?.quest_suggestion_limit ?? 0} onChange={async e=>{
+                try { await persistProfileUpdates({quest_suggestion_limit:Number(e.target.value)}); }
+                catch { toast({title:"Couldn’t save quest suggestions",variant:"destructive"}); }
+              }}>
+              <option value={0}>Off</option><option value={1}>Up to one per day</option><option value={2}>Up to two on light days</option>
+            </select>
+          </label>
+          {!!profile?.quest_suggestion_limit && <label className="mt-2 flex gap-2 text-sm"><input type="checkbox" checked={profile.quest_suggestion_names===true}
+            onChange={async e=>{try{await persistProfileUpdates({quest_suggestion_names:e.target.checked});}catch{toast({title:"Couldn’t save lock screen preference",variant:"destructive"});}}}/>Show quest names on my lock screen</label>}
+          <p className="text-xs text-muted-foreground">Suggest unfinished campaign quests. Agenda checks your calendar when you open a suggestion. Busy days get fewer invitations.</p>
           {pushStatusLoaded && (profile?.task_reminders_enabled ?? true) && !pushEnabled && (
             <Alert>
               <AlertCircle className="h-4 w-4" />
@@ -546,7 +560,7 @@ export const PushNotificationSettings = memo(() => {
             <div>
               <Label className="text-foreground font-medium">Check-In Reminders</Label>
               <p className="text-xs text-muted-foreground mt-1">
-                Morning and evening reminders at variable times
+                A fresh evening reflection prompt, only if you haven’t reflected yet
               </p>
             </div>
             <Switch
@@ -558,7 +572,7 @@ export const PushNotificationSettings = memo(() => {
         </div>
 
         {/* Notification Preview */}
-        {pushEnabled && (profile?.daily_push_enabled || profile?.daily_quote_push_enabled) && (
+        {pushEnabled && ((profile?.daily_push_enabled ?? true) || (profile?.daily_quote_push_enabled ?? true)) && (
           <div className="pt-6 mt-6 border-t border-border">
             <NotificationPreview />
           </div>

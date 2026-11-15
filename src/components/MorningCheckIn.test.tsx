@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getEffectiveMissionDate } from "@/utils/timezone";
 import { getMorningCheckInDraftStorageKey } from "@/utils/accountLocalState";
 
 const mocks = vi.hoisted(() => ({
@@ -53,6 +54,9 @@ const mocks = vi.hoisted(() => ({
     warn: vi.fn(),
   },
   queryError: null as Error | null,
+  loading: false,
+  profileLoading: false,
+  queryOptions: [] as any[],
   refetchExistingCheckIn: vi.fn(),
   insertCheckIn: vi.fn(),
   updateCheckIn: vi.fn(),
@@ -81,13 +85,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({
+  useQuery: (options: any) => { mocks.queryOptions.push(options); return ({
     data: mocks.existingCheckIn,
     error: mocks.queryError,
     refetch: mocks.refetchExistingCheckIn,
-  }),
+    isPending: mocks.loading,
+  }); },
   useQueryClient: () => mocks.queryClient,
 }));
+
+vi.mock("@/hooks/useProfile", () => ({ useProfile: () => ({profile: { timezone: "America/Los_Angeles" }, loading: mocks.profileLoading }) }));
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({ user: mocks.user, refreshSession: mocks.refreshSession }),
@@ -244,6 +251,7 @@ describe("MorningCheckIn completion portrait", () => {
     mocks.logger.log.mockClear();
     mocks.logger.warn.mockClear();
     mocks.queryError = null;
+    mocks.loading = false; mocks.profileLoading = false; mocks.queryOptions = [];
     mocks.refetchExistingCheckIn.mockReset();
     mocks.insertCheckIn.mockReset();
     mocks.updateCheckIn.mockReset();
@@ -270,8 +278,21 @@ describe("MorningCheckIn completion portrait", () => {
     expect(screen.getByTestId("morning-checkin-shell")).toHaveClass("border-celestial-blue/20");
     expect(screen.getByTestId("mentor-response-panel")).toHaveClass("bg-white/[0.03]");
     expect(screen.getByTestId("mentor-response-panel")).toHaveClass("backdrop-blur-xl");
-    expect(portrait).toHaveClass("float-right");
+    expect(portrait.closest("span.inline-flex")).toHaveClass("float-right");
     expect((portrait as HTMLImageElement).src).toContain("https://cdn.example.com/sage.png");
+    expect(screen.getByText(/Consistency beats intensity/i)).toBeInTheDocument();
+  });
+
+  it("opens the check-in portrait in the existing guide viewer", async () => {
+    vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>undefined);
+    vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>undefined);
+    render(<MorningCheckIn/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Expand The Sage'}));
+    expect(screen.getByRole('dialog',{name:'The Sage'})).toBeInTheDocument();
+    expect(screen.getByLabelText('The Sage animated portrait')).toHaveAttribute('src','/videos/guides/sage.mp4');
+    fireEvent.click(screen.getByRole('button',{name:'Close guide'}));
+    await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText(/Consistency beats intensity/i)).toBeInTheDocument();
   });
 
@@ -336,7 +357,7 @@ describe("MorningCheckIn completion portrait", () => {
 
     expect(screen.getByText("Preparing your personalized message...")).toBeInTheDocument();
     expect(screen.getByTestId("mentor-response-body")).toHaveClass("flow-root");
-    expect(await screen.findByTestId("mentor-portrait-tile")).toHaveClass("float-right");
+    expect((await screen.findByTestId("mentor-portrait-tile")).closest("span.inline-flex")).toHaveClass("float-right");
   });
 
   it("shows timeout copy for stale pending mentor responses after remount", () => {
@@ -642,7 +663,8 @@ describe("MorningCheckIn completion portrait", () => {
 
   it("clears a stale morning check-in draft from a previous day", async () => {
     mocks.existingCheckIn = null;
-    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA");
+    const effectiveDay = getEffectiveMissionDate("America/Los_Angeles");
+    const yesterday = new Date(Date.parse(`${effectiveDay}T12:00:00Z`) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     mocks.safeLocalStorage.setItem(
       getMorningCheckInDraftStorageKey("user-1"),
       JSON.stringify({
@@ -738,5 +760,28 @@ describe("MorningCheckIn completion portrait", () => {
       "Daily completion achievement check failed:",
       expect.any(Error),
     );
+  });
+});
+
+describe('daily check-in loading guard', () => {
+  afterEach(() => { mocks.loading=false; mocks.profileLoading=false; vi.useRealTimers(); });
+  it('does not offer another check-in while the saved result loads after reopening', () => {
+    mocks.existingCheckIn=null; mocks.loading=true;
+    const view=render(<MorningCheckIn/>);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading your check-in');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    mocks.loading=false; mocks.existingCheckIn={completed_at:'2026-10-27T16:00:00Z',intention:'Saved focus',mentor_response:'Already saved.'};
+    view.rerender(<MorningCheckIn key="loaded"/>);
+    expect(screen.getByText(/Already saved\./)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+  it('waits for profile timezone before querying and uses the local daily reset date', () => {
+    vi.useFakeTimers({toFake:['Date']}); vi.setSystemTime(new Date('2026-10-28T01:00:00Z'));
+    mocks.profileLoading=true; mocks.existingCheckIn=null; mocks.queryOptions=[];
+    render(<MorningCheckIn/>);
+    const query=mocks.queryOptions.find(q=>q.queryKey?.[0]==='morning-check-in');
+    expect(query.enabled).toBe(false);
+    expect(query.queryKey[1]).toBe('2026-10-27');
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 });

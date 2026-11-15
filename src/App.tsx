@@ -1,12 +1,16 @@
+import { RouteLoadingSkeleton } from "@/components/skeletons/RouteLoadingSkeleton";
+import { installFocusedFieldVisibility } from "@/utils/focusedFieldVisibility";
+import { AppSoundtrack } from '@/components/music/Soundtrack';
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation, Navigate, useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence } from "framer-motion";
 import { useCallback, useEffect, Suspense, lazy, memo, useRef, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
+import { fetchCompanion, getCompanionQueryKey } from "@/hooks/useCompanion";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ViewModeProvider } from "@/contexts/ViewModeContext";
 import { TimeProvider } from "@/contexts/TimeContext";
@@ -164,18 +168,6 @@ if (typeof window !== 'undefined') {
   scheduleCriticalRoutePrefetch();
 }
 
-// Memoized loading fallback to prevent recreation
-const LoadingFallback = memo(() => (
-  <div className="min-h-screen flex items-center justify-center bg-background">
-    <div className="text-center space-y-4">
-      <div className="h-12 w-12 mx-auto rounded-full border-4 border-primary border-t-transparent animate-spin" />
-      <p className="text-muted-foreground">Loading...</p>
-    </div>
-  </div>
-));
-
-LoadingFallback.displayName = 'LoadingFallback';
-
 const LegacyTaskRedirect = () => {
   const { taskId } = useParams<{ taskId: string }>();
   return <Navigate to={taskId ? `/journeys?taskId=${encodeURIComponent(taskId)}` : "/journeys"} replace />;
@@ -222,10 +214,13 @@ const ScrollToTop = memo(() => {
 ScrollToTop.displayName = 'ScrollToTop';
 
 // Separate component for evolution-aware features
+const GlobalMilestoneCelebration = lazy(() => import("@/components/celebrations/MilestoneCelebration").then(module => ({ default: module.GlobalMilestoneCelebration })));
+
 const EvolutionAwareContent = memo(() => {
   return (
     <>
       <GlobalEvolutionListener />
+      <GlobalMilestoneCelebration />
       <CompanionVideoPreparation />
       <WeeklyRecapModal />
     </>
@@ -233,6 +228,8 @@ const EvolutionAwareContent = memo(() => {
 });
 
 EvolutionAwareContent.displayName = 'EvolutionAwareContent';
+
+const FirstDayTutorialLayer = lazy(() => import("@/components/onboarding/FirstDayTutorialLayer").then(module => ({default:module.FirstDayTutorialLayer})));
 
 const MentorTutorialLayer = memo(() => {
   const { isActive, activeTargetSelector, activeTargetSelectors = [], isStrictLockActive } =
@@ -262,9 +259,18 @@ const SPLASH_HIDE_WATCHDOG_MS = 3500;
 
 const MentorConnectedThemeProvider = memo(({ children }: { children: ReactNode }) => {
   const { mentorId } = useMentorConnection();
+  const { user } = useAuth();
+  const { data: favoriteColor } = useQuery({
+    queryKey: getCompanionQueryKey(user?.id),
+    queryFn: () => user ? fetchCompanion(user.id) : Promise.resolve(null),
+    select: companion => companion?.favorite_color ?? null,
+    enabled: Boolean(user),
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
+  });
 
   return (
-    <ThemeProvider mentorId={mentorId}>
+    <ThemeProvider mentorId={mentorId} favoriteColor={user ? favoriteColor : null}>
       {children}
     </ThemeProvider>
   );
@@ -449,7 +455,7 @@ const AppContent = memo(() => {
 
   // Block route rendering until recovery check is complete - prevents paywall flash
   if (!recoveryChecked && window.location.hash.includes('type=recovery')) {
-    return <LoadingFallback />;
+    return <RouteLoadingSkeleton path={location.pathname} />;
   }
 
   return (
@@ -460,6 +466,7 @@ const AppContent = memo(() => {
             enabled={Boolean(session?.user)}
             userTimezone={profile?.timezone ?? null}
           >
+            <AppSoundtrack key={session?.user?.id ?? "signed-out"} userId={session?.user?.id} completed={profile?.onboarding_completed} data={profile?.onboarding_data} enabled={!location.pathname.startsWith("/auth") && location.pathname !== "/onboarding"} />
             <GlobalWidgetSyncBridge enabled={Boolean(session?.user)} />
             <CalendarQuestSyncBridge />
             <ResilienceStatusBanner />
@@ -472,7 +479,7 @@ const AppContent = memo(() => {
                         <TalkPopupProvider>
                           <RealtimeSyncProvider>
                           <AstralEncounterProvider>
-                          <Suspense fallback={<LoadingFallback />}>
+                          <Suspense fallback={<RouteLoadingSkeleton path={location.pathname} />}>
                           <EvolutionAwareContent />
                           {activeMainTabPath ? (
                             <ProtectedRoute>
@@ -490,7 +497,7 @@ const AppContent = memo(() => {
                   <Route path="/onboarding" element={<Onboarding />} />
                   <Route path="/" element={<RootRoute />} />
                   
-                  <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+                  <Route path="/profile" element={<ProtectedRoute requireAccess={false}><Profile /></ProtectedRoute>} />
                   <Route path="/premium" element={<ProtectedRoute requireAccess={false}><Premium /></ProtectedRoute>} />
                   <Route path="/premium/success" element={<ProtectedRoute requireAccess={false}><PremiumSuccess /></ProtectedRoute>} />
                   <Route path="/pep-talk/:id" element={<ProtectedRoute><PepTalkDetail /></ProtectedRoute>} />
@@ -529,6 +536,7 @@ const AppContent = memo(() => {
                           )}
                           {showBottomNav && <BottomNav />}
                           <MentorTutorialLayer />
+                          <FirstDayTutorialLayer />
                           </Suspense>
                           </AstralEncounterProvider>
                           </RealtimeSyncProvider>
@@ -549,6 +557,8 @@ const AppContent = memo(() => {
 AppContent.displayName = 'AppContent';
 
 const App = () => {
+  useEffect(installFocusedFieldVisibility, []);
+
   useEffect(() => {
     // Lock orientation to portrait on native apps
     lockToPortrait();

@@ -1,3 +1,9 @@
+import { defeatedResult } from './gameLifecycle';
+import { GAME_ROUNDS } from './roundDuration';
+import { gradeRound } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { useTimerRegistry } from './gameLifecycle';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MiniGameResult } from '@/types/astralEncounters';
@@ -44,7 +50,7 @@ interface FallingObject {
   targetX?: number; // For homing debris
 }
 
-// ENDLESS mode config - GREATLY INCREASED SPEEDS
+// Difficulty configuration
 const DIFFICULTY_CONFIG = {
   beginner: {
     initialSpawnRate: 1000,
@@ -93,13 +99,6 @@ const DIFFICULTY_CONFIG = {
   },
 };
 
-const SESSION_SURVIVAL_TARGET: Record<ArcadeDifficulty, number> = {
-  beginner: 25,
-  easy: 25,
-  medium: 20,
-  hard: 20,
-  master: 18,
-};
 
 // Power-up durations in milliseconds
 const POWERUP_DURATIONS = {
@@ -240,7 +239,7 @@ const RotatePhoneOverlay = memo(({ onContinue }: { onContinue: () => void }) => 
   <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
-    className="fixed inset-0 bg-black/95 backdrop-blur-sm flex flex-col items-center justify-center p-6"
+    className="cosmiq-starfall-setup absolute inset-0 bg-black/95 backdrop-blur-sm flex flex-col items-center justify-center p-6"
     style={{ zIndex: 100 }}
   >
     <motion.div
@@ -273,7 +272,7 @@ const TiltPermissionOverlay = memo(({ onRequest, onSkip }: { onRequest: () => vo
   <motion.div
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
-    className="absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center z-50 p-6"
+    className="cosmiq-starfall-setup absolute inset-0 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center z-50 p-6"
   >
     <Smartphone className="w-16 h-16 text-cyan-400 mb-4 animate-bounce" />
     <h3 className="text-xl font-bold text-white mb-2">Enable Tilt Controls?</h3>
@@ -309,14 +308,10 @@ const ActivePowerupsDisplay = memo(({
   hasShield, 
   hasMagnet, 
   hasSlowMo,
-  magnetTimeLeft,
-  slowMoTimeLeft 
 }: { 
   hasShield: boolean; 
   hasMagnet: boolean; 
   hasSlowMo: boolean;
-  magnetTimeLeft: number;
-  slowMoTimeLeft: number;
 }) => (
   <div className="flex gap-1">
     {hasShield && (
@@ -327,30 +322,31 @@ const ActivePowerupsDisplay = memo(({
     {hasMagnet && (
       <div className="bg-amber-500/30 backdrop-blur-sm rounded-full px-1.5 py-0.5 flex items-center gap-0.5">
         <span className="text-amber-300 text-xs">🧲</span>
-        <span className="text-amber-300 text-[10px]">{Math.ceil(magnetTimeLeft / 1000)}s</span>
       </div>
     )}
     {hasSlowMo && (
       <div className="bg-purple-500/30 backdrop-blur-sm rounded-full px-1.5 py-0.5 flex items-center gap-0.5">
         <span className="text-purple-300 text-xs">⏳</span>
-        <span className="text-purple-300 text-[10px]">{Math.ceil(slowMoTimeLeft / 1000)}s</span>
       </div>
     )}
   </div>
 ));
 ActivePowerupsDisplay.displayName = 'ActivePowerupsDisplay';
 
-export const StarfallDodgeGame = ({
+const StarfallDodgeGameContent = ({
   companionStats,
   onComplete,
   onDamage,
   tierAttackDamage = 15,
   difficulty = 'medium',
   questIntervalScale = 0,
-  isPractice = false,
+  maxTimer = GAME_ROUNDS.starfall_dodge.seconds,
   compact = false,
 }: StarfallDodgeGameProps) => {
-  const [gameState, setGameState] = useState<'rotate' | 'permission' | 'countdown' | 'playing' | 'paused' | 'complete'>('rotate');
+  const { registerTimeout, registerInterval, clearTimer } = useTimerRegistry();
+  const session = useGameSession();
+  const gameNow = session?.now ?? Date.now;
+  const [gameState, setGameState] = useGameState<'rotate' | 'permission' | 'countdown' | 'playing' | 'paused' | 'complete'>('rotate');
   const [useTilt, setUseTilt] = useState(false);
   const [playerX, setPlayerX] = useState(50);
   const [crystalsCollected, setCrystalsCollected] = useState(0);
@@ -360,9 +356,7 @@ export const StarfallDodgeGame = ({
   const [hasSlowMo, setHasSlowMo] = useState(false);
   const [magnetEndTime, setMagnetEndTime] = useState(0);
   const [slowMoEndTime, setSlowMoEndTime] = useState(0);
-  const [survivalTime, setSurvivalTime] = useState(0);
   const [shake, setShake] = useState(false);
-  const [secondWinds, setSecondWinds] = useState(0);
   
   // Progressive difficulty state
   const [currentSpeed, setCurrentSpeed] = useState(0);
@@ -376,7 +370,7 @@ export const StarfallDodgeGame = ({
   const gameStateRef = useRef(gameState);
   const touchStartRef = useRef<{ x: number; playerX: number } | null>(null);
   const livesRef = useRef(lives);
-  const secondWindingRef = useRef(false);
+  const defeatedRef = useRef(false);
   const hasShieldRef = useRef(hasShield);
   const hasMagnetRef = useRef(hasMagnet);
   const hasSlowMoRef = useRef(hasSlowMo);
@@ -406,7 +400,6 @@ export const StarfallDodgeGame = ({
   useEffect(() => { hasSlowMoRef.current = hasSlowMo; }, [hasSlowMo]);
   useEffect(() => { magnetEndTimeRef.current = magnetEndTime; }, [magnetEndTime]);
   useEffect(() => { slowMoEndTimeRef.current = slowMoEndTime; }, [slowMoEndTime]);
-  useEffect(() => { survivalTimeRef.current = survivalTime; }, [survivalTime]);
   useEffect(() => { currentSpeedRef.current = currentSpeed; }, [currentSpeed]);
 
   // Lock to landscape on mount, restore portrait on unmount
@@ -414,7 +407,7 @@ export const StarfallDodgeGame = ({
     return () => {
       // Restore portrait orientation when leaving the game
       if (shakeTimerRef.current) {
-        clearTimeout(shakeTimerRef.current);
+        clearTimer(shakeTimerRef.current);
       }
       lockToPortrait();
     };
@@ -434,7 +427,7 @@ export const StarfallDodgeGame = ({
       baseSpeed: s.baseSpeed + questIntervalScale * 0.1,
     };
   }, [difficulty, questIntervalScale]);
-  const sessionSurvivalTarget = isPractice ? 15 : SESSION_SURVIVAL_TARGET[difficulty];
+  const { duration: roundSeconds } = useRoundTimer(gameState, () => setGameState('complete'), maxTimer);
 
   // Initialize progressive difficulty
   useEffect(() => {
@@ -445,11 +438,6 @@ export const StarfallDodgeGame = ({
     lastObjectRenderRef.current = 0;
     lastHudSyncRef.current = 0;
   }, [config]);
-
-  // Calculate time left for power-ups
-  const now = Date.now();
-  const magnetTimeLeft = Math.max(0, magnetEndTime - now);
-  const slowMoTimeLeft = Math.max(0, slowMoEndTime - now);
 
   // Handle rotate screen continue
   const handleRotateContinue = useCallback(async () => {
@@ -506,33 +494,23 @@ export const StarfallDodgeGame = ({
   const triggerShake = useCallback((durationMs: number) => {
     setShake(true);
     if (shakeTimerRef.current) {
-      clearTimeout(shakeTimerRef.current);
+      clearTimer(shakeTimerRef.current);
     }
-    shakeTimerRef.current = setTimeout(() => {
+    shakeTimerRef.current = registerTimeout(() => {
       setShake(false);
       shakeTimerRef.current = null;
     }, durationMs);
   }, []);
 
-  const triggerSecondWind = useCallback(() => {
-    if (secondWindingRef.current) return;
-
-    secondWindingRef.current = true;
-    setSecondWinds(prev => prev + 1);
+  const endDefeatedRun = useCallback(() => {
+    if (defeatedRef.current) return;
+    defeatedRef.current = true;
     livesRef.current = 0;
     setLives(0);
-    setHasShield(false);
-    setHasMagnet(false);
-    setHasSlowMo(false);
-    triggerShake(400);
-
-    setTimeout(() => {
-      if (!gameAreaRef.current) return;
-      livesRef.current = 3;
-      setLives(3);
-      secondWindingRef.current = false;
-    }, 350);
-  }, [triggerShake]);
+    setGameState('complete');
+    triggerHaptic('heavy');
+  }, [setGameState]);
+  useGameDefeat(endDefeatedRun);
 
   // Spawn object helper
   const spawnObject = useCallback((playerX: number, speed: number) => {
@@ -582,10 +560,11 @@ export const StarfallDodgeGame = ({
     objectsRef.current.push(newObj);
   }, [config.debrisRatio]);
 
-  // Game loop - ENDLESS with progressive difficulty
+  // Game loop with progressive difficulty
   useGameLoop((deltaTime, time) => {
+    if (defeatedRef.current) return;
 
-    const currentTime = Date.now();
+    const currentTime = gameNow();
     
     // Check power-up expirations
     if (hasMagnetRef.current && currentTime > magnetEndTimeRef.current) {
@@ -599,7 +578,7 @@ export const StarfallDodgeGame = ({
     const speedMultiplier = hasSlowMoRef.current ? 0.5 : 1.0;
 
     // Smoothing factor for player movement interpolation (per frame)
-    const LERP_SPEED = 0.12;
+    const LERP_SPEED = 1 - Math.pow(0.88, deltaTime * 60);
     
     let currentPlayerX: number;
     
@@ -620,9 +599,7 @@ export const StarfallDodgeGame = ({
     if (newMilestones > prevMilestones) {
       onDamage?.({ target: 'adversary', amount: GAME_DAMAGE_VALUES.starfall_dodge.survivalMilestone, source: 'survival_milestone' });
     }
-        if (nextSurvival >= sessionSurvivalTarget) {
-          setGameState('complete');
-        }
+
 
     // Progressive difficulty - increase speed and spawn rate over time.
     // deltaTime is seconds, so no additional scaling is needed.
@@ -637,13 +614,14 @@ export const StarfallDodgeGame = ({
 
     // Update objects
     objectsRef.current = objectsRef.current.filter(obj => {
+      if (defeatedRef.current) return false;
       // Apply speed with slow-mo multiplier
       const effectiveSpeed = obj.speed * speedMultiplier;
       obj.y += effectiveSpeed * deltaTime * 60 * 0.5;
       
       // Homing debris tracks player slowly
       if (obj.type === 'homing_debris' && obj.y > 0 && obj.y < 60) {
-        const homingSpeed = 0.15 * speedMultiplier;
+        const homingSpeed = 0.15 * speedMultiplier * deltaTime * 60;
         if (obj.x < currentPlayerX) {
           obj.x = Math.min(obj.x + homingSpeed, currentPlayerX);
         } else if (obj.x > currentPlayerX) {
@@ -655,7 +633,7 @@ export const StarfallDodgeGame = ({
       if (obj.type === 'crystal' && hasMagnetRef.current) {
         const dist = Math.abs(obj.x - currentPlayerX);
         if (dist < 25) { // Within 25% of screen width
-          const magnetPull = 0.3;
+          const magnetPull = 0.3 * deltaTime * 60;
           if (obj.x < currentPlayerX) {
             obj.x += magnetPull;
           } else {
@@ -712,7 +690,7 @@ export const StarfallDodgeGame = ({
               emitParticles(obj.x, obj.y, '#ef4444', 15);
               emitParticles(obj.x, obj.y, '#f97316', 15);
               triggerHaptic('heavy');
-              triggerSecondWind();
+              endDefeatedRun();
               return false;
               
             case 'debris':
@@ -724,7 +702,7 @@ export const StarfallDodgeGame = ({
               } else {
                 onDamage?.({ target: 'player', amount: tierAttackDamage, source: 'hit_by_projectile' });
                 if (livesRef.current <= 1) {
-                  triggerSecondWind();
+                  endDefeatedRun();
                 } else {
                   livesRef.current -= 1;
                   setLives(prev => prev - 1);
@@ -753,7 +731,6 @@ export const StarfallDodgeGame = ({
     // HUD values do not need frame-level updates.
     if (time - lastHudSyncRef.current >= HUD_SYNC_MS) {
       lastHudSyncRef.current = time;
-      setSurvivalTime(survivalTimeRef.current);
       setCurrentSpeed(currentSpeedRef.current);
     }
   }, gameState === 'playing');
@@ -766,14 +743,9 @@ export const StarfallDodgeGame = ({
     
     // Accuracy based on survival time
     const finalSurvivalTime = survivalTimeRef.current;
-    const timeThresholds = { beginner: 90, easy: 60, medium: 45, hard: 30, master: 20 };
-    const threshold = timeThresholds[difficulty];
-    const accuracy = Math.max(0, Math.min(100, Math.round((finalSurvivalTime / threshold) * 100) - secondWinds * 10));
+    const { accuracy, result } = gradeRound(finalSurvivalTime, roundSeconds, 0);
     
-    const result: 'perfect' | 'good' | 'fail' = 
-      accuracy >= 90 ? 'perfect' : accuracy >= 50 ? 'good' : 'fail';
-    
-    onComplete({
+    const outcome: MiniGameResult = {
       success: result !== 'fail',
       accuracy: Math.min(100, Math.max(0, accuracy)),
       result,
@@ -784,8 +756,9 @@ export const StarfallDodgeGame = ({
         itemsCollected: crystalsCollected,
         livesRemaining: lives,
       },
-    });
-  }, [gameState, crystalsCollected, difficulty, onComplete, secondWinds, useTilt, lives]);
+    };
+    onComplete(defeatedRef.current ? defeatedResult(outcome) : outcome);
+  }, [gameState, crystalsCollected, difficulty, onComplete, useTilt, lives, roundSeconds]);
 
   return (
     <div
@@ -794,13 +767,13 @@ export const StarfallDodgeGame = ({
       style={{ 
         background: hasSlowMo 
           ? 'linear-gradient(to bottom, #1a0a2e, #2d1052)' // Purple tint for slow-mo
-          : 'linear-gradient(to bottom, #0f0a1a, #1a1033)',
+          : 'transparent',
         transition: 'background 0.5s ease',
-        width: '100vw',
-        height: '100dvh',
-        minHeight: '100vh',
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
         borderRadius: 0,
-        position: 'fixed',
+        position: 'absolute',
         top: 0,
         left: 0,
         zIndex: 60,
@@ -820,7 +793,6 @@ export const StarfallDodgeGame = ({
         compact ? (
           <GameHUD
             title="Starfall Dodge"
-            subtitle={`${Math.floor(survivalTime)}s survived`}
             score={crystalsCollected}
             primaryStat={{ value: lives, label: 'Lives', color: 'hsl(0, 84%, 60%)' }}
             isPaused={gameState === 'paused'}
@@ -835,17 +807,15 @@ export const StarfallDodgeGame = ({
                 <div className="bg-black/40 backdrop-blur-sm rounded-lg px-2 py-0.5">
                   <span className="text-cyan-400 text-sm">💎 {crystalsCollected}</span>
                 </div>
-                <div className="bg-black/40 backdrop-blur-sm rounded-lg px-2 py-0.5">
-                  <span className="text-yellow-400 text-sm">⏱️ {Math.floor(survivalTime)}s</span>
-                </div>
+
               </div>
               <div className="flex items-center gap-2">
                 <ActivePowerupsDisplay
                   hasShield={hasShield}
                   hasMagnet={hasMagnet}
                   hasSlowMo={hasSlowMo}
-                  magnetTimeLeft={magnetTimeLeft}
-                  slowMoTimeLeft={slowMoTimeLeft}
+
+
                 />
                 <LivesDisplay lives={lives} maxLives={3} />
               </div>
@@ -859,7 +829,7 @@ export const StarfallDodgeGame = ({
         <div className="absolute top-10 left-1/2 -translate-x-1/2 flex gap-2">
           {useTilt && (
             <div className="bg-cyan-500/20 backdrop-blur-sm rounded-full px-3 py-1 text-xs text-cyan-300">
-              📱 Tilt +25% XP
+              📱 Tilt controls on
             </div>
           )}
           <div className="bg-purple-500/20 backdrop-blur-sm rounded-full px-3 py-1 text-xs text-purple-300">
@@ -931,7 +901,7 @@ export const StarfallDodgeGame = ({
           />
         )}
         {gameState === 'countdown' && (
-          <CountdownOverlay count={3} onComplete={handleCountdownComplete} />
+          <CountdownOverlay title="Starfall Dodge" hint="Dodge the debris. Catch the starlight." count={3} onComplete={handleCountdownComplete} />
         )}
         {gameState === 'paused' && (
           <PauseOverlay onResume={() => setGameState('playing')} />
@@ -940,3 +910,5 @@ export const StarfallDodgeGame = ({
     </div>
   );
 };
+
+export const StarfallDodgeGame = withGameSession(StarfallDodgeGameContent, "starfall_dodge");

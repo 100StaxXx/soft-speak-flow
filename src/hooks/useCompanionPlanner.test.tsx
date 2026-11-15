@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastMessage: vi.fn(),
   trackInteraction: vi.fn(),
+  commitments: null as import("../../supabase/functions/_shared/commitmentSchedule").CommitmentSchedule | null,
   enrichedContext: null as Record<string, unknown> | null,
   todayTasks: [] as Array<Record<string, unknown>>,
   weekTasks: [] as Array<Record<string, unknown>>,
@@ -40,6 +41,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tanstack/react-query", () => ({
   useQuery: (options?: { queryKey?: unknown[] }) => {
     const queryKey = options?.queryKey;
+    if (queryKey?.[0] === "commitment-schedule") return { data: mocks.commitments, isLoading: false };
     if (Array.isArray(queryKey) && queryKey[0] === "habits") {
       return {
         data: mocks.habits,
@@ -3267,4 +3269,15 @@ describe("useCompanionPlanner", () => {
     expect(savedListener).toHaveBeenCalledTimes(1);
     window.removeEventListener("companion-plan-my-day-action-saved", savedListener);
   });
+});
+
+it('does not reintroduce retired time blocks alongside unified recurring quests', () => {
+  const date = new Date();
+  const key = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+  mocks.commitments = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, blocks: [{ id: 'work', title: 'Work', kind: 'work', repeat: 'once', days: [], start: '09:00', end: '17:00', starts_on: key, ends_on: null }] };
+  try {
+    const { result } = renderHook(() => useCompanionPlanner());
+    expect(result.current.plannerContext.calendarEvents).not.toEqual(expect.arrayContaining([expect.objectContaining({ provider: 'fixed_commitment' })]));
+    expect(result.current.plannerContext.tasks.some(task => task.title === 'Work')).toBe(false);
+  } finally { mocks.commitments = null; }
 });

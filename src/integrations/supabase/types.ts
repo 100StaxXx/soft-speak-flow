@@ -14,6 +14,21 @@ export type Database = {
   }
   public: {
     Tables: {
+      cosmiq_wallpaper_assets: Omit<Database["public"]["Tables"]["wallpaper_assets"], "Relationships"> & { Relationships: [] }
+      cosmiq_daily_wallpaper_assignments: Omit<Database["public"]["Tables"]["daily_wallpaper_assignments"], "Relationships"> & { Relationships: [] }
+      cosmiq_story_reading: {
+        Row: { user_id: string; companion_id: string; source_type: string; source_id: string; position: number; finished_at: string | null; last_opened_at: string }
+        Insert: { user_id: string; companion_id: string; source_type: string; source_id: string; position?: number; finished_at?: string | null; last_opened_at?: string }
+        Update: { position?: number; finished_at?: string | null; last_opened_at?: string }
+        Relationships: []
+      }
+      cosmiq_wellbeing_check_ins: {
+        Row: { user_id: string; day: string; category: string; completed: boolean }
+        Insert: { user_id: string; day: string; category: string; completed?: boolean }
+        Update: { user_id?: string; day?: string; category?: string; completed?: boolean }
+        Relationships: []
+      }
+
       achievements: {
         Row: {
           achievement_type: string
@@ -1373,6 +1388,7 @@ export type Database = {
           animation_status: string | null
           animation_storage_path: string | null
           animation_video_url: string | null
+          cinema_event_id: string | null
           companion_id: string
           evolved_at: string
           generation_metadata: Json | null
@@ -1394,6 +1410,7 @@ export type Database = {
           animation_status?: string | null
           animation_storage_path?: string | null
           animation_video_url?: string | null
+          cinema_event_id?: string | null
           companion_id: string
           evolved_at?: string
           generation_metadata?: Json | null
@@ -1415,6 +1432,7 @@ export type Database = {
           animation_status?: string | null
           animation_storage_path?: string | null
           animation_video_url?: string | null
+          cinema_event_id?: string | null
           companion_id?: string
           evolved_at?: string
           generation_metadata?: Json | null
@@ -2238,6 +2256,7 @@ export type Database = {
       }
       companion_postcards: {
         Row: {
+          story_metadata: Json
           caption: string | null
           chapter_number: number | null
           chapter_title: string | null
@@ -2260,6 +2279,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          story_metadata?: Json
           caption?: string | null
           chapter_number?: number | null
           chapter_title?: string | null
@@ -2282,6 +2302,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          story_metadata?: Json
           caption?: string | null
           chapter_number?: number | null
           chapter_title?: string | null
@@ -2400,6 +2421,7 @@ export type Database = {
       }
       companion_stories: {
         Row: {
+          story_metadata: Json
           bond_moment: string
           chapter_title: string
           companion_id: string
@@ -2415,6 +2437,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          story_metadata?: Json
           bond_moment: string
           chapter_title: string
           companion_id: string
@@ -2430,6 +2453,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          story_metadata?: Json
           bond_moment?: string
           chapter_title?: string
           companion_id?: string
@@ -2939,6 +2963,8 @@ export type Database = {
       }
       daily_pep_talks: {
         Row: {
+          content_status: string
+          product_mode: string
           audio_url: string
           created_at: string
           emotional_triggers: string[]
@@ -2953,6 +2979,8 @@ export type Database = {
           transcript: Json | null
         }
         Insert: {
+          content_status?: string
+          product_mode?: string
           audio_url: string
           created_at?: string
           emotional_triggers?: string[]
@@ -2967,6 +2995,8 @@ export type Database = {
           transcript?: Json | null
         }
         Update: {
+          content_status?: string
+          product_mode?: string
           audio_url?: string
           created_at?: string
           emotional_triggers?: string[]
@@ -3125,6 +3155,7 @@ export type Database = {
       }
       daily_tasks: {
         Row: {
+          session_outcome: string | null
           actual_time_spent: number | null
           ai_generated: boolean | null
           auto_log_interaction: boolean | null
@@ -3166,6 +3197,11 @@ export type Database = {
           reminder_offsets_minutes: number[]
           reminder_sent: boolean | null
           reminder_sent_offsets_minutes: number[]
+          schedule_timezone: string | null
+          schedule_end_time: string | null
+          session_series_anchor: string | null
+          manual_series_id: string | null
+          recurrence_override: boolean
           scheduled_time: string | null
           sort_order: number | null
           source: string | null
@@ -3176,6 +3212,7 @@ export type Database = {
           xp_reward: number
         }
         Insert: {
+          session_outcome?: string | null
           actual_time_spent?: number | null
           ai_generated?: boolean | null
           auto_log_interaction?: boolean | null
@@ -3217,6 +3254,11 @@ export type Database = {
           reminder_offsets_minutes?: number[]
           reminder_sent?: boolean | null
           reminder_sent_offsets_minutes?: number[]
+          schedule_timezone?: string | null
+          schedule_end_time?: string | null
+          session_series_anchor?: string | null
+          manual_series_id?: string | null
+          recurrence_override?: boolean
           scheduled_time?: string | null
           sort_order?: number | null
           source?: string | null
@@ -3227,6 +3269,7 @@ export type Database = {
           xp_reward?: number
         }
         Update: {
+          session_outcome?: string | null
           actual_time_spent?: number | null
           ai_generated?: boolean | null
           auto_log_interaction?: boolean | null
@@ -3268,6 +3311,11 @@ export type Database = {
           reminder_offsets_minutes?: number[]
           reminder_sent?: boolean | null
           reminder_sent_offsets_minutes?: number[]
+          schedule_timezone?: string | null
+          schedule_end_time?: string | null
+          session_series_anchor?: string | null
+          manual_series_id?: string | null
+          recurrence_override?: boolean
           scheduled_time?: string | null
           sort_order?: number | null
           source?: string | null
@@ -3604,6 +3652,23 @@ export type Database = {
       }
       epic_milestones: {
         Row: {
+          done_when: string | null
+          target_value: number | null
+          current_value: number
+          unit: string | null
+          linked_habit_ids: string[]
+          auto_complete: boolean
+          measure_kind: string
+          linked_task_ids: string[]
+          helper_task_ids: string[]
+          helper_habit_ids: string[]
+          practice_instruction: string | null
+          outcome_prompt_dismissed_at: string | null
+          outcome_prompt_dismissed: boolean
+          ritual_transition: string | null
+          ritual_transition_request: string | null
+          progress_weight: number
+          sort_order: number | null
           chapter_number: number | null
           completed_at: string | null
           created_at: string | null
@@ -3623,6 +3688,23 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          done_when?: string | null
+          target_value?: number | null
+          current_value?: number
+          unit?: string | null
+          linked_habit_ids?: string[]
+          auto_complete?: boolean
+          measure_kind?: string
+          linked_task_ids?: string[]
+          helper_task_ids?: string[]
+          helper_habit_ids?: string[]
+          practice_instruction?: string | null
+          outcome_prompt_dismissed_at?: string | null
+          outcome_prompt_dismissed?: boolean
+          ritual_transition?: string | null
+          ritual_transition_request?: string | null
+          progress_weight?: number
+          sort_order?: number | null
           chapter_number?: number | null
           completed_at?: string | null
           created_at?: string | null
@@ -3642,6 +3724,23 @@ export type Database = {
           user_id: string
         }
         Update: {
+          done_when?: string | null
+          target_value?: number | null
+          current_value?: number
+          unit?: string | null
+          linked_habit_ids?: string[]
+          auto_complete?: boolean
+          measure_kind?: string
+          linked_task_ids?: string[]
+          helper_task_ids?: string[]
+          helper_habit_ids?: string[]
+          practice_instruction?: string | null
+          outcome_prompt_dismissed_at?: string | null
+          outcome_prompt_dismissed?: boolean
+          ritual_transition?: string | null
+          ritual_transition_request?: string | null
+          progress_weight?: number
+          sort_order?: number | null
           chapter_number?: number | null
           completed_at?: string | null
           created_at?: string | null
@@ -3851,6 +3950,7 @@ export type Database = {
       }
       epics: {
         Row: {
+          manual_milestone_request: string | null
           book_title: string | null
           community_id: string | null
           completed_at: string | null
@@ -3877,6 +3977,7 @@ export type Database = {
           xp_reward: number
         }
         Insert: {
+          manual_milestone_request?: string | null
           book_title?: string | null
           community_id?: string | null
           completed_at?: string | null
@@ -3903,6 +4004,7 @@ export type Database = {
           xp_reward?: number
         }
         Update: {
+          manual_milestone_request?: string | null
           book_title?: string | null
           community_id?: string | null
           completed_at?: string | null
@@ -5971,6 +6073,8 @@ export type Database = {
       }
       pep_talks: {
         Row: {
+          content_status: string
+          product_mode: string
           audio_url: string
           category: string
           created_at: string
@@ -5991,6 +6095,8 @@ export type Database = {
           transcript: Json | null
         }
         Insert: {
+          content_status?: string
+          product_mode?: string
           audio_url: string
           category: string
           created_at?: string
@@ -6011,6 +6117,8 @@ export type Database = {
           transcript?: Json | null
         }
         Update: {
+          content_status?: string
+          product_mode?: string
           audio_url?: string
           category?: string
           created_at?: string
@@ -6324,6 +6432,8 @@ export type Database = {
           streak_at_risk_since: string | null
           streak_freezes_available: number | null
           streak_freezes_reset_at: string | null
+          quest_suggestion_names: boolean
+          quest_suggestion_limit: number
           task_reminders_enabled: boolean | null
           timezone: string | null
           total_quests_completed: number | null
@@ -6380,6 +6490,8 @@ export type Database = {
           streak_at_risk_since?: string | null
           streak_freezes_available?: number | null
           streak_freezes_reset_at?: string | null
+          quest_suggestion_names?: boolean
+          quest_suggestion_limit?: number
           task_reminders_enabled?: boolean | null
           timezone?: string | null
           total_quests_completed?: number | null
@@ -6436,6 +6548,8 @@ export type Database = {
           streak_at_risk_since?: string | null
           streak_freezes_available?: number | null
           streak_freezes_reset_at?: string | null
+          quest_suggestion_names?: boolean
+          quest_suggestion_limit?: number
           task_reminders_enabled?: boolean | null
           timezone?: string | null
           total_quests_completed?: number | null
@@ -9141,6 +9255,7 @@ export type Database = {
       }
     }
     Views: {
+      cosmiq_live_wallpaper_manifest_v: Omit<Database["public"]["Views"]["live_wallpaper_manifest_v"], "Relationships"> & { Relationships: [] }
       live_wallpaper_manifest_v: {
         Row: {
           assignment_source: string | null
@@ -9187,6 +9302,44 @@ export type Database = {
       }
     }
     Functions: {
+      companion_editable_blocks: {
+        Args: { p_zone: string }
+        Returns: { id: string; title: string; day: string; at_time: string; minutes: number | null; revision: string }[]
+      }
+      companion_unschedule_blocks: { Args: { p_zone: string; p_blocks: Json }; Returns: number }
+
+      cosmiq_move_session: { Args: { p_id: string; p_from: string; p_to: string }; Returns: undefined }
+      get_cosmiq_daily_xp_allowance: { Args: Record<PropertyKey, never>; Returns: Json }
+      get_companion_cinema_statuses: {
+        Args: { p_companion_id: string }
+        Returns: { event_id: string; event_type: string; event_key: string; category: string; rarity: string; status: string; boundary_level: number; title: string; reveal_copy: string; ready_at: string | null; revealed_at: string | null }[]
+      }
+
+      save_cosmiq_story_reading: {
+        Args: { p_source_type: string; p_source_id: string; p_position?: number; p_finished?: boolean }
+        Returns: { user_id: string; companion_id: string; source_type: string; source_id: string; position: number; finished_at: string | null; last_opened_at: string }
+      }
+      save_cosmiq_goal_milestone: {
+        Args: { p_epic_id: string; p_milestone_id: string | null; p_request_id?: string | null; p_details: Json }
+        Returns: Database["public"]["Tables"]["epic_milestones"]["Row"]
+      }
+      configure_cosmiq_goal_milestones: {
+        Args: { p_epic_id: string; p_order?: string[] | null; p_use_weighted?: boolean }
+        Returns: undefined
+      }
+      sync_core_badges: { Args: Record<PropertyKey, never>; Returns: undefined }
+      claim_astral_keepsakes: { Args: { p_theme: string }; Returns: number }
+      set_equipped_collection_reward: { Args: { p_reward_id: string; p_equip: boolean }; Returns: undefined }
+      set_equipped_companion_skin: { Args: { p_skin_id?: string | null }; Returns: undefined }
+      quest_checkin_candidates: { Args: { p_zone: string }; Returns: Database["public"]["Tables"]["daily_tasks"]["Row"][] }
+      claim_quest_checkin: { Args: { p_task: string; p_day: string; p_time: string | null; p_duration: number | null; p_zone: string; p_token: string }; Returns: boolean }
+      agenda_milestone_credit: { Args: { task: Database["public"]["Tables"]["daily_tasks"]["Row"] }; Returns: Json }
+      answer_quest_checkin: { Args: { p_task: string; p_day: string; p_time: string | null; p_duration: number | null; p_token: string; p_answer: string; p_minutes: number | null }; Returns: undefined }
+      campaign_milestone_activity: { Args: { p_epic: string }; Returns: Json }
+      add_milestone_session: { Args: {p_milestone:string; p_source:string; p_day:string; p_time:string; p_minutes:number; p_id:string}; Returns:string }
+      decide_campaign_ritual_transition: { Args: { p_previous: string; p_next: string; p_habit: string; p_notes: string; p_original: string; p_keep: boolean }; Returns: undefined }
+      create_manual_campaign_with_milestones: { Args: { p_plan: Json }; Returns: Json }
+      create_manual_campaign: { Args: { p_plan: Json }; Returns: Json }
       record_companion_interaction: {
         Args: {
           p_answer_key?: string | null
@@ -9279,6 +9432,23 @@ export type Database = {
           p_xp_earned: number
         }
         Returns: Json
+      }
+      complete_focus_session_v2: {
+        Args: {
+          p_actual_duration: number
+          p_distractions_count: number
+          p_session_id: string
+          p_xp_earned: number
+        }
+        Returns: Json
+      }
+      reconcile_planner_completion_xp: {
+        Args: {
+          p_task_id?: string | null
+          p_habit_id?: string | null
+          p_date?: string | null
+        }
+        Returns: number
       }
       apply_referral_code_secure: {
         Args: { p_referral_code: string }

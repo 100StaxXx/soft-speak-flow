@@ -67,7 +67,12 @@ export async function pollWithDeadline<T>(
 
   while (Date.now() - startedAt < deadlineMs) {
     try {
-      const result = await task();
+      // A deadline must also bound each individual poll: a stalled fetch must
+      // not keep a locally saved quest waiting forever during reconciliation.
+      const result = await withTimeout(task, {
+        timeoutMs: Math.max(1, deadlineMs - (Date.now() - startedAt)),
+        operation: 'poll attempt', timeoutCode: 'POLL_DEADLINE',
+      });
       if (doneCheck(result)) {
         return result;
       }

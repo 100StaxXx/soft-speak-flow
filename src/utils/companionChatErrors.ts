@@ -43,15 +43,15 @@ export function toUserFacingCompanionChatError(
   opts?: { action?: string },
 ): string {
   if (isMissingEdgeFunctionError(parsed)) {
-    return "Companion Talk isn't live in this environment yet. Please try again after the backend is updated.";
+    return "Planner isn't live in this environment yet. Please try again after the backend is updated.";
   }
 
   if (isCompanionChatSetupError(parsed)) {
-    return "Companion Talk is still being set up here. Please try again after the latest database update.";
+    return "Planner is still being set up here. Please try again after the latest database update.";
   }
 
   return toUserFacingFunctionError(parsed, {
-    action: opts?.action ?? "talk with your companion",
+    action: opts?.action ?? "use Planner",
   });
 }
 

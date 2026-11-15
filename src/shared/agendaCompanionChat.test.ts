@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { nextAgendaGreeting, pendingActionToQuestDraft } from "./agendaCompanionChat";
+import { nextAgendaGreeting, pendingActionToQuestDraft, formatPlannerMessage } from "./agendaCompanionChat";
 import type { PendingActionView } from "@/types/companionAgent";
 
 describe("Agenda companion drafts", () => {
@@ -15,9 +15,14 @@ describe("Agenda companion drafts", () => {
     expect(pendingActionToQuestDraft({ ...action, actionType: "task_update" })).toBeNull();
     expect(pendingActionToQuestDraft({ ...action, status: "executed" })).toBeNull();
   });
-  it("varies successive openings and keeps overnight greetings gentle", () => {
-    const day = new Date(2026, 8, 20, 12);
-    expect(nextAgendaGreeting(day)).not.toBe(nextAgendaGreeting(day));
-    expect(nextAgendaGreeting(new Date(2026, 8, 20, 23))).toContain("gentle tonight");
+  it("rotates short greetings without self narration or dashes", () => {
+    const greetings = Array.from({ length: 6 }, () => nextAgendaGreeting());
+    expect(new Set(greetings).size).toBe(6);
+    greetings.forEach(greeting => { expect(greeting.split(/\s+/).length).toBeLessThanOrEqual(12); expect(greeting).not.toMatch(/[—–-]|Frostwing/); });
+  });
+  it("quotes the companion only once", () => {
+    expect(formatPlannerMessage('"Hello!"')).toBe("Hello!");
+    expect(formatPlannerMessage("“Hello!”")).toBe("Hello!");
+    expect(formatPlannerMessage("I’m here." )).toBe("I’m here.");
   });
 });

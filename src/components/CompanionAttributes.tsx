@@ -1,3 +1,4 @@
+import {StatGrowthEvidence} from '@/features/storybook/StatGrowthEvidence';
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -77,13 +78,13 @@ export const CompanionAttributes = ({ companion }: CompanionAttributesProps) => 
           </div>
           
           <p className="text-[10px] text-center text-muted-foreground/70 italic">
-            Long-run scores on a 100-1000 scale. Tap a stat to learn more.
+            Adventure traits on a 100–1000 scale. Tap to see recorded growth.
           </p>
         </div>
       </Card>
 
       <Dialog open={!!selectedAttribute} onOpenChange={(open) => !open && setSelectedAttribute(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl border-white/15 bg-slate-900 text-slate-100 [--foreground:210_40%_98%] [--muted-foreground:215_20%_78%]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-xl">
               {attributeDetails?.icon} {attributeDetails?.name}
@@ -94,7 +95,7 @@ export const CompanionAttributes = ({ companion }: CompanionAttributesProps) => 
           </DialogHeader>
           
           {attributeDetails && selectedAttribute && (
-            <div className="space-y-4 text-sm">
+            <div className="space-y-4 text-sm"><StatGrowthEvidence attribute={selectedAttribute}/>
               <p className="text-xs text-muted-foreground">
                 Companion stats are long-run scores on a 100-1000 scale.
               </p>

@@ -1,6 +1,7 @@
 import { safeSessionStorage } from "@/utils/storage";
+import { COSMIQ_AUTH_STORAGE_KEY } from "@/utils/authSessionStorage";
 
-export const AUTH_SESSION_KEY = "sb-opbfpbbqvuksuvmtmssd-auth-token";
+export const AUTH_SESSION_KEY = COSMIQ_AUTH_STORAGE_KEY;
 export const AUTH_FRESH_SIGN_IN_KEY = "cosmiq.auth.fresh-sign-in";
 
 interface SessionStorageAdapter {

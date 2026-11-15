@@ -487,8 +487,10 @@ export function CalendarIntegrationsSettings() {
                           checked={(settings?.visible_calendars?.[provider.key] ?? [connection.primary_calendar_id]).includes(calendar.id)}
                           onChange={(event) => {
                             const selected = settings?.visible_calendars?.[provider.key] ?? (connection.primary_calendar_id ? [connection.primary_calendar_id] : []);
-                            const ids = event.target.checked ? [...new Set([...selected, calendar.id])] : selected.filter((id) => id !== calendar.id);
+                            const visible = event.target.checked;
+                            const ids = visible ? [...new Set([...selected, calendar.id])] : selected.filter((id) => id !== calendar.id);
                             void upsertSettings.mutateAsync({ visible_calendars: { ...settings?.visible_calendars, [provider.key]: ids } })
+                              .then(() => toast({ title: visible ? "Calendar shown in Agenda" : "Calendar hidden from Agenda", description: calendar.name }))
                               .catch(() => toast({ title: 'Could not save calendar visibility', variant: 'destructive' }));
                           }} />{calendar.name}{calendar.readOnly ? ' · read-only' : ''}
                       </label>)}

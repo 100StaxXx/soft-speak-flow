@@ -40,27 +40,24 @@ export const useAppResumeRefresh = ({ enabled = true }: UseAppResumeRefreshOptio
     if (!enabled) return;
     logger.debug(`${source} - refreshing critical data`);
 
-    // Refetch profile first (mentor ID depends on it)
-    await queryClient.refetchQueries({ queryKey: ['profile'] });
+    // Only guide data depends on the profile. Start companion/access refreshes
+    // independently so a slow profile request cannot hold an evolved form stale.
+    const refreshGuide = async () => {
+      await queryClient.refetchQueries({ queryKey: ['profile'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['mentor-page-data'] }),
+        queryClient.invalidateQueries({ queryKey: ['mentor-personality'] }),
+        queryClient.invalidateQueries({ queryKey: ['mentor'] }),
+        queryClient.invalidateQueries({ queryKey: ['selected-mentor'] }),
+        queryClient.invalidateQueries({ queryKey: ['today-pep-talk'] }),
+        queryClient.invalidateQueries({ queryKey: ['streak-freezes'] }),
+      ]);
+    };
 
-    // Subscription and entitlement state drives the hard paywall and can change while backgrounded.
     await Promise.all([
+      refreshGuide(),
       queryClient.invalidateQueries({ queryKey: ['access-state'] }),
       queryClient.invalidateQueries({ queryKey: ['subscription'] }),
-    ]);
-
-    // Invalidate mentor queries used across mentor tab/chat/profile/nav
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['mentor-page-data'] }),
-      queryClient.invalidateQueries({ queryKey: ['mentor-personality'] }),
-      queryClient.invalidateQueries({ queryKey: ['mentor'] }),
-      queryClient.invalidateQueries({ queryKey: ['selected-mentor'] }),
-      queryClient.invalidateQueries({ queryKey: ['today-pep-talk'] }),
-      queryClient.invalidateQueries({ queryKey: ['streak-freezes'] }),
-    ]);
-
-    // Invalidate companion-driven UI so backgrounded devices catch up immediately.
-    await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['companion'] }),
       queryClient.invalidateQueries({ queryKey: ['companion-health'] }),
       queryClient.invalidateQueries({ queryKey: ['companion-care-signals'] }),

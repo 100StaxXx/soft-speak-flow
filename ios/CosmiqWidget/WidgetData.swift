@@ -27,6 +27,19 @@ struct WidgetTaskData: Codable {
         return date == Self.localDateString()
     }
 
+    /// Task freshness and scenery have separate lifetimes. Keep the last downloaded
+    /// daily scene offline while clearing yesterday's tasks and progress.
+    func forDay(_ currentDay: String) -> WidgetTaskData {
+        guard date != currentDay else { return self }
+        return WidgetTaskData(
+            tasks: [], completedCount: 0, totalCount: 0,
+            ritualCount: 0, ritualCompleted: 0, date: currentDay,
+            updatedAt: nil,
+            profileWallpaperRelativePath: profileWallpaperRelativePath,
+            profileWallpaperDateKey: profileWallpaperDateKey
+        )
+    }
+
     static func localDateString(from date: Date = Date()) -> String {
         return dayFormatter.string(from: date)
     }
@@ -110,12 +123,8 @@ class WidgetDataManager {
             return nil
         }
 
-        if payload.isForToday {
-            return payload
-        }
-
-        // Never display stale day data on the widget.
-        return getEmptyData(for: WidgetTaskData.localDateString())
+        // Clearing stale tasks must not erase the independently cached scenery.
+        return payload.forDay(WidgetTaskData.localDateString())
     }
 
     private func loadPayloadData() -> Data? {

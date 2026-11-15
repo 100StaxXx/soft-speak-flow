@@ -6,6 +6,9 @@ import { Play, SkipForward } from 'lucide-react';
 import { isFullscreenEncounterGame, usesFlowLayoutFullscreenShell } from './fullscreenGames';
 import { useAchievements } from '@/hooks/useAchievements';
 
+const WordRushGame = lazy(() => import('./WordGames').then(m => ({ default: m.WordRushGame })));
+const WordConnectGame = lazy(() => import('./WordGames').then(m => ({ default: m.WordConnectGame })));
+const NumberMergeGame = lazy(() => import('./NumberMergeGame').then(m => ({ default: m.NumberMergeGame })));
 const EnergyBeamGame = lazy(() => import('./EnergyBeamGame').then(m => ({ default: m.EnergyBeamGame })));
 const TapSequenceGame = lazy(() => import('./TapSequenceGame').then(m => ({ default: m.TapSequenceGame })));
 const AstralFrequencyGame = lazy(() => import('./AstralFrequencyGame').then(m => ({ default: m.AstralFrequencyGame })));
@@ -24,7 +27,7 @@ interface PracticeRoundWrapperProps {
 }
 
 // Practice duration - short rounds for all games
-const PRACTICE_TIMER = 12; // 12 seconds for all practice rounds
+const PRACTICE_TIMER = 30; // Practice uses the same bounded round clock
 
 const PracticeBanner = memo(() => (
   <motion.div
@@ -84,6 +87,9 @@ const PracticeIntro = memo(({
   onSkip: () => void;
 }) => {
   const gameName = {
+    word_rush: 'Word Rush',
+    word_connect: 'Word Connect',
+    number_merge: 'Number Merge',
     energy_beam: 'Star Defender',
     tap_sequence: 'Tap Sequence',
     astral_frequency: 'Cosmiq Dash',
@@ -253,6 +259,9 @@ export const PracticeRoundWrapper = ({
     };
 
     switch (gameType) {
+      case 'word_rush': return <WordRushGame {...props} />;
+      case 'word_connect': return <WordConnectGame {...props} />;
+      case 'number_merge': return <NumberMergeGame {...props} />;
       case 'energy_beam':
         return <EnergyBeamGame {...props} />;
       case 'tap_sequence':
@@ -275,7 +284,7 @@ export const PracticeRoundWrapper = ({
   };
 
   return (
-    <div className={isFullscreenGame ? "relative h-full" : "relative"}>
+    <div className={isFullscreenGame ? `relative h-full min-h-0 ${practicePhase === 'playing' ? 'overflow-hidden' : 'overflow-y-auto'}` : "relative"}>
       <AnimatePresence mode="wait">
         {practicePhase === 'intro' && (
           <PracticeIntro

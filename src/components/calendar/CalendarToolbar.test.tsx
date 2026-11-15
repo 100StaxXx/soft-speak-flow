@@ -8,6 +8,13 @@ const setup = (view: CalendarView = "day", syncError: string | null = null) => {
   return props;
 };
 describe("CalendarToolbar", () => {
+  it("pages the week with arrows while preserving the selected weekday", () => {
+    const props = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    expect(props.onDateSelect).toHaveBeenCalledWith(new Date("2026-09-26T12:00:00"));
+    fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
+    expect(props.onDateSelect).toHaveBeenLastCalledWith(new Date("2026-09-12T12:00:00"));
+  });
   it("shows a compact month and exactly seven selectable dates", () => {
     const props = setup();
     expect(screen.getByRole("heading", { name: "September" })).toBeInTheDocument();
@@ -28,7 +35,7 @@ describe("CalendarToolbar", () => {
   it("keeps add and today available without a date card", () => {
     const props = setup();
     fireEvent.click(screen.getByRole("button", { name: "Add quest" }));
-    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    fireEvent.click(screen.getByRole("button", { name: /today/i }));
     expect(props.onAdd).toHaveBeenCalledOnce();
     expect(props.onToday).toHaveBeenCalledOnce();
     expect(screen.queryByText("Connect")).not.toBeInTheDocument();

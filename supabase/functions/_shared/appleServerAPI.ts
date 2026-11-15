@@ -20,6 +20,8 @@ export interface AppleTransactionInfo {
   appAccountToken?: string;
   offerIdentifier?: string;
   offerType?: number;
+  bundleId?: string;
+  signedDate?: number;
 }
 
 export interface AppleSubscriptionStatus {
@@ -233,6 +235,7 @@ export async function getTransactionInfo(
 
   const response = await fetch(url, {
     method: "GET",
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${jwt}`,
       "Content-Type": "application/json",
@@ -271,7 +274,8 @@ export async function getTransactionInfo(
  */
 export async function getSubscriptionStatus(
   transactionId: string,
-  useSandbox = false
+  useSandbox = false,
+  allowEnvironmentFallback = true,
 ): Promise<{ status: SubscriptionStatusResponse; environment: string }> {
   const jwt = await createAppleJWT();
   const baseUrl = useSandbox ? SANDBOX_URL : PRODUCTION_URL;
@@ -281,6 +285,7 @@ export async function getSubscriptionStatus(
 
   const response = await fetch(url, {
     method: "GET",
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: `Bearer ${jwt}`,
       "Content-Type": "application/json",
@@ -292,9 +297,9 @@ export async function getSubscriptionStatus(
     console.error(`[Apple API] Subscription status error: ${response.status} - ${errorText}`);
     
     // If production fails, try sandbox for any 4xx error
-    if (!useSandbox && (response.status === 404 || response.status === 401 || (response.status >= 400 && response.status < 500))) {
+    if (allowEnvironmentFallback && !useSandbox && (response.status === 404 || response.status === 401 || (response.status >= 400 && response.status < 500))) {
       console.log(`[Apple API] Production failed with ${response.status}, trying sandbox...`);
-      return getSubscriptionStatus(transactionId, true);
+      return getSubscriptionStatus(transactionId, true, false);
     }
     
     throw buildAppleApiRequestError(response.status, errorText);

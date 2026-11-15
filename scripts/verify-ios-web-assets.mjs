@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { verifyNativeInteractionCss } from "./verify-native-interaction-css.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -178,6 +179,7 @@ const verifyNoLegacyJourneyPathContract = async (directory, bundles) => {
 };
 
 const verifyDirectoryMatchesDist = async (directory, distBundles, distJavaScriptBundles, label) => {
+  verifyNativeInteractionCss(path.dirname(directory));
   const directoryBundles = await listIndexBundles(directory);
   const directoryJavaScriptBundles = await listJavaScriptBundles(directory);
 

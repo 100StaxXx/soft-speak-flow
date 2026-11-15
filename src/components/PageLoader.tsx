@@ -57,7 +57,7 @@ export const PageLoader = ({ message = "Loading...", children }: PageLoaderProps
             />
             {/* Inner core */}
             <motion.div
-              className="absolute inset-4 rounded-full bg-gradient-to-br from-primary to-purple-500"
+              className="absolute inset-4 rounded-full bg-gradient-to-br from-primary to-primary"
               animate={{ 
                 scale: [1, 1.1, 1],
               }}

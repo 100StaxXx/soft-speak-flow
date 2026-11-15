@@ -11,34 +11,10 @@ interface NotificationExample {
 }
 
 const exampleNotifications: NotificationExample[] = [
-  {
-    icon: Sparkles,
-    title: "Daily Pep Talk",
-    message: "Your guide has a new message: 'Remember, you're capable of more than you think.'",
-    time: "8:00 AM",
-    color: "text-purple-400"
-  },
-  {
-    icon: Target,
-    title: "Daily Mission",
-    message: "New challenge unlocked: Complete 3 habits today for bonus XP!",
-    time: "9:00 AM",
-    color: "text-blue-400"
-  },
-  {
-    icon: TrendingUp,
-    title: "Streak Milestone",
-    message: "🔥 You're on fire! 7 day streak achieved!",
-    time: "6:00 PM",
-    color: "text-orange-400"
-  },
-  {
-    icon: MessageCircle,
-    title: "Motivational Quote",
-    message: "Success is not final, failure is not fatal: it is the courage to continue that counts.",
-    time: "12:00 PM",
-    color: "text-emerald-400"
-  }
+  { icon: Sparkles, title: "A little fuel for your next step", message: "Your daily pep talk is ready. Take a breath, press play, and find your next step.", time: "Your chosen time", color: "text-primary" },
+  { icon: Target, title: "Coming up in 15 minutes", message: "Take a walk. Tap to see the details.", time: "Before a quest", color: "text-blue-400" },
+  { icon: TrendingUp, title: "A small ritual, a little momentum", message: "Make room for reading. Tap to open your agenda.", time: "Your ritual time", color: "text-orange-400" },
+  { icon: MessageCircle, title: "Keep one good thing from today", message: "What felt good, even for a moment? Save it in your evening reflection.", time: "Evening", color: "text-emerald-400" },
 ];
 
 export const NotificationPreview = memo(() => {
@@ -86,7 +62,7 @@ export const NotificationPreview = memo(() => {
 
       <div className="bg-primary/5 border border-primary/20 rounded-lg p-4">
         <p className="text-xs text-muted-foreground leading-relaxed">
-          <span className="text-primary font-semibold">💡 Tip:</span> Notifications are personalized to your guide's style and your goals. You can adjust timing and frequency in settings anytime.
+          <span className="text-primary font-semibold">💡 Tip:</span> These are examples. Your quest and ritual reminders use your schedule, and reflection prompts change each day. Choose which notifications you receive in settings.
         </p>
       </div>
     </div>

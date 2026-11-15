@@ -1,3 +1,9 @@
+import { COSMIQ_LONG_GROWTH_POLICY, COSMIQ_LONG_XP_THRESHOLDS, COSMIQ_PACED_GROWTH_POLICY, COSMIQ_PACED_XP_THRESHOLDS } from "./cosmiqProgressionCurve";
+
+export interface ProgressionContext {
+  progression_policy_version?: string | null;
+}
+
 export type ProgressionTier =
   | "egg"
   | "hatchling"
@@ -199,8 +205,15 @@ const getThresholdKey = (
   level: number,
 ): keyof typeof PROGRESSION_XP_THRESHOLDS => clampProgressionLevel(level) as keyof typeof PROGRESSION_XP_THRESHOLDS;
 
-export const getProgressionThreshold = (level: number): number | null =>
-  PROGRESSION_XP_THRESHOLDS[getThresholdKey(level)] ?? null;
+const getXpThresholds = (context?: ProgressionContext | null): Readonly<Record<number, number>> =>
+  context?.progression_policy_version === COSMIQ_LONG_GROWTH_POLICY
+    ? COSMIQ_LONG_XP_THRESHOLDS
+    : context?.progression_policy_version === COSMIQ_PACED_GROWTH_POLICY
+    ? COSMIQ_PACED_XP_THRESHOLDS
+    : PROGRESSION_XP_THRESHOLDS;
+
+export const getProgressionThreshold = (level: number, context?: ProgressionContext | null): number | null =>
+  getXpThresholds(context)[getThresholdKey(level)] ?? null;
 
 export const getProgressionLevelDisplay = (level: number): string =>
   `Level ${clampProgressionLevel(level)} • ${getProgressionTierLabelForLevel(level)}`;
@@ -226,9 +239,9 @@ export const getNextProgressionLevel = (level: number): number | null => {
   return safeLevel + 1;
 };
 
-export const getNextProgressionLevelXp = (level: number): number | null => {
+export const getNextProgressionLevelXp = (level: number, context?: ProgressionContext | null): number | null => {
   const nextLevel = getNextProgressionLevel(level);
-  return nextLevel === null ? null : getProgressionThreshold(nextLevel);
+  return nextLevel === null ? null : getProgressionThreshold(nextLevel, context);
 };
 
 export const getNextTierBoundary = (level: number): number | null => {
@@ -287,11 +300,11 @@ export const isTierBoundaryLevel = (level: number): boolean => {
 export const didTierChange = (levelBefore: number, levelAfter: number): boolean =>
   getProgressionTier(levelBefore) !== getProgressionTier(levelAfter);
 
-export const resolveProgressionLevelFromXp = (xp: number): number => {
+export const resolveProgressionLevelFromXp = (xp: number, context?: ProgressionContext | null): number => {
   const safeXp = Number.isFinite(xp) ? Math.max(0, Math.floor(xp)) : 0;
   let resolvedLevel = 0;
 
-  for (const [levelKey, xpRequired] of Object.entries(PROGRESSION_XP_THRESHOLDS)) {
+  for (const [levelKey, xpRequired] of Object.entries(getXpThresholds(context))) {
     const level = Number(levelKey);
     if (safeXp >= xpRequired) {
       resolvedLevel = level;
@@ -301,10 +314,10 @@ export const resolveProgressionLevelFromXp = (xp: number): number => {
   return clampProgressionLevel(resolvedLevel);
 };
 
-export const getProgressPercentToNextLevel = (currentLevel: number, currentXp: number): number => {
+export const getProgressPercentToNextLevel = (currentLevel: number, currentXp: number, context?: ProgressionContext | null): number => {
   const safeLevel = clampProgressionLevel(currentLevel);
-  const currentLevelXp = getProgressionThreshold(safeLevel) ?? 0;
-  const nextLevelXp = getNextProgressionLevelXp(safeLevel);
+  const currentLevelXp = getProgressionThreshold(safeLevel, context) ?? 0;
+  const nextLevelXp = getNextProgressionLevelXp(safeLevel, context);
 
   if (nextLevelXp === null) return 100;
 

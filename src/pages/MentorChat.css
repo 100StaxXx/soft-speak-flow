@@ -1,0 +1,42 @@
+.mentor-conversation {
+  color: #f5f0e5;
+  background: radial-gradient(ellipse at 18% 0%, #39305877, transparent 48%), radial-gradient(ellipse at 100% 45%, #16454a33, transparent 55%), #0d1320;
+}
+.mentor-conversation__header,
+.mentor-conversation__content { width: min(100%, 760px); margin-inline: auto; }
+.mentor-conversation__header { padding: 12px 18px 0; }
+.mentor-conversation__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mentor-conversation .mentor-conversation__icon { width: 44px; height: 44px; flex-shrink: 0; border: 1px solid #ead49c30; border-radius: 50%; background: #0c10234d; color: #e8dab9; }
+.mentor-conversation .mentor-conversation__consult { min-height: 44px; border-color: #ead49c40; background: #171d2dcc; color: #f1deab; }
+.mentor-conversation__identity { display: grid; grid-template-columns: minmax(118px, 38%) minmax(0, 1fr); align-items: center; gap: 16px; padding-top: 16px; border-bottom: 1px solid #e9d6a12b; }
+.mentor-conversation__portrait { align-self: end; position: relative; }
+.mentor-conversation__portrait::before { content: ''; position: absolute; inset: 20% 0 5%; background: radial-gradient(ellipse, #d8be7320, transparent 70%); pointer-events: none; }
+.mentor-conversation__portrait .tutorial-mentor-portrait { width: 100%; height: clamp(176px, 48vw, 240px); }
+.mentor-conversation__intro { padding-block: 20px 28px; }
+.mentor-conversation__eyebrow { color: #d6bd82; font-size: 10px; line-height: 1.5; letter-spacing: 0.2em; text-transform: uppercase; }
+.mentor-conversation__title { margin-block: 8px 10px; font-family: 'Cinzel', Georgia, serif; font-size: clamp(23px, 5.5vw, 32px); line-height: 1.2; font-weight: 600; text-wrap: balance; color: #faedcc; }
+.mentor-conversation__subtitle { color: #b7bac9; font-size: 14px; line-height: 1.55; }
+.mentor-conversation__content { padding: 18px 18px 24px; display: grid; gap: 16px; }
+.guide-chat { min-width: 0; }
+.guide-chat__messages { display: flex; flex-direction: column; gap: 18px; padding: 6px 0 22px; min-height: 160px; }
+.guide-chat__welcome { padding: 16px 0; }
+.guide-chat__welcome > .mentor-conversation__eyebrow { text-align: center; }
+.guide-chat .guide-chat__suggestion { width: 100%; border-radius: 18px; border-color: #ead49c33; background: linear-gradient(135deg, #28273b9c, #13253288); color: #ece3ce; line-height: 1.55; min-height: 52px; }
+.guide-chat .guide-chat__suggestion:hover { background: #3c3653; border-color: #ead49c80; }
+.guide-chat .guide-chat__bubble { padding: 16px 18px; border-radius: 22px; max-width: 94%; box-shadow: 0 8px 24px #00000012; backdrop-filter: none; }
+.guide-chat .guide-chat__bubble--user { align-self: flex-end; border-color: #c5afe233; border-bottom-right-radius: 6px; background: linear-gradient(135deg, #36304d, #25243a); }
+.guide-chat .guide-chat__bubble--mentor { align-self: flex-start; border-color: #ead49c33; border-bottom-left-radius: 6px; background: linear-gradient(135deg, #1e2837ec, #142530e8); }
+.guide-chat__speaker { color: #e5d2a5; font-size: 12px; font-weight: 600; letter-spacing: 0.025em; margin-bottom: 6px; }
+.guide-chat__bubble--user .guide-chat__speaker { color: #cebfdf; }
+.guide-chat__text { color: #f0eee7; font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+.guide-chat__composer { border: 1px solid #ead49c3b; border-radius: 24px; padding: 8px; background: #101a2a; box-shadow: 0 10px 30px #00000026; }
+.guide-chat .guide-chat__input { border: 0; border-radius: 18px; background: transparent; box-shadow: none; height: 48px; padding-inline: 12px; font-size: 16px; color: #f5f0e5; }
+.guide-chat__input::placeholder { color: #b0b3c2; }
+.guide-chat .guide-chat__send { height: 46px; width: 46px; border-radius: 17px; background: linear-gradient(135deg, #fff0bd, #e8c476); border: 1px solid #fff2c6; color: #403423; box-shadow: 0 3px 14px #e6c47720; }
+.guide-chat .guide-chat__send:disabled { opacity: 0.5; }
+@media (max-width: 360px) {
+  .mentor-conversation__header { padding-inline: 12px; }
+  .mentor-conversation__content { padding-inline: 12px; }
+  .mentor-conversation__identity { gap: 10px; grid-template-columns: 116px minmax(0, 1fr); }
+  .mentor-conversation .mentor-conversation__consult { padding-inline: 10px; }
+}

@@ -126,6 +126,10 @@ describe("LivingNarrativeChoiceCard", () => {
     };
 
     render(<LivingNarrativeChoiceCard {...baseProps} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Choice saved. Look for its echoes in chapters you unlock next.");
+    expect(screen.queryByText(/Then we will practice it/)).not.toBeInTheDocument();
+    expect(screen.queryByText("— Nova")).not.toBeInTheDocument();
+    expect(mocks.choice.companion_reply).toBe("Then we will practice it.");
     fireEvent.click(screen.getByRole("button", { name: /Add to Inbox/i }));
 
     await waitFor(() => {

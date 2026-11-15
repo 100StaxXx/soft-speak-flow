@@ -1,6 +1,8 @@
+import { useCompanionEvolutionPreference } from "@/hooks/useCompanionEvolutionPreference";
 import { memo, useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { PawPrint, User, CalendarDays, Target } from "lucide-react";
+import { PawPrint, User, CalendarDays } from "lucide-react";
 
+import { JourneyPathIcon } from "@/components/JourneyPathIcon";
 import { NavLink } from "@/components/NavLink";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -30,6 +32,7 @@ export const BottomNav = memo(() => {
   const { user } = useAuth();
   const { mentorId: resolvedMentorId } = useMentorConnection();
   const { companion, canEvolve } = useCompanion();
+  const { deferred: evolutionDeferred } = useCompanionEvolutionPreference(user?.id, companion?.id);
   const [isMentorSwitcherOpen, setIsMentorSwitcherOpen] = useState(false);
 
   const clearGuideNavigationSuppression = useCallback(() => {
@@ -244,9 +247,9 @@ export const BottomNav = memo(() => {
           >
             {({ isActive }) => (
               <>
-                <Target className={`h-6 w-6 transition-colors duration-200 ${isActive ? 'text-celestial-blue' : 'text-muted-foreground'}`} />
+                <JourneyPathIcon className={`h-6 w-6 transition-colors duration-200 ${isActive ? 'text-celestial-blue' : 'text-muted-foreground'}`} />
                 <span className={`text-[11px] font-medium transition-colors duration-200 ${isActive ? 'text-celestial-blue' : 'text-muted-foreground/85'}`}>
-                  Goals
+                  Journey
                 </span>
               </>
             )}
@@ -266,7 +269,7 @@ export const BottomNav = memo(() => {
                 <div className="relative">
                   <CompanionNavPresence isActive={isActive} />
                   <PawPrint fill="currentColor" className={`h-6 w-6 -rotate-45 transition-colors duration-200 ${isActive ? 'text-stardust-gold' : 'text-muted-foreground'}`} />
-                  {companion && canEvolve && (
+                  {companion && canEvolve && (!evolutionDeferred || companion.current_stage === 0) && (
                     <Badge className="absolute -top-1 -right-1 h-4 w-4 p-0 flex items-center justify-center text-[9px] bg-stardust-gold text-black animate-pulse">
                       !
                     </Badge>

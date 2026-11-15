@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { MainTabVisibilityProvider } from "@/contexts/MainTabVisibilityContext";
 
+vi.mock("@/utils/mentorImageLoader",()=>({resolveMentorImageSource:vi.fn(async()=>"/guide-portrait.png"),loadMentorImage:vi.fn(async()=>"/fallback.png")}));
+
 type CaptionWord = {
   word: string;
   start: number;
@@ -12,6 +14,8 @@ type CaptionWord = {
 };
 
 type MockPepTalk = {
+  product_mode: string;
+  content_status: string;
   id: string;
   for_date: string;
   mentor_slug: string;
@@ -110,6 +114,7 @@ const mocks = vi.hoisted(() => {
         }
         return builder;
       }),
+      lte: vi.fn(() => builder),
       order: vi.fn(() => builder),
       limit: vi.fn(() => builder),
       maybeSingle: vi.fn(async () => {
@@ -273,6 +278,8 @@ import { TodaysPepTalk } from "./TodaysPepTalk";
 
 function makePepTalk(overrides: Partial<MockPepTalk> = {}): MockPepTalk {
   return {
+    product_mode: "cosmiq",
+    content_status: "active",
     id: "pep-talk-1",
     for_date: "2026-02-20",
     mentor_slug: "carmen",
@@ -361,6 +368,43 @@ describe("TodaysPepTalk transcript expand behavior", () => {
     mocks.state.mentor = { slug: "carmen", name: "Carmen" };
     mocks.state.pepTalkWallpaper = null;
     mocks.audioListeners.clear();
+  });
+
+  it("retries the saved fallback recording without regenerating it and explains a playback failure", async () => {
+    mocks.state.todayPepTalk = null;
+    mocks.safePlayMock.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    renderComponent();
+    const audio = await screen.findByTestId("pep-talk-audio") as HTMLAudioElement;
+    const savedSource = audio.src;
+    const reload = vi.spyOn(audio, "load").mockImplementation(() => {});
+    fireEvent.canPlay(audio);
+    fireEvent.click(screen.getByRole("button", { name: "Play pep talk" }));
+    await waitFor(() => expect(mocks.toastError.mock.calls.at(-1)?.[0]).toBe(
+      "Couldn't play this recording. Check your connection and tap Play to retry.",
+    ));
+    expect(mocks.safePlayMock).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(audio.src).toBe(savedSource);
+    expect(screen.getByRole("button", { name: "Play pep talk" })).toBeEnabled();
+    expect(mocks.supabase.functions.invoke.mock.calls.some(([name]) => name === "generate-single-daily-pep-talk")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Play pep talk" }));
+    await screen.findByRole("button", { name: "Pause pep talk" });
+    expect(audio.src).toBe(savedSource);
+  });
+
+  it("filters both today's and fallback recordings by product and publication status", async () => {
+    mocks.state.todayPepTalk = null;
+    renderComponent();
+    await waitFor(() => expect(mocks.state.dailyPepTalkEqCalls.filter(([key])=>key === "product_mode")).toHaveLength(2));
+    expect(mocks.state.dailyPepTalkEqCalls.filter(([key])=>key === "content_status")).toEqual([["content_status","active"],["content_status","active"]]);
+  });
+
+  it.each(["other-product", "quarantined"])("rejects %s daily content even if returned unexpectedly", async (kind) => {
+    mocks.state.todayPepTalk = makePepTalk({ title: "Wrong product recording", ...(kind === "other-product" ? {product_mode: kind} : {content_status: kind}) });
+    mocks.state.fallbackPepTalk = makePepTalk({ title: "Original Cosmiq recording" });
+    renderComponent();
+    await screen.findByText("Original Cosmiq recording");
+    expect(screen.queryByText("Wrong product recording")).not.toBeInTheDocument();
   });
 
   it("queries the effective local date before the 2 AM reset", async () => {
@@ -458,6 +502,18 @@ describe("TodaysPepTalk transcript expand behavior", () => {
     expect(shell).toHaveClass("backdrop-blur-none");
     expect(shell).toHaveClass("shadow-none");
     expect(shell.querySelector(".from-primary\\/10")).toBeNull();
+  });
+
+  it("confines guide imagery to the title/player and keeps the transcript opaque", async () => {
+    renderComponent();
+    const backdrop=await screen.findByTestId('daily-message-portrait');
+    const player=screen.getByTestId('daily-message-player');
+    const transcript=screen.getByTestId('daily-message-transcript');
+    expect(player).toContainElement(backdrop);
+    expect(player).not.toContainElement(transcript);
+    expect(transcript).toHaveClass('bg-background');
+    expect(transcript.querySelector('img')).toBeNull();
+    expect(backdrop).toHaveAttribute('aria-hidden','true');
   });
 
   it("uses a transparent shell for the loaded state while keeping the inner content panel", async () => {
@@ -692,7 +748,9 @@ describe("TodaysPepTalk transcript expand behavior", () => {
         value: 900,
       });
 
+      vi.spyOn(transcriptContainer, "getBoundingClientRect").mockReturnValue({ top: 400, bottom: 520, height: 120 } as DOMRect);
       const activeWord = screen.getByText("Today");
+      vi.spyOn(activeWord, "getBoundingClientRect").mockReturnValue({ top: 640, bottom: 664, height: 24 } as DOMRect);
       Object.defineProperty(activeWord, "offsetTop", {
         configurable: true,
         value: 640,
@@ -718,7 +776,7 @@ describe("TodaysPepTalk transcript expand behavior", () => {
       fireEvent(audio as HTMLAudioElement, new Event("timeupdate"));
 
       await waitFor(() => {
-        expect(scrollToSpy).toHaveBeenCalled();
+        expect(scrollToSpy).toHaveBeenCalledWith({ top: 192, behavior: "auto" });
       });
 
       expect(scrollIntoViewSpy).not.toHaveBeenCalled();

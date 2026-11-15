@@ -4,7 +4,7 @@ import { Accessibility } from "lucide-react";
 
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { useCompanionVoiceSettings } from "@/hooks/useCompanionVoiceSettings";
+import { useAgendaReadAloud } from "@/hooks/useAgendaReadAloud";
 import { useProfile } from "@/hooks/useProfile";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,29 +13,13 @@ import { Switch } from "@/components/ui/switch";
 
 export const CompanionAccessibilitySettings = memo(() => {
   const { user } = useAuth();
+  const readAloud = useAgendaReadAloud(user?.id);
   const { profile } = useProfile();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const {
-    autoplayVoice,
-    setAutoplayVoice,
-    muteSpokenReplies,
-    setMuteSpokenReplies,
-  } = useCompanionVoiceSettings();
   const [isUpdatingReadableQuestCards, setIsUpdatingReadableQuestCards] = useState(false);
 
-  const spokenRepliesEnabled = autoplayVoice && !muteSpokenReplies;
   const readableQuestCardsEnabled = profile?.readable_quest_cards_enabled ?? false;
-
-  const handleSpokenRepliesToggle = useCallback((checked: boolean) => {
-    if (checked) {
-      setMuteSpokenReplies(false);
-      setAutoplayVoice(true);
-      return;
-    }
-
-    setAutoplayVoice(false);
-  }, [setAutoplayVoice, setMuteSpokenReplies]);
 
   const handleReadableQuestCardsToggle = useCallback(async (checked: boolean) => {
     if (!user || isUpdatingReadableQuestCards) return;
@@ -77,27 +61,11 @@ export const CompanionAccessibilitySettings = memo(() => {
           Accessibility
         </CardTitle>
         <CardDescription className="text-xs">
-          Options that make companion replies and quest cards easier to perceive.
+          Reading and audio options for your Agenda.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="flex items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <Label htmlFor="companion-spoken-replies" className="text-sm font-medium">
-              Read companion replies aloud
-            </Label>
-            <p className="text-xs text-muted-foreground">
-              Turns on automatic spoken replies for companion and planner chats.
-            </p>
-          </div>
-          <Switch
-            id="companion-spoken-replies"
-            checked={spokenRepliesEnabled}
-            onCheckedChange={handleSpokenRepliesToggle}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-4 border-t border-border/50 pt-5">
           <div className="space-y-0.5">
             <Label htmlFor="readable-quest-cards" className="text-sm font-medium">
               Readable quest cards
@@ -112,6 +80,14 @@ export const CompanionAccessibilitySettings = memo(() => {
             onCheckedChange={handleReadableQuestCardsToggle}
             disabled={!user || isUpdatingReadableQuestCards}
           />
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <Label htmlFor="agenda-read-aloud">Read Agenda replies aloud</Label>
+            <p className="text-xs text-muted-foreground">Hear companion replies on this device.</p>
+          </div>
+          <Switch id="agenda-read-aloud" checked={readAloud.enabled} disabled={!user}
+            onCheckedChange={readAloud.setEnabled} />
         </div>
       </CardContent>
     </Card>

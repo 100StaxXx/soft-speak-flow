@@ -1,4 +1,5 @@
-import { motion } from "framer-motion";
+import './encounterMenus.css';
+import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { 
   Zap, 
@@ -32,42 +33,45 @@ interface GameInstruction {
 }
 
 const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
+  word_rush: { icon: Zap, title: 'Word Rush', goal: 'Decode clues and build a word streak.', howToPlay: ['Tap letters in order or use your keyboard', 'Use the clue to find the full word, then submit', 'Three wrong answers end the run', '3 minutes per run. You can skip up to three words'], statBonus: 'mind', statIcon: Brain },
+  word_connect: { icon: Sparkles, title: 'Word Connect', goal: 'Clear as many word boards as you can in 3 minutes.', howToPlay: ['Drag through letters, or tap them and choose Connect word', 'Each tile can be used once per word', 'Find the hidden words to unlock the next board; bonus words score too', 'One visible 3-minute clock for the whole run; new boards do not reset it'], statBonus: 'mind', statIcon: Brain },
+  number_merge: { icon: Grid3X3, title: 'Number Merge', goal: 'Turn small numbers into something bigger.', howToPlay: ['Swipe the board or use the direction buttons', 'Equal tiles merge once per move; each merge earns its new value', 'A new tile appears after each valid move', 'Keep going beyond 2048; the run ends when no moves remain'], statBonus: 'mind', statIcon: Brain },
   energy_beam: {
     icon: Zap,
-    title: "Star Defender",
-    goal: "Rack up points through relentless alien waves!",
+    title: "Energy Beam",
+    goal: "Clear as many alien waves as you can!",
     howToPlay: [
       "Move left/right to dodge attacks",
       "Auto-fire destroys enemies",
-      "Empty hearts trigger a second wind instead of ending the run",
-      "Clear waves fast for stronger grades"
+      "Empty hearts end the run and save your earned score",
+      "No time limit. Finish any time to bank your score"
     ],
     statBonus: 'body',
     statIcon: Heart,
   },
   tap_sequence: {
     icon: Circle,
-    title: "Memory Sequence",
-    goal: "How far can your memory take you?",
+    title: "Tap Sequence",
+    goal: "Keep learning new patterns and build your best run.",
     howToPlay: [
       "Watch orbs light up in sequence",
       "Numbers hide - tap from memory!",
       "Wrong tap replays the sequence and drains a heart",
-      "If hearts empty, you get a second wind and keep going"
+      "Empty hearts end the run"
     ],
     statBonus: 'mind',
     statIcon: Brain,
   },
   astral_frequency: {
     icon: Rocket,
-    title: "Cosmiq Dash",
-    goal: "Survive the endless cosmic tunnel!",
+    title: "Astral Frequency",
+    goal: "Race through the cosmic tunnel!",
     howToPlay: [
       "Swipe or tap ◀ ▶ to switch lanes",
-      "🔴 RED ASTEROIDS = DANGER! They trigger damage and reset pressure",
+      "🔴 RED ASTEROIDS = DANGER! They cost a heart and break your combo",
       "🟡 GOLD CRYSTALS = Points! Collect them",
       "🔵 CYAN SHIELDS = Protection for 1 hit",
-      "The tunnel keeps escalating - distance and score drive your grade"
+      "No time limit. Speed keeps rising. Finish any time to bank your distance"
     ],
     statBonus: 'soul',
     statIcon: Sparkles,
@@ -75,7 +79,7 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
   eclipse_timing: {
     icon: Music,
     title: "Stellar Beats",
-    goal: "Hit the notes in rhythm as they fall!",
+    goal: "Find your rhythm with the beat!",
     howToPlay: [
       "Watch notes scroll down the 3 lanes",
       "Tap the lane when notes reach the glowing line",
@@ -87,10 +91,10 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
   starfall_dodge: {
     icon: Smartphone,
     title: "Starfall Dodge",
-    goal: "Survive the endless starfall!",
+    goal: "Dodge and collect through the starfall!",
     howToPlay: [
       "📱 Tilt or swipe to dodge debris",
-      "Debris hits cost hearts, but empty hearts trigger a second wind",
+      "Debris hits cost hearts; empty hearts end the run",
       "Collect 💎 crystals for bonus points",
       "Longer survival and better crystal runs score higher"
     ],
@@ -100,11 +104,11 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
   soul_serpent: {
     icon: Zap,
     title: "Soul Serpent",
-    goal: "Guide the serpent and survive as long as possible!",
+    goal: "Grow your serpent and collect stardust!",
     howToPlay: [
-      "Swipe or use D-Pad to change direction",
+      "Tap the top, bottom, left or right of the play area, or swipe",
       "Collect glowing stardust to grow longer",
-      "Self-collisions reset the serpent, but your score keeps going"
+      "Self-collisions end the run; finish early whenever you want to save your score"
     ],
     statBonus: 'body',
     statIcon: Heart,
@@ -112,7 +116,7 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
   orb_match: {
     icon: Grid3X3,
     title: "Starburst",
-    goal: "Match orbs before time runs out!",
+    goal: "Build matches and combos!",
     howToPlay: [
       "Touch and drag any orb across the grid",
       "Orbs swap positions as you pass through",
@@ -125,12 +129,12 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
   galactic_match: {
     icon: Layers,
     title: "Galactic Match",
-    goal: "Memorize cards, match pairs, survive endless levels!",
+    goal: "Match pairs, grow the board, and see how far you can go.",
     howToPlay: [
       "All cards revealed at start - MEMORIZE!",
       "Cards hide - match pairs from memory",
-      "Wrong matches drain hearts and can trigger a second wind reset",
-      "Clear levels cleanly for better grades"
+      "Wrong matches drain hearts; empty hearts end the run",
+      "Keep clearing boards, then choose Finish run to save your score"
     ],
     statBonus: 'mind',
     statIcon: Brain,
@@ -164,12 +168,13 @@ const GAME_INSTRUCTIONS: Record<MiniGameType, GameInstruction> = {
 };
 
 const STAT_COLORS = {
-  mind: 'hsl(217, 91%, 60%)',
-  body: 'hsl(0, 84%, 60%)',
-  soul: 'hsl(271, 91%, 65%)',
+  mind: '#93c5fd',
+  body: '#fda4af',
+  soul: '#d8b4fe',
 };
 
 export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsOverlayProps) => {
+  const reduceMotion = useReducedMotion();
   const instruction = GAME_INSTRUCTIONS[gameType];
   const Icon = instruction.icon;
   const StatIcon = instruction.statIcon;
@@ -180,30 +185,27 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="p-6 flex flex-col items-center"
+      className="story-menu encounter-menu px-6 py-7 flex flex-col items-center"
     >
       {/* Animated icon */}
       <motion.div
         className="relative mb-6"
-        initial={{ scale: 0 }}
+        initial={reduceMotion ? false : { scale: .9 }}
         animate={{ scale: 1 }}
         transition={{ type: "spring", stiffness: 200, damping: 15 }}
       >
         <motion.div
           className="absolute inset-0 rounded-full blur-xl opacity-50"
           style={{ backgroundColor: statColor }}
-          animate={{
-            scale: [1, 1.3, 1],
-            opacity: [0.3, 0.6, 0.3],
-          }}
+          animate={reduceMotion ? { opacity: .15 } : { scale: [1, 1.08, 1], opacity: [.12, .2, .12] }}
           transition={{
-            duration: 2,
+            duration: 5,
             repeat: Infinity,
             ease: "easeInOut"
           }}
         />
         <div 
-          className="relative p-5 rounded-full"
+          className="encounter-medallion relative p-4 rounded-full"
           style={{ 
             background: `linear-gradient(135deg, ${statColor}40, ${statColor}20)`,
             border: `2px solid ${statColor}60`
@@ -218,7 +220,7 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
 
       {/* Title */}
       <motion.h3
-        className="text-2xl font-bold text-foreground mb-2 text-center"
+        className="story-title text-2xl mb-2 text-center"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
@@ -228,7 +230,7 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
 
       {/* Goal */}
       <motion.p
-        className="text-muted-foreground text-center mb-6"
+        className="encounter-copy text-sm text-center mb-5"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2 }}
@@ -238,26 +240,25 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
 
       {/* How to Play */}
       <motion.div
-        className="w-full max-w-xs space-y-3 mb-6"
+        className="story-panel w-full space-y-4 mb-5 p-4"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.3 }}
       >
-        <h4 className="text-sm font-semibold text-foreground uppercase tracking-wide text-center">
+        <h4 className="story-eyebrow">
           How to Play
         </h4>
-        <div className="space-y-2">
+        <div className="space-y-3">
           {instruction.howToPlay.map((step, index) => (
             <motion.div
               key={index}
-              className="flex items-start gap-3 text-sm text-muted-foreground"
+              className="encounter-copy flex items-start gap-3 text-sm"
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.4 + index * 0.1 }}
             >
               <span 
-                className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold text-white"
-                style={{ backgroundColor: statColor }}
+                className="encounter-step mt-0.5 flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold"
               >
                 {index + 1}
               </span>
@@ -269,7 +270,7 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
 
       {/* Stat bonus indicator */}
       <motion.div
-        className="flex items-center gap-2 mb-6 px-4 py-2 rounded-full"
+        className="flex items-center gap-2 mb-5 px-4 py-2 rounded-full"
         style={{ 
           backgroundColor: `${statColor}15`,
           border: `1px solid ${statColor}30`
@@ -289,22 +290,14 @@ export const GameInstructionsOverlay = ({ gameType, onReady }: GameInstructionsO
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.6 }}
+        className="w-full"
       >
         <Button
           onClick={onReady}
           size="lg"
-          className="px-8 font-bold"
-          style={{
-            background: `linear-gradient(135deg, ${statColor}, ${statColor}cc)`,
-            boxShadow: `0 0 20px ${statColor}50`
-          }}
+          className="story-action min-h-12 w-full px-8"
         >
-          <motion.span
-            animate={{ scale: [1, 1.05, 1] }}
-            transition={{ duration: 1.5, repeat: Infinity }}
-          >
-            Ready!
-          </motion.span>
+          Ready!
         </Button>
       </motion.div>
     </motion.div>

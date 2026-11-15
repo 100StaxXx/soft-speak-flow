@@ -46,6 +46,33 @@ function DurationHarness({
 }
 
 describe("TimePickerField", () => {
+  it("dismisses outside taps without changing the chosen time and keeps inside interaction open", () => {
+    render(<TimeHarness />);
+    fireEvent.click(screen.getByRole("button", {name:"Time"}));
+    const input = screen.getByLabelText("Harness time");
+    fireEvent.pointerDown(input);
+    fireEvent.change(input, {target:{value:"11:17"}});
+    expect(input).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByTestId("time-state"));
+    expect(screen.queryByLabelText("Harness time")).not.toBeInTheDocument();
+    expect(screen.getByTestId("time-state")).toHaveTextContent("11:17");
+    fireEvent.click(screen.getByRole("button", {name:"11:17 AM"}));
+    expect(screen.getByLabelText("Harness time")).toHaveValue("11:17");
+  });
+  it("dismisses with Escape and returns focus to the time trigger", () => {
+    render(<TimeHarness />);
+    const trigger=screen.getByRole("button",{name:"Time"});
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByLabelText("Harness time"),{key:"Escape"});
+    expect(screen.queryByLabelText("Harness time")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+  it("closes the previous wheel when opening another time field", () => {
+    render(<TimeRangePickerField startValue="09:00" endValue="10:00" onStartChange={()=>{}} onEndChange={()=>{}} />);
+    const start=screen.getByRole("button",{name:"9:00 AM"}), end=screen.getByRole("button",{name:"10:00 AM"});
+    fireEvent.click(start);fireEvent.pointerDown(end);fireEvent.click(end);
+    expect(start).toHaveAttribute("aria-expanded","false");expect(end).toHaveAttribute("aria-expanded","true");
+  });
   it("preserves exact manual time entry", () => {
     render(<TimeHarness />);
 

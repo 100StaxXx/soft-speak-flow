@@ -18,6 +18,7 @@ const accessState = vi.hoisted(() => ({
   gateReason: "none" as "none" | "pre_trial_signup" | "trial_expired",
   loading: false,
   error: false,
+  accessValidUntil: null as number | null,
   retry: vi.fn(),
 }));
 
@@ -83,6 +84,7 @@ describe("ProtectedRoute", () => {
     accessState.gateReason = "none";
     accessState.loading = false;
     accessState.error = false;
+    accessState.accessValidUntil = null;
     profileState.profile = null;
     profileState.loading = false;
   });
@@ -118,6 +120,25 @@ describe("ProtectedRoute", () => {
     view.rerender(ProtectedRouteTree());
     expect(screen.getByText("Protected Content")).toBeInTheDocument();
     expect(screen.queryByText(/Paywall:/)).not.toBeInTheDocument();
+  });
+
+  it("does not retain an allowed decision past its original entitlement deadline during an outage", () => {
+    vi.useFakeTimers();
+    try {
+      authState.user = { id: "user-1" };
+      authState.status = "authenticated";
+      accessState.accessValidUntil = Date.now() + 60_000;
+      const view = renderProtectedRoute();
+      accessState.hasAccess = false;
+      accessState.error = true;
+      view.rerender(ProtectedRouteTree());
+      expect(screen.getByText("Protected Content")).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(60_000));
+      view.rerender(ProtectedRouteTree());
+      expect(screen.queryByText("Protected Content")).not.toBeInTheDocument();
+      expect(screen.getByText("We couldn’t check your access")).toBeInTheDocument();
+      expect(screen.queryByText(/Paywall:/)).not.toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
 
   it("does not redirect while auth is recovering without a cached user", () => {
@@ -176,6 +197,26 @@ describe("ProtectedRoute", () => {
     expect(screen.queryByText("Protected Content")).not.toBeInTheDocument();
   });
 
+  it("resumes an Apple account closed at faction selection before the trial or tutorial", async () => {
+    authState.status = "authenticated";
+    authState.loading = false;
+    authState.user = { id: "returning-incomplete-apple-user" };
+    profileState.profile = {
+      onboarding_completed: false,
+      selected_mentor_id: null,
+      onboarding_step: "faction",
+      onboarding_data: {},
+    };
+    accessState.loading = true;
+    accessState.hasAccess = false;
+
+    renderProtectedRoute();
+
+    await waitFor(() => expect(screen.getByText("Onboarding Page")).toBeInTheDocument());
+    expect(screen.queryByText("Checking access...")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Paywall:/)).not.toBeInTheDocument();
+  });
+
   it("keeps rendered content visible while access refreshes", () => {
     authState.status = "authenticated";
     authState.loading = false;
@@ -219,7 +260,9 @@ describe("ProtectedRoute", () => {
 
     renderProtectedRoute();
 
-    expect(screen.getByText("Checking access...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Checking access...");
+    expect(screen.getByRole("status").querySelector('[aria-hidden="true"]')).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     expect(screen.queryByText("Protected Content")).not.toBeInTheDocument();
   });
 

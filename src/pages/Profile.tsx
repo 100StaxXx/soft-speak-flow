@@ -1,3 +1,6 @@
+import { Paywall } from "@/components/Paywall";
+import { PlannerPreferences } from '@/features/quest-planner/PlannerPreferences';
+import { EpisodeSettings } from "@/features/storybook/EpisodeSettings";
 import { useState, useEffect, useCallback, memo, useRef, type ChangeEvent, type FormEvent, type PointerEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,6 +25,7 @@ import { PageTransition } from "@/components/PageTransition";
 import { ResetCompanionButton } from "@/components/ResetCompanionButton";
 import { SubscriptionManagement } from "@/components/SubscriptionManagement";
 import { SoundSettings } from "@/components/SoundSettings";
+import { CompanionEvolutionSettings } from "@/components/CompanionEvolutionSettings";
 import { CompanionAccessibilitySettings } from "@/components/CompanionAccessibilitySettings";
 import { LegalDocumentViewer } from "@/components/LegalDocumentViewer";
 import { QuestBehaviorSettings } from "@/components/QuestBehaviorSettings";
@@ -358,13 +362,13 @@ const Profile = () => {
     <PageTransition>
       <CinematicPageBackground preset="profile" />
 
-      <div className="min-h-screen pb-nav-safe relative z-10">
+      <div className="story-menu story-settings min-h-screen pb-nav-safe relative z-10">
         {/* Header with hidden dev trigger */}
         <div className="sticky top-0 z-40 cosmiq-glass-header safe-area-top">
           <div className="max-w-2xl mx-auto px-4 py-4">
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Command Center</h1>
+                <h1 className="story-title text-2xl">Command Center</h1>
                 <p className="text-sm text-muted-foreground">Your account &amp; settings</p>
               </div>
               <PageInfoButton onClick={() => setShowPageInfo(true)} />
@@ -406,7 +410,7 @@ const Profile = () => {
               <TabsTrigger value="account" className="text-xs sm:text-sm py-2 font-medium">Account</TabsTrigger>
               <TabsTrigger value="rewards" className="text-xs sm:text-sm py-2 font-medium">Rewards</TabsTrigger>
               <TabsTrigger value="notifications" className="text-xs sm:text-sm py-2 font-medium">Alerts</TabsTrigger>
-              <TabsTrigger value="preferences" className="text-xs sm:text-sm py-2 font-medium">Prefs</TabsTrigger>
+              <TabsTrigger value="preferences" className="text-xs sm:text-sm py-2 font-medium">Preferences</TabsTrigger>
             </TabsList>
 
             {/* Account Tab */}
@@ -440,8 +444,15 @@ const Profile = () => {
               {/* Display Name Setting */}
               <DisplayNameSetting />
               <CompanionNameSetting />
+              <QuickActionCard
+                icon={Sparkles}
+                label="Evening moments"
+                description="Celebration time, preferences and saved moments"
+                onClick={() => navigate('/companion?celebration=menu')}
+              />
 
               <SubscriptionManagement />
+              <Paywall codesOnly />
 
               {/* Guide Selection - cleaner */}
               <Card className="border-border/50">
@@ -655,11 +666,15 @@ const Profile = () => {
 
             {/* Preferences Tab */}
             <TabsContent value="preferences" className="space-y-4">
+              <Button variant="outline" onClick={()=>navigate("/mentor?tutorial=first-day")}>Replay the first-day walkthrough</Button>
+              <EpisodeSettings />
               <CalendarIntegrationsSettings />
               <ConnectedTasks />
               <QuestBehaviorSettings />
+              <details className="rounded-2xl border p-4"><summary className="cursor-pointer font-semibold">Interests &amp; planning</summary><div className="pt-4"><PlannerPreferences /></div></details>
               <PlannerAppearanceSettings />
               <CompanionAccessibilitySettings />
+              <CompanionEvolutionSettings />
               <SoundSettings />
             </TabsContent>
           </Tabs>

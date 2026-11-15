@@ -40,6 +40,7 @@ import {
   getCampaignBuilderDraftStorageKey,
   getCreationPopupMarkerStorageKey,
 } from "@/utils/accountLocalState";
+import { newManualCampaign } from "@/features/epics/manualCampaign";
 
 describe("creationPopupPersistence", () => {
   beforeEach(() => {
@@ -86,6 +87,8 @@ describe("creationPopupPersistence", () => {
 
   it("round-trips campaign builder drafts and rejects stale versions", () => {
     writeCampaignBuilderDraftSnapshot("user-1", {
+      starterPlan: true,
+      privateCampaign: true,
       step: "review",
       goalInput: "Launch the course",
       deadline: "2026-06-01",
@@ -116,16 +119,24 @@ describe("creationPopupPersistence", () => {
       showClarification: false,
       clarificationQuestions: [],
       updatedAt: "2026-05-01T12:05:00.000Z",
+      manualMode: true,
+      manualDraft: newManualCampaign(),
     });
 
     expect(readCampaignBuilderDraftSnapshot("user-1")).toMatchObject({
       version: CAMPAIGN_BUILDER_DRAFT_VERSION,
       step: "review",
+      manualMode: true,
+      manualDraft: expect.objectContaining({ tasks: expect.any(Array) }),
       goalInput: "Launch the course",
       schedule: {
         weeklyHoursEstimate: 4,
       },
     });
+
+    const validDraft = readCampaignBuilderDraftSnapshot("user-1")!;
+    storageMocks.safeLocalStorage.setItem(getCampaignBuilderDraftStorageKey("user-1"), JSON.stringify({ ...validDraft, manualDraft: { tasks: [null] } }));
+    expect(readCampaignBuilderDraftSnapshot("user-1")).toBeNull();
 
     storageMocks.safeLocalStorage.setItem(
       getCampaignBuilderDraftStorageKey("user-1"),

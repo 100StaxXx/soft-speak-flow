@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  rpc: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -44,6 +45,7 @@ function createSupabaseQuery(table: string) {
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc: (...args: unknown[]) => mocks.rpc(...args),
     from: (table: string) => createSupabaseQuery(table),
     functions: {
       invoke: (...args: unknown[]) => mocks.invoke(...args),
@@ -67,6 +69,7 @@ import { useReferrals } from "./useReferrals";
 describe("useReferrals", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.rpc.mockResolvedValue({ data: null, error: null });
     mocks.invoke.mockResolvedValue({
       data: {
         success: true,
@@ -100,6 +103,22 @@ describe("useReferrals", () => {
         code: "GENESIS",
       },
     });
+  });
+
+  it("swaps or clears an owned skin with one atomic RPC", async () => {
+    const { result } = renderHook(() => useReferrals(), { wrapper: createQueryWrapper() });
+    await act(async () => { await result.current.equipSkin.mutateAsync('skin-1'); });
+    expect(mocks.rpc).toHaveBeenLastCalledWith('set_equipped_companion_skin', { p_skin_id: 'skin-1' });
+    await act(async () => { await result.current.unequipSkin.mutateAsync(); });
+    expect(mocks.rpc).toHaveBeenLastCalledWith('set_equipped_companion_skin', { p_skin_id: null });
+  });
+
+  it("does not report success when ownership validation fails", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: new Error('Skin not owned') });
+    const { result } = renderHook(() => useReferrals(), { wrapper: createQueryWrapper() });
+    await act(async () => { await expect(result.current.equipSkin.mutateAsync('foreign-skin')).rejects.toThrow('Skin not owned'); });
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalled();
   });
 
   it("applies normal creator codes through Supabase only", async () => {

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   invoke: vi.fn(),
   from: vi.fn(),
+  rpc: vi.fn(),
   trackResilienceEvent: vi.fn(),
   dispatchPlannerSyncFinished: vi.fn(),
 }));
@@ -45,6 +46,7 @@ vi.mock("@capacitor/app", () => ({
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (...args: unknown[]) => mocks.from(...args),
+    rpc: (...args: unknown[]) => mocks.rpc(...args),
     functions: {
       invoke: (...args: unknown[]) => mocks.invoke(...args),
     },
@@ -108,11 +110,62 @@ const enqueueQueuedSupportReport = async () => {
 };
 
 describe("useOfflineQueue", () => {
+  it.each([true, false])("reconciles queued task completion=%s before clearing its receipt", async (completed) => {
+    const query = { update: vi.fn(), eq: vi.fn(), then: vi.fn() };
+    query.update.mockReturnValue(query);
+    query.eq.mockReturnValue(query);
+    query.then.mockImplementation(resolve => resolve({ error: null }));
+    mocks.from.mockReturnValue(query);
+    await initOfflineDB();
+    const receiptId = await enqueueAction({
+      userId: "user-1", actionKind: "TASK_COMPLETE", entityType: "task", entityId: "task-1",
+      payload: { taskId: "task-1", completed, completedAt: completed ? "2026-10-03T12:00:00Z" : null },
+    });
+    const { result } = renderHook(() => useOfflineQueue());
+    await waitFor(() => expect(result.current.receipts.find(receipt => receipt.id === receiptId)?.status).toBe("synced"));
+    expect(mocks.rpc).toHaveBeenCalledWith("reconcile_planner_completion_xp", { p_task_id: "task-1" });
+  });
+
+  it("retains a replayable receipt when the task saves but reward reconciliation fails", async () => {
+    const query = { update: vi.fn(), eq: vi.fn(), then: vi.fn() };
+    query.update.mockReturnValue(query);
+    query.eq.mockReturnValue(query);
+    query.then.mockImplementation(resolve => resolve({ error: null }));
+    mocks.from.mockReturnValue(query);
+    mocks.rpc.mockResolvedValue({ error: new Error("Reward temporarily unavailable") });
+    await initOfflineDB();
+    const receiptId = await enqueueAction({
+      userId: "user-1", actionKind: "TASK_COMPLETE", entityType: "task", entityId: "task-1",
+      payload: { taskId: "task-1", completed: true, completedAt: "2026-10-03T12:00:00Z" },
+    });
+    const { result } = renderHook(() => useOfflineQueue());
+    await waitFor(() => expect(result.current.receipts.find(receipt => receipt.id === receiptId)?.status).toBe("failed"));
+    expect(result.current.pendingCount).toBe(1);
+    mocks.rpc.mockResolvedValue({ data: 0, error: null });
+    await act(async () => { await result.current.triggerSync(); });
+    await waitFor(() => expect(result.current.pendingCount).toBe(0));
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it("reconciles habit rewards using the original completion date after offline replay", async () => {
+    mocks.from.mockReturnValue({ upsert: vi.fn().mockResolvedValue({ error: null }) });
+    await initOfflineDB();
+    const receiptId = await enqueueAction({
+      userId: "user-1", actionKind: "HABIT_COMPLETION_SET", entityType: "habit_completion", entityId: "habit-1",
+      payload: { habitId: "habit-1", completed: true, date: "2026-10-02" },
+    });
+    const { result } = renderHook(() => useOfflineQueue());
+    await waitFor(() => expect(result.current.receipts.find(receipt => receipt.id === receiptId)?.status).toBe("synced"));
+    expect(mocks.rpc).toHaveBeenCalledWith("reconcile_planner_completion_xp", {
+      p_habit_id: "habit-1", p_date: "2026-10-02",
+    });
+  });
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.isNativePlatform.mockReturnValue(false);
     mocks.addListener.mockResolvedValue({ remove: vi.fn().mockResolvedValue(undefined) });
     mocks.from.mockReset();
+    mocks.rpc.mockReset().mockResolvedValue({ data: 0, error: null });
     setOnline(true);
     await clearAllPendingActions();
   });

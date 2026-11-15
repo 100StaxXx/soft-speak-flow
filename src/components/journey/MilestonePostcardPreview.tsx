@@ -1,3 +1,4 @@
+import { storyChapterName } from "@/utils/milestoneNames";
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles, ChevronRight, BookOpen, Mail, MapPin } from 'lucide-react';
@@ -36,11 +37,6 @@ function getStoryTeaser(
   storySeed?: StorySeed | null,
   companionDisplayName?: string
 ): { tagline: string; narrative: string } {
-  const chapter = storySeed?.chapter_blueprints?.[chapterNumber - 1];
-  const mystery = storySeed?.the_great_mystery;
-  const prophecy = storySeed?.the_prophecy?.full_text;
-  const characters = chapter?.featured_characters || storySeed?.the_ensemble_cast?.map(c => c.name) || [];
-  const featuredCharacter = characters[0];
   const companionLabel = companionDisplayName ? `Your ${companionDisplayName}` : "Your companion";
   
   // Default fallbacks with adventure flavor
@@ -59,7 +55,7 @@ function getStoryTeaser(
     },
     close: {
       tagline: "The path reveals itself...",
-      narrative: "A postcard forms in the cosmic winds. Soon you'll glimpse what your companion has seen."
+      narrative: "Your milestone can become a keepsake in your nightly Storybook."
     },
     imminent: {
       tagline: "Almost there...",
@@ -67,63 +63,7 @@ function getStoryTeaser(
     }
   };
 
-  // Story-driven content when we have StorySeed data
-  if (storySeed) {
-    switch (tier) {
-      case 'beginning':
-        return {
-          tagline: chapter?.opening_hook 
-            ? truncate(chapter.opening_hook, 40)
-            : "The journey begins...",
-          narrative: mystery?.question 
-            ? `A question echoes: "${truncate(mystery.question, 100)}"`
-            : chapter?.narrative_purpose
-              ? `This chapter explores: ${truncate(chapter.narrative_purpose, 100)}`
-              : defaults.beginning.narrative
-        };
-      
-      case 'building':
-        return {
-          tagline: mystery?.question 
-            ? "A riddle stirs in the darkness..."
-            : "Something awakens...",
-          narrative: prophecy 
-            ? `"${truncate(prophecy, 120)}"`
-            : chapter?.cliffhanger
-              ? `Whispers speak of: ${truncate(chapter.cliffhanger, 100)}`
-              : defaults.building.narrative
-        };
-      
-      case 'approaching':
-        return {
-          tagline: featuredCharacter 
-            ? `${featuredCharacter} awaits...`
-            : "Paths converge ahead...",
-          narrative: chapter?.plot_advancement
-            ? truncate(chapter.plot_advancement, 120)
-            : featuredCharacter
-              ? `You'll soon cross paths with ${featuredCharacter}. What role will they play in your story?`
-              : defaults.approaching.narrative
-        };
-      
-      case 'close':
-        return {
-          tagline: chapter?.title 
-            ? truncate(chapter.title, 35)
-            : "The path reveals itself...",
-          narrative: `${companionLabel} has witnessed something remarkable and is crafting a postcard to share the tale...`
-        };
-      
-      case 'imminent':
-        return {
-          tagline: "A postcard arrives...",
-          narrative: chapter?.title
-            ? `Chapter ${chapterNumber}: "${chapter.title}" is about to unlock. A cosmic postcard awaits!`
-            : `Chapter ${chapterNumber} is about to unlock. A cosmic postcard awaits!`
-        };
-    }
-  }
-
+  // Keep unpublished blueprints, prophecy and character twists out of previews.
   return defaults[tier];
 }
 
@@ -169,7 +109,7 @@ export function MilestonePostcardPreview({
     : 100;
 
   const tier = useMemo(() => getProgressTier(progressTowardMilestone), [progressTowardMilestone]);
-  const { tagline, narrative } = useMemo(
+  const { narrative } = useMemo(
     () => getStoryTeaser(tier, chapterNumber, storySeed, companionDisplayName),
     [tier, chapterNumber, storySeed, companionDisplayName]
   );
@@ -185,7 +125,7 @@ export function MilestonePostcardPreview({
         animate={{ opacity: 1, y: 0 }}
         onClick={onClick}
         className={cn(
-          'no-text-select flex items-center gap-2 rounded-lg border border-amber-300/25 bg-slate-950/55 px-3 py-2 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm',
+          'no-text-select flex items-center gap-2 rounded-lg border border-amber-300/25 bg-slate-900 px-3 py-2 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm',
           onClick && 'cursor-pointer hover:border-amber-500/40 transition-colors',
           tierGlow,
           className
@@ -202,11 +142,11 @@ export function MilestonePostcardPreview({
         </motion.div>
         <div className="flex-1 min-w-0">
           <div className="text-xs font-medium truncate">
-            Ch. {chapterNumber}{totalChapters ? `/${totalChapters}` : ''}: {tagline}
+            {storyChapterName(chapterNumber, totalChapters)}
           </div>
-          <div className="text-[10px] text-white/70">
+          <div className="text-[10px] text-slate-300">
             {tier === 'imminent' 
-              ? "Postcard incoming!" 
+              ? "Milestone reached!" 
               : `${Math.round(remaining)}% to unlock`}
           </div>
         </div>
@@ -226,7 +166,7 @@ export function MilestonePostcardPreview({
       animate={{ opacity: 1, scale: 1 }}
       onClick={onClick}
       className={cn(
-        'no-text-select rounded-xl border border-amber-300/25 bg-gradient-to-br from-slate-950/70 via-slate-900/60 to-purple-950/55 p-4 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm',
+        'no-text-select rounded-xl border border-amber-300/25 bg-gradient-to-br from-slate-900 via-slate-900 to-purple-950 p-4 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-sm',
         onClick && 'cursor-pointer hover:border-amber-500/40 transition-colors',
         tierGlow,
         className
@@ -249,19 +189,19 @@ export function MilestonePostcardPreview({
         <div className="flex-1">
           <div className="mb-0.5 text-xs font-semibold text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]">
             {tier === 'imminent' 
-              ? "Postcard Arriving Soon!" 
+              ? "A Keepsake Awaits" 
               : tier === 'close' 
                 ? "Chapter Nearly Unlocked"
-                : "Next Chapter Awaits"}
+                : "Next Milestone"}
           </div>
           <p className="text-sm font-semibold text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]">
-            Chapter {chapterNumber}{totalChapters ? ` of ${totalChapters}` : ''}: {tagline}
+            {storyChapterName(chapterNumber, totalChapters)}
           </p>
         </div>
       </div>
 
       {/* Story narrative teaser */}
-      <div className="mb-3 rounded-lg border border-white/10 bg-slate-950/65 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="mb-3 rounded-lg border border-white/10 bg-slate-950 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
         <p className="text-[13px] font-medium leading-5 text-white/95 drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]">
           {narrative}
         </p>
@@ -269,7 +209,7 @@ export function MilestonePostcardPreview({
 
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-white/75">Progress to unlock</span>
+          <span className="text-slate-300">Progress to unlock</span>
           <span className="font-semibold text-white">{Math.round(progressTowardMilestone)}%</span>
         </div>
         <Progress 
@@ -279,11 +219,11 @@ export function MilestonePostcardPreview({
             tier === 'imminent' && "bg-amber-300/25"
           )}
         />
-        <p className="text-center text-xs text-white/75">
+        <p className="text-center text-xs text-slate-300">
           {tier === 'imminent' 
-            ? `${companionLabel} is preparing your postcard...`
+            ? `${companionLabel} will remember this milestone in your nightly Episode.`
             : tier === 'close'
-              ? `Just ${Math.round(remaining)}% more to receive a cosmic postcard!`
+              ? `Just ${Math.round(remaining)}% more to your next milestone!`
               : `${Math.round(remaining)}% more to unlock this chapter`
           }
         </p>

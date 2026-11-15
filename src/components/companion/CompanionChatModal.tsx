@@ -528,6 +528,7 @@ export const CompanionChatModal = memo(function CompanionChatModal({
               >
                 <AudioReactiveWaveform
                   isActive={assistant.isRecording && !assistant.isAutoStopping}
+                  audioLevel={assistant.audioLevel}
                   className="justify-start text-[hsl(var(--celestial-blue))]"
                 />
                 <p className="mt-2 text-sm text-foreground">

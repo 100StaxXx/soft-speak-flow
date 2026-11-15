@@ -11,7 +11,7 @@ export interface NativePlacesAutocompletePlugin {
   fetchSuggestions(options: {
     sessionId: string;
     input: string;
-  }): Promise<{ suggestions: NativePlacesAutocompleteSuggestion[] }>;
+  }): Promise<{ suggestions: NativePlacesAutocompleteSuggestion[]; provider?: "apple" | "google" }>;
   resolveSuggestion(options: {
     sessionId: string;
     placeId: string;

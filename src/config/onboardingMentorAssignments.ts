@@ -50,6 +50,7 @@ export type OnboardingMentorSlug = (typeof ACTIVE_ONBOARDING_MENTOR_SLUGS)[numbe
 export type AssignmentAnswerInput = {
   questionId: string;
   optionId?: string | null;
+  optionIds?: string[] | null;
 };
 
 type MentorScoreCard = {
@@ -440,9 +441,29 @@ export const SAME_ENERGY_FALLBACKS: Record<EnergyOptionId, readonly OnboardingMe
   either_works: ["sage", "lyra", "princess", "operator", "icon", "rival", "charles"],
 };
 
+// Average each selected focus against the existing matrix so adding interests
+// cannot drown out guidance tone/progress style or depend on selection order.
+const rankMultipleFocusMentors = (answers: AssignmentAnswerInput[]): OnboardingMentorSlug[] | null => {
+  const focusAnswer = answers.find(answer => answer.questionId === "focus_area");
+  const focusIds = FOCUS_OPTION_IDS.filter(id => focusAnswer?.optionIds?.includes(id));
+  if (focusIds.length < 2) return null;
+  const energy = getOptionId(answers, "mentor_energy");
+  const tone = getOptionId(answers, "guidance_tone");
+  const progress = getOptionId(answers, "progress_style");
+  if (!energy || !isEnergyOptionId(energy)
+    || !TONE_OPTION_IDS.includes(tone as ToneOptionId)
+    || !PROGRESS_OPTION_IDS.includes(progress as ProgressOptionId)) return null;
+  const score = (slug: OnboardingMentorSlug) => focusIds.reduce((sum, focus) =>
+    sum + getMentorScore(slug, focus, tone as ToneOptionId, progress as ProgressOptionId), 0) / focusIds.length;
+  return [...ENERGY_CANDIDATES[energy]].sort((left, right) =>
+    score(right) - score(left) || (PRIORITY_INDEX.get(left) ?? 999) - (PRIORITY_INDEX.get(right) ?? 999));
+};
+
 export const resolvePreassignedMentorSlug = (
   answers: AssignmentAnswerInput[],
 ): OnboardingMentorSlug | null => {
+  const ranked = rankMultipleFocusMentors(answers);
+  if (ranked) return ranked[0];
   const key = buildOnboardingAssignmentKey(answers);
   if (!key) return null;
   return ONBOARDING_MENTOR_ASSIGNMENTS[key] ?? null;
@@ -485,7 +506,7 @@ export const resolveAssignedMentorFromActiveMentors = <TMentor extends { slug?: 
       ? energyOptionCandidate
       : "either_works";
 
-  for (const fallbackSlug of SAME_ENERGY_FALLBACKS[energyOptionId]) {
+  for (const fallbackSlug of rankMultipleFocusMentors(answers) ?? SAME_ENERGY_FALLBACKS[energyOptionId]) {
     const fallbackMentor = activeBySlug.get(fallbackSlug);
     if (!fallbackMentor) continue;
 

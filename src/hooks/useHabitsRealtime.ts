@@ -54,6 +54,7 @@ export const useHabitsRealtime = () => {
         () => {
           queryClient.invalidateQueries({ queryKey: ['habit-completions', user.id] });
           queryClient.invalidateQueries({ queryKey: ['habit-completions'] });
+          queryClient.invalidateQueries({ queryKey: ['companion-daily-celebration'] });
           queryClient.invalidateQueries({ queryKey: ['habits', user.id] });
           queryClient.invalidateQueries({ queryKey: ['habits'] });
           queryClient.invalidateQueries({ queryKey: ['quest-autocomplete-habits', user.id] });

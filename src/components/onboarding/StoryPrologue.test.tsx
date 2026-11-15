@@ -32,26 +32,38 @@ describe("StoryPrologue", () => {
 
     render(<StoryPrologue onComplete={onComplete} />);
 
-    const button = screen.getByRole("button", { name: /begin my journey/i });
-    expect(button).toBeDisabled();
-
-    fireEvent.change(screen.getByPlaceholderText(/enter your name/i), {
-      target: { value: "N" },
-    });
-    fireEvent.click(screen.getByLabelText(/13 years of age or older/i));
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: /i accept the.*terms of service.*privacy policy.*eula/i,
-      }),
-    );
-    expect(button).toBeDisabled();
-
-    fireEvent.change(screen.getByPlaceholderText(/enter your name/i), {
-      target: { value: "  Nova  " },
-    });
-    expect(screen.getByRole("button", { name: /begin my journey/i })).toBeEnabled();
-
-    fireEvent.click(screen.getByRole("button", { name: /begin my journey/i }));
-    expect(onComplete).toHaveBeenCalledWith("Nova");
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    const next = screen.getByRole('button',{name:'Continue'});
+    expect(next).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox',{name:'Your name'}),{target:{value:'N'}});
+    expect(next).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox',{name:'Your name'}),{target:{value:'  Nova  '}});
+    fireEvent.click(screen.getByRole('button',{name:'Continue'}));
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+    expect(screen.getByRole('button',{name:/begin my journey/i})).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox',{name:/13\+ and agree to the terms/i}));
+    fireEvent.click(screen.getByRole('button',{name:/begin my journey/i}));
+    expect(onComplete).toHaveBeenCalledWith("Nova", {stories:false,photo:false,notifications:true,learning:false});
   });
+
+  it.each([true, false])("saves the combined optional choice as %s without changing push defaults", (allow) => {
+    const onComplete = vi.fn();
+    render(<StoryPrologue onComplete={onComplete} />);
+    fireEvent.change(screen.getByRole('textbox',{name:'Your name'}), { target: { value: "Nova" } });
+    fireEvent.click(screen.getByRole('button',{name:'Continue'}));
+    fireEvent.click(screen.getByRole("checkbox", { name: /13\+ and agree to the terms/i }));
+    const choice = screen.getByRole("checkbox", { name: /personalize my experience/i });
+    expect(choice).not.toBeChecked();
+    fireEvent.click(choice);
+    if (!allow) fireEvent.click(screen.getByRole("checkbox", { name: /personalize my experience/i }));
+    expect(screen.queryByText(/notify me when my episode/i)).not.toBeInTheDocument();
+    expect(choice).toHaveAttribute("aria-describedby", "personalization-description");
+    expect(document.getElementById("personalization-description")).toHaveTextContent(/sent to OpenAI/);
+    fireEvent.click(screen.getByRole("button", { name: /begin my journey/i }));
+    expect(onComplete).toHaveBeenCalledWith("Nova", {
+      stories: allow, photo: allow, learning: allow, notifications: true,
+    });
+  });
+
 });

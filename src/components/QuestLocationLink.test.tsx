@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestLocationLink } from "@/components/QuestLocationLink";
 
 const openQuestLocationMock = vi.fn();
+const platform = vi.hoisted(() => ({ nativeIOS: false }));
+vi.mock("@/utils/platformTargets", () => ({ isNativeIOS: () => platform.nativeIOS }));
 
 vi.mock("@/utils/questLocationLinks", async () => {
   const actual = await vi.importActual<typeof import("@/utils/questLocationLinks")>("@/utils/questLocationLinks");
@@ -16,6 +18,15 @@ vi.mock("@/utils/questLocationLinks", async () => {
 describe("QuestLocationLink", () => {
   beforeEach(() => {
     openQuestLocationMock.mockClear();
+  });
+
+  it.each([true, false])("opens the address directly using the platform default (iOS=%s)", (nativeIOS) => {
+    platform.nativeIOS = nativeIOS;
+    const parentClick = vi.fn();
+    render(<div onClick={parentClick}><QuestLocationLink location="Ferry Building" /></div>);
+    fireEvent.click(screen.getByRole("button", { name: "Open location: Ferry Building" }));
+    expect(openQuestLocationMock).toHaveBeenCalledWith("Ferry Building", nativeIOS ? "apple" : "google");
+    expect(parentClick).not.toHaveBeenCalled();
   });
 
   it("does not render for empty locations", () => {

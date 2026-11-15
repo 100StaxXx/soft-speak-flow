@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, type CSSProperties } from "react";
-import { format, isToday, addMinutes } from "date-fns";
-import { X, ArrowLeft, Trash2, Sliders, CalendarIcon, Zap, Flame, Mountain, CalendarPlus } from "lucide-react";
+import { format, isToday } from "date-fns";
+import { X, Sparkles, Trash2, Sliders, CalendarIcon, Zap, Flame, Mountain, CalendarPlus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,28 +11,19 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import {DeleteQuestConfirmation,type QuestDeletionScope} from './DeleteQuestConfirmation';
 import { AdvancedQuestOptions } from "@/components/AdvancedQuestOptions";
 import { QuestLocationLink } from "@/components/QuestLocationLink";
 import { QuestAttachmentPicker } from "@/components/QuestAttachmentPicker";
 import { useSubtasks } from "@/features/tasks/hooks/useSubtasks";
 import {
   DIFFICULTY_COLORS,
-  QUEST_FORM_STYLES,
   type QuestComposerPresentation,
   getQuestDifficultyIconClasses,
   getQuestDifficultyOptionClasses,
 } from "@/components/quest-shared";
-import { DurationPickerField, TimePickerField, formatDurationLabel, getNextTimeForStep } from "@/components/scheduling";
+import { QUEST_STORYBOOK_STYLES as QUEST_FORM_STYLES } from "@/components/quest-storybook";
+import { TimePickerField, formatDurationLabel, getNextTimeForStep } from "@/components/scheduling";
 import type { QuestDifficulty } from "../types";
 import {
   normalizeQuestDifficulty,
@@ -40,7 +31,7 @@ import {
   normalizeTaskDate,
   parseTaskDate,
 } from "../utils/editQuestDialogNormalization";
-import { parseScheduledTime } from "@/utils/scheduledTime";
+import { getScheduledEndTime, getScheduledDuration } from "@/utils/scheduledTime";
 import type { QuestAttachmentInput, TaskAttachment } from "@/types/questAttachments";
 import { recurrenceRequiresScheduledTime } from "@/utils/recurrenceValidation";
 import {
@@ -52,6 +43,10 @@ import { getCompanionFrostedThemeStyle } from "@/lib/companionFrostedTheme";
 
 interface Task {
   id: string;
+  schedule_timezone?: string | null;
+  flexibility?: "fixed" | "preferred" | "flexible" | null;
+  parent_template_id?: string | null;
+  recurrence_end_date?: string | null;
   task_text: string;
   task_date?: string | null;
   difficulty?: string | null;
@@ -77,6 +72,9 @@ interface EditQuestDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (taskId: string, updates: {
+    schedule_timezone?: string | null;
+    flexibility?: "fixed" | "preferred" | "flexible";
+    recurrence_end_date?: string | null;
     task_text: string;
     task_date: string | null;
     difficulty: string;
@@ -95,9 +93,10 @@ interface EditQuestDialogProps {
     location: string | null;
     attachments?: QuestAttachmentInput[];
     subtasks?: string[];
-  }) => Promise<void>;
+  }) => Promise<void | boolean>;
   isSaving: boolean;
-  onDelete?: (taskId: string) => Promise<void>;
+  onEditSeries?: (id:string)=>void;
+  onDelete?: (taskId: string, scope?: QuestDeletionScope) => Promise<void>;
   isDeleting?: boolean;
   onSendToCalendar?: (taskId: string) => Promise<void> | void;
   hasCalendarLink?: boolean;
@@ -114,6 +113,7 @@ export function EditQuestDialog({
   onSave,
   isSaving,
   onDelete,
+  onEditSeries,
   isDeleting,
   onSendToCalendar,
   hasCalendarLink = false,
@@ -122,6 +122,8 @@ export function EditQuestDialog({
   plannerSubtaskDraft = null,
   companionFrostedThemeStyle,
 }: EditQuestDialogProps) {
+  const [fixed,setFixed]=useState(false);
+  const [endDate,setEndDate]=useState('');
   const [taskText, setTaskText] = useState("");
   const [taskDate, setTaskDate] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<QuestDifficulty>("medium");
@@ -181,6 +183,8 @@ export function EditQuestDialog({
   // Initialize state from task
   useEffect(() => {
     if (task && open) {
+      setFixed(task.flexibility === "fixed");
+      setEndDate(task.recurrence_end_date || '');
       setTaskText(task.task_text);
       setTaskDate(normalizeTaskDate(task.task_date));
       setDifficulty(normalizeQuestDifficulty(task.difficulty));
@@ -248,12 +252,13 @@ export function EditQuestDialog({
     }
   }, [task, open]);
 
-  const endTime = useMemo(() => {
-    if (!scheduledTime || !estimatedDuration) return null;
-    const base = parseScheduledTime(scheduledTime);
-    if (!base) return null;
-    return format(addMinutes(base, estimatedDuration), "HH:mm");
-  }, [scheduledTime, estimatedDuration]);
+  const endTime = getScheduledEndTime(scheduledTime, estimatedDuration);
+  const endTimeLabel = endTime && endTime <= (normalizeScheduledTime(scheduledTime) ?? "")
+    ? "End time (next day)" : "End time";
+  const handleEndTimeChange = (time: string | null) => {
+    const duration = getScheduledDuration(scheduledTime, time);
+    if (duration !== null) setEstimatedDuration(duration);
+  };
 
   const durationLabel = useMemo(() => {
     return formatDurationLabel(estimatedDuration);
@@ -303,7 +308,10 @@ export function EditQuestDialog({
 
   const handleSave = useCallback(async () => {
     if (!task || !taskText.trim() || hasRecurrenceWithoutTime) return;
-    await onSave(task.id, {
+    const saved = await onSave(task.id, {
+      flexibility: fixed ? "fixed" : "preferred",
+      schedule_timezone: task.schedule_timezone,
+      recurrence_end_date: endDate || null,
       task_text: taskText.trim(),
       task_date: normalizeTaskDate(taskDate),
       difficulty,
@@ -325,7 +333,7 @@ export function EditQuestDialog({
         ? localPlannerSubtasks.filter((subtask) => subtask.trim().length > 0)
         : undefined,
     });
-    onOpenChange(false);
+    if (saved !== false) onOpenChange(false);
   }, [
     task,
     taskText,
@@ -333,6 +341,7 @@ export function EditQuestDialog({
     difficulty,
     scheduledTime,
     estimatedDuration,
+    fixed, endDate,
     recurrencePattern,
     recurrenceDays,
     recurrenceMonthDays,
@@ -350,9 +359,9 @@ export function EditQuestDialog({
     onSave,
   ]);
 
-  const handleDelete = async () => {
+  const handleDelete = async (scope: QuestDeletionScope) => {
     if (!task || !onDelete) return;
-    await onDelete(task.id);
+    await onDelete(task.id, scope);
     setShowDeleteConfirm(false);
     onOpenChange(false);
   };
@@ -380,6 +389,7 @@ export function EditQuestDialog({
           isDesktopPanel ? QUEST_FORM_STYLES.desktopPanelShell : QUEST_FORM_STYLES.sheet,
         )}
         style={resolvedCompanionFrostedThemeStyle}
+        onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <SheetTitle className="sr-only">Edit Quest</SheetTitle>
         <SheetDescription className="sr-only">
@@ -390,7 +400,7 @@ export function EditQuestDialog({
           <div className={cn("flex-shrink-0 px-5 py-5", QUEST_FORM_STYLES.desktopPanelHeader)}>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[hsl(var(--stardust-gold))]">
+                <p className="quest-storybook-title">
                   Edit Quest
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">{summaryLine}</p>
@@ -410,6 +420,7 @@ export function EditQuestDialog({
                 onChange={(e) => setTaskText(e.target.value)}
                 className={QUEST_FORM_STYLES.desktopPanelInput}
                 placeholder="Quest title"
+                aria-label="Quest title"
               />
 
               <div className="flex flex-wrap items-center gap-2">
@@ -417,6 +428,8 @@ export function EditQuestDialog({
                   <button
                     key={value}
                     onClick={() => setDifficulty(value)}
+                    aria-pressed={difficulty === value}
+                    data-quest-difficulty={value}
                     className={getQuestDifficultyOptionClasses(value, difficulty === value)}
                   >
                     <span className={getQuestDifficultyIconClasses(value, difficulty === value)}>
@@ -430,28 +443,12 @@ export function EditQuestDialog({
           </div>
         ) : (
           <div className={cn("px-4 pt-4 pb-4 flex-shrink-0", QUEST_FORM_STYLES.mobileHeader)}>
-            <div className={QUEST_FORM_STYLES.mobileHeaderGlow} />
-            <div className="flex items-start gap-2.5">
-              <button
-                onClick={() => onOpenChange(false)}
-                className={QUEST_FORM_STYLES.mobileHeaderUtilityButton}
-                aria-label="Close"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-              <div className="flex-1 min-w-0">
-                <p className={QUEST_FORM_STYLES.mobileHeaderKicker}>Edit Quest</p>
-                <div className={QUEST_FORM_STYLES.titleFieldShell}>
-                  <div className={QUEST_FORM_STYLES.titleFieldInner}>
-                    <Input
-                      value={taskText}
-                      onChange={(e) => setTaskText(e.target.value)}
-                      className={QUEST_FORM_STYLES.titleInput}
-                      placeholder="Quest title"
-                    />
-                  </div>
-                </div>
-                <p className={QUEST_FORM_STYLES.mobileHeaderSummary}>{summaryLine}</p>
+            <div className={QUEST_FORM_STYLES.mobileHeaderGlow} aria-hidden="true" />
+            <div className="relative mb-4 flex items-center gap-3">
+              <span className={QUEST_FORM_STYLES.heroIcon} aria-hidden="true"><Sparkles className="h-5 w-5" /></span>
+              <div className="min-w-0 flex-1">
+                <p className="quest-storybook-title">Edit quest</p>
+                <p className="mt-1 text-xs text-muted-foreground">A little adjustment. Keep moving.</p>
               </div>
               <button
                 onClick={() => onOpenChange(false)}
@@ -461,12 +458,26 @@ export function EditQuestDialog({
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className={QUEST_FORM_STYLES.titleFieldShell}>
+              <div className={QUEST_FORM_STYLES.titleFieldInner}>
+                <Input
+                  value={taskText}
+                  onChange={(e) => setTaskText(e.target.value)}
+                  className={QUEST_FORM_STYLES.titleInput}
+                  placeholder="Quest title"
+                  aria-label="Quest title"
+                />
+              </div>
+            </div>
+            <p className={QUEST_FORM_STYLES.mobileHeaderSummary}>{summaryLine}</p>
 
             <div className={QUEST_FORM_STYLES.mobileDifficultyGroup}>
               {difficultyOptions.map(({ value, icon: Icon, label }) => (
                 <button
                   key={value}
                   onClick={() => setDifficulty(value)}
+                  aria-pressed={difficulty === value}
+                  data-quest-difficulty={value}
                   className={cn("flex-1", getQuestDifficultyOptionClasses(value, difficulty === value))}
                 >
                   <span className={getQuestDifficultyIconClasses(value, difficulty === value)}>
@@ -514,7 +525,8 @@ export function EditQuestDialog({
               <TimePickerField
                 value={scheduledTime}
                 onChange={setScheduledTime}
-                placeholder="Time"
+                label="Start time"
+                placeholder="Start time"
                 ariaLabel="Custom quest time"
                 variant="quest-soft"
                 tone={difficulty}
@@ -522,16 +534,21 @@ export function EditQuestDialog({
                 seedValueOnOpen={() => getNextTimeForStep(30)}
                 endTimeHint={endTime}
               />
-              <DurationPickerField
-                value={estimatedDuration}
-                onChange={setEstimatedDuration}
+              <TimePickerField
+                label={endTimeLabel}
+                value={endTime}
+                onChange={handleEndTimeChange}
+                placeholder="End time"
+                ariaLabel="Custom quest end time"
                 variant="quest-soft"
                 tone={difficulty}
+                stepMinutes={30}
+                triggerProps={{ "aria-label": "End time", disabled: !scheduledTime }}
               />
             </div>
 
             {scheduledTime && (
-              <AdvancedQuestOptions
+              <><label className="flex items-center gap-3 py-3 text-sm"><input type="checkbox" checked={fixed} onChange={e=>setFixed(e.target.checked)}/>Keep this time fixed</label>{task?.schedule_timezone && <p className="text-xs text-muted-foreground">Schedule time zone: {task.schedule_timezone}</p>}{task?.parent_template_id && onEditSeries && <Button variant="outline" onClick={()=>onEditSeries(task.parent_template_id!)}>Edit recurring schedule</Button>}{recurrencePattern && <label className="block py-2 text-sm">Repeat until (optional)<Input type="date" value={endDate} onChange={e=>setEndDate(e.target.value)}/></label>}<AdvancedQuestOptions
                 scheduledTime={scheduledTime}
                 estimatedDuration={estimatedDuration}
                 recurrencePattern={recurrencePattern}
@@ -563,8 +580,9 @@ export function EditQuestDialog({
                 hideLocation
                 requireScheduledTimeForRecurrence
                 visualStyle="quest-soft"
+                portalClassName="quest-storybook"
                 portalStyle={resolvedCompanionFrostedThemeStyle}
-              />
+              /></>
             )}
 
             {/* Subtasks + Notes Card */}
@@ -659,7 +677,7 @@ export function EditQuestDialog({
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="mt-3">
-                  <AdvancedQuestOptions
+                  <><label className="flex items-center gap-3 py-3 text-sm"><input type="checkbox" checked={fixed} onChange={e=>setFixed(e.target.checked)}/>Keep this time fixed</label>{task?.schedule_timezone && <p className="text-xs text-muted-foreground">Schedule time zone: {task.schedule_timezone}</p>}{task?.parent_template_id && onEditSeries && <Button variant="outline" onClick={()=>onEditSeries(task.parent_template_id!)}>Edit recurring schedule</Button>}{recurrencePattern && <label className="block py-2 text-sm">Repeat until (optional)<Input type="date" value={endDate} onChange={e=>setEndDate(e.target.value)}/></label>}<AdvancedQuestOptions
                     scheduledTime={scheduledTime}
                     estimatedDuration={estimatedDuration}
                     recurrencePattern={recurrencePattern}
@@ -690,8 +708,9 @@ export function EditQuestDialog({
                     hideReminder
                     requireScheduledTimeForRecurrence
                     visualStyle="quest-soft"
+                    portalClassName="quest-storybook"
                     portalStyle={resolvedCompanionFrostedThemeStyle}
-                  />
+                  /></>
                   {hasRecurrenceWithoutTime && (
                     <p className={cn("mt-2", QUEST_FORM_STYLES.helperText)}>
                       Set a time before enabling recurrence.
@@ -707,7 +726,7 @@ export function EditQuestDialog({
         <div
           className={cn(
             "flex-shrink-0 flex flex-col gap-3 px-5 pt-4",
-            isDesktopPanel ? `${QUEST_FORM_STYLES.desktopPanelFooter} pb-5` : `${QUEST_FORM_STYLES.desktopPanelFooter} pb-6`,
+            isDesktopPanel ? `${QUEST_FORM_STYLES.desktopPanelFooter} pb-5` : `${QUEST_FORM_STYLES.desktopPanelFooter} pb-[calc(0.75rem+env(safe-area-inset-bottom))]`,
           )}
         >
           <Button
@@ -716,8 +735,10 @@ export function EditQuestDialog({
             className={cn(
               "h-14 w-full rounded-[28px] font-fredoka text-[1.05rem] tracking-[0.01em] disabled:opacity-100",
               taskText.trim() && !hasRecurrenceWithoutTime ? colors.primaryButton : colors.primaryButtonDisabled,
+              taskText.trim() && !hasRecurrenceWithoutTime && "quest-storybook-primary",
             )}
           >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
             {isSaving ? "Saving..." : "Save Changes"}
           </Button>
           {onSendToCalendar && (
@@ -749,30 +770,8 @@ export function EditQuestDialog({
         </div>
       </SheetContent>
 
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <AlertDialogContent
-          className={QUEST_FORM_STYLES.sectionCard}
-          data-testid="edit-quest-delete-dialog"
-          style={resolvedCompanionFrostedThemeStyle}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this quest?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This action cannot be undone. This will permanently delete "{task?.task_text}".
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {isDeleting ? "Deleting..." : "Delete"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteQuestConfirmation task={task} open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm} onDelete={handleDelete} style={resolvedCompanionFrostedThemeStyle}/>
+
     </Sheet>
   );
 }

@@ -67,7 +67,7 @@ export const ResetCompanionButton = memo(() => {
       ...data,
     });
     setCreateDialogOpen(false);
-    toast.success("Your new AI egg has been chosen!");
+    toast.success("Your new egg has been chosen!");
   };
 
   return (
@@ -109,7 +109,7 @@ export const ResetCompanionButton = memo(() => {
             allowToneSelection
             isLoading={createCompanion.isPending}
             layout="compact"
-            description="Choose the color and species for the new AI-generated egg you want to begin with."
+            description="Choose the color and species for the new companion egg you want to begin with."
           />
         </DialogContent>
       </Dialog>

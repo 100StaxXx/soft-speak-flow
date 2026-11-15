@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { MainTabVisibilityProvider } from "@/contexts/MainTabVisibilityContext";
+vi.mock("@/components/companion/DailyCelebrationCard", () => ({ DailyCelebrationCard: () => <div data-testid="daily-celebration-card" /> }));
 
 const mocks = vi.hoisted(() => ({
   companion: {
@@ -10,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     core_element: null as string | null,
     initial_image_url: null as string | null,
   },
+  freezeEntrance: false,
+  xpPending: null as Promise<void> | null,
   isLoading: false,
   error: null as Error | null,
   refetch: vi.fn().mockResolvedValue(undefined),
@@ -27,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   nextEvolutionXP: 200,
   progressToNext: 60,
   canEvolve: false,
+  location: { pathname: "/companion", search: "", key: "initial" },
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -178,12 +182,12 @@ vi.mock("@/hooks/useCompanionPostcards", () => ({
 
 vi.mock("react-router-dom", () => ({
   useNavigate: () => mocks.navigate,
-  useLocation: () => ({ pathname: "/companion" }),
+  useLocation: () => mocks.location,
 }));
 
 vi.mock("framer-motion", () => {
   const MotionDiv = ({ children, initial: _initial, animate: _animate, exit: _exit, transition: _transition, ...props }: any) => (
-    <div {...props}>{children}</div>
+    <div {...props} style={mocks.freezeEntrance && typeof _initial === "object" ? _initial : undefined}>{children}</div>
   );
 
   return {
@@ -246,21 +250,20 @@ vi.mock("@/components/NextEvolutionPreview", () => ({
 }));
 
 vi.mock("@/components/XPBreakdown", () => ({
-  XPBreakdown: () => <div data-testid="xp-breakdown" />,
+  XPBreakdown: () => {
+    if (mocks.xpPending) throw mocks.xpPending;
+    return <div data-testid="xp-breakdown" />;
+  },
 }));
 
 vi.mock("@/components/DailyChapterOverviewCard", () => ({
   DailyChapterOverviewCard: () => <div data-testid="daily-chapter-overview" />,
 }));
 
-vi.mock("@/components/companion/MemoryWhisper", () => ({
-  MemoryWhisper: () => null,
-}));
-
 vi.mock("@/components/companion/FocusTab", async () => {
   const React = await import("react");
   return {
-    FocusTab: () => {
+    FocusTab: ({ requestedMode, focusRequestKey }: { requestedMode?: string; focusRequestKey?: string }) => {
       const [mode, setMode] = React.useState("focus");
 
       React.useEffect(() => {
@@ -269,7 +272,7 @@ vi.mock("@/components/companion/FocusTab", async () => {
 
       return (
         <div>
-          <div data-testid="focus-mode">{mode}</div>
+          <div data-testid="focus-mode" data-requested-mode={requestedMode} data-request-key={focusRequestKey}>{mode}</div>
           <button onClick={() => setMode((previous) => (previous === "focus" ? "resist" : "focus"))}>
             Toggle Focus Mode
           </button>
@@ -312,6 +315,7 @@ const renderCompanion = (isTabActive = true) =>
 
 describe("Companion tabs performance behavior", () => {
   beforeEach(() => {
+    mocks.freezeEntrance = false;
     mocks.companion = {
       id: "companion-1",
       current_xp: 120,
@@ -319,6 +323,7 @@ describe("Companion tabs performance behavior", () => {
       core_element: null,
       initial_image_url: null,
     };
+    mocks.xpPending = null;
     mocks.isLoading = false;
     mocks.error = null;
     mocks.user = { id: "user-1" };
@@ -336,6 +341,59 @@ describe("Companion tabs performance behavior", () => {
     mocks.nextEvolutionXP = 200;
     mocks.progressToNext = 60;
     mocks.canEvolve = false;
+    mocks.location = { pathname: "/companion", search: "", key: "initial" };
+  });
+
+  it("shows loaded content even when entrance animation frames do not advance", async () => {
+    mocks.freezeEntrance = true;
+    mocks.isLoading = true;
+    const view = renderCompanion();
+    mocks.isLoading = false;
+    view.rerender(<MainTabVisibilityProvider isTabActive><Companion /></MainTabVisibilityProvider>);
+    expect(await screen.findByTestId("companion-display")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: /focus/i }));
+    expect(await screen.findByTestId("focus-mode")).toBeVisible();
+  });
+
+  it("shows the companion while a secondary progress panel is still loading", async () => {
+    mocks.xpPending = new Promise(() => {});
+    renderCompanion();
+    await waitFor(() => expect(screen.getByTestId("companion-display")).toBeVisible());
+    expect(screen.queryByTestId("xp-breakdown")).not.toBeInTheDocument();
+    expect(screen.getByTestId("next-evolution")).toBeVisible();
+  });
+
+  it("opens the focus tab from the companion shortcut without a second tap", async () => {
+    mocks.location.search = "?tab=focus";
+    renderCompanion();
+    expect(screen.getByRole("tab", { name: /focus/i })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(screen.getByTestId("focus-mode")).toBeVisible());
+  });
+
+  it("passes Resist requests to the retained focus panel and resets normal Focus requests", async () => {
+    mocks.location = { pathname: "/companion", search: "?tab=focus&mode=resist", key: "resist-1" };
+    const view = renderCompanion();
+    await waitFor(() => expect(screen.getByTestId("focus-mode")).toHaveAttribute("data-requested-mode", "resist"));
+    expect(screen.getByRole("tab", { name: /focus/i })).toHaveAttribute("aria-selected", "true");
+    mocks.location = { pathname: "/companion", search: "?tab=focus", key: "focus-2" };
+    view.rerender(<MainTabVisibilityProvider isTabActive><Companion /></MainTabVisibilityProvider>);
+    await waitFor(() => expect(screen.getByTestId("focus-mode")).toHaveAttribute("data-requested-mode", "focus"));
+    expect(screen.getByTestId("focus-mode")).toHaveAttribute("data-request-key", "focus-2");
+  });
+
+  it("honors overview navigation after an earlier focus visit", async () => {
+    mocks.location.search = "?tab=focus";
+    const view = renderCompanion();
+    await waitFor(() => expect(screen.getByTestId("focus-mode")).toBeVisible());
+    mocks.location = { pathname: "/companion", search: "?tab=overview", key: "next" };
+    view.rerender(<MainTabVisibilityProvider isTabActive><Companion /></MainTabVisibilityProvider>);
+    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("ignores invalid tab links", () => {
+    mocks.location.search = "?tab=invalid";
+    renderCompanion();
+    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true");
   });
 
   it("uses the companion cinematic wallpaper preset", () => {
@@ -410,7 +468,7 @@ describe("Companion tabs performance behavior", () => {
     expect(mocks.focusMountCount).toBe(1);
   });
 
-  it("prefetches resources on idle and on stories/collection trigger interactions", async () => {
+  it("prefetches stories without fetching retired postcards on collection interactions", async () => {
     const originalRequestIdle = (window as Window & { requestIdleCallback?: unknown }).requestIdleCallback;
     const originalCancelIdle = (window as Window & { cancelIdleCallback?: unknown }).cancelIdleCallback;
     (window as Window & { requestIdleCallback?: unknown }).requestIdleCallback = undefined;
@@ -420,28 +478,28 @@ describe("Companion tabs performance behavior", () => {
       expect(mocks.prefetchQuery).not.toHaveBeenCalled();
 
       await waitFor(() => {
-        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(2);
+        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(1);
       }, { timeout: 1500 });
 
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(mocks.prefetchQuery).toHaveBeenCalledTimes(2);
+      expect(mocks.prefetchQuery).toHaveBeenCalledTimes(1);
 
+      expect(mocks.prefetchQuery.mock.calls.some(([config]) => config.queryKey[0] === "companion-postcards")).toBe(false);
       const initialCalls = mocks.prefetchQuery.mock.calls.map(([config]) => config.queryKey);
       expect(initialCalls).toEqual(
         expect.arrayContaining([
           ["companion-stories-all", "companion-1"],
-          ["companion-postcards", "user-1"],
         ]),
       );
 
-      fireEvent.focus(screen.getByRole("tab", { name: /stories/i }));
+      fireEvent.focus(screen.getByRole("tab", { name: /storybook/i }));
       await waitFor(() => {
-        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(3);
+        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(2);
       }, { timeout: 1500 });
 
       fireEvent.pointerDown(screen.getByRole("tab", { name: /collection/i }));
       await waitFor(() => {
-        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(4);
+        expect(mocks.prefetchQuery).toHaveBeenCalledTimes(2);
       }, { timeout: 1500 });
     } finally {
       (window as Window & { requestIdleCallback?: unknown }).requestIdleCallback = originalRequestIdle;
@@ -465,6 +523,8 @@ describe("Companion tabs performance behavior", () => {
     );
 
     expect(screen.getByText("No Companion Found")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose my companion" }));
+    expect(mocks.navigate).toHaveBeenCalledWith("/onboarding?repair=companion");
   });
 
   it("renders loading skeleton while companion data is loading", () => {
@@ -495,7 +555,7 @@ describe("Companion tabs performance behavior", () => {
     expect(screen.getByTestId("companion-display")).toHaveAttribute("data-layout-mode", "desktop");
   });
 
-  it("forces stale stage 1 companion data back to stage 0 during the companion intro step", async () => {
+  it("preserves the saved hatchling during an old companion intro checkpoint", async () => {
     mocks.guidedStep = "companion_tab_intro";
     mocks.isPreHatchCompanionStep = true;
     mocks.companion = {
@@ -511,12 +571,12 @@ describe("Companion tabs performance behavior", () => {
     await waitFor(() => {
       expect(mocks.refetch).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-current-stage", "0");
-    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-next-evolution-xp", "10");
-    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-progress-percent", "100");
+    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-current-stage", "1");
+    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-next-evolution-xp", "200");
+    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-progress-percent", "60");
   });
 
-  it("keeps the evolve tutorial step pre-hatch until evolution actually starts", () => {
+  it("preserves the saved hatchling during an old evolve tutorial checkpoint", () => {
     mocks.guidedStep = "evolve_companion";
     mocks.isPreHatchCompanionStep = true;
     mocks.companion = {
@@ -529,8 +589,8 @@ describe("Companion tabs performance behavior", () => {
 
     renderCompanion();
 
-    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-current-stage", "0");
-    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-next-evolution-xp", "10");
+    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-current-stage", "1");
+    expect(screen.getByTestId("next-evolution")).toHaveAttribute("data-next-evolution-xp", "200");
   });
 
   it("does not fake a stage 0 overview once the tutorial reaches the post-evolution companion intro", () => {

@@ -40,7 +40,18 @@ describe("MentorResult", () => {
 
     expect(screen.getByTestId("mentor-result-root")).toHaveAttribute("data-appearance", "onboarding");
     expect(screen.queryByText("We've Found Your Guide")).not.toBeInTheDocument();
-    expect(screen.getByText(/guide found/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /continue with atlas/i })).toBeInTheDocument();
+    expect(screen.queryByText(/guide found|guide preview/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("guide-introduction")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /choose atlas/i })).toBeInTheDocument();
   });
+});
+
+it('preserves choosing and browsing actions on the shared introduction', () => {
+  const onConfirm = vi.fn(), onSeeAll = vi.fn();
+  const { rerender } = render(<MentorResult {...baseProps} appearance="onboarding" onConfirm={onConfirm} onSeeAll={onSeeAll} />);
+  screen.getByRole('button', { name: 'Choose Atlas' }).click();
+  screen.getByRole('button', { name: 'See All Guides' }).click();
+  expect(onConfirm).toHaveBeenCalledOnce(); expect(onSeeAll).toHaveBeenCalledOnce();
+  rerender(<MentorResult {...baseProps} appearance="onboarding" isConfirming />);
+  expect(screen.getByRole('button', { name: 'Selecting...' })).toBeDisabled();
 });

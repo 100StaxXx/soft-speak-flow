@@ -1,3 +1,4 @@
+import type { DraftMilestoneRule } from "@/features/campaign-plan/milestoneProgression";
 import { useState, useCallback, useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { StoryTypeSlug } from '@/types/narrativeTypes';
@@ -14,6 +15,12 @@ export interface JourneyPhase {
 }
 
 export interface JourneyMilestone {
+  timing?: { ritualId: string | null; occurrence: number | null };
+  helperRitualIds?: string[];
+  practiceInstruction?: string;
+  completionBasis?: "sessions" | "outcome";
+  rule?: DraftMilestoneRule;
+  completionTarget?: number | null;
   id: string;
   title: string;
   description: string;
@@ -45,6 +52,7 @@ export interface FeasibilityAssessment {
 }
 
 export interface JourneySchedule {
+  milestonesEdited?: boolean;
   feasibilityAssessment: FeasibilityAssessment;
   phases: JourneyPhase[];
   milestones: JourneyMilestone[];
@@ -109,16 +117,38 @@ const normalizeJourneyRitualResponse = (ritual: JourneyRitualResponse, index: nu
   };
 };
 
-export const normalizeJourneySchedule = (schedule: JourneySchedule): JourneySchedule => ({
+const MAX_CELEBRATION_MILESTONES = 7;
+
+export const normalizeJourneySchedule = (schedule: JourneySchedule): JourneySchedule => {
+  const phases = [...(schedule.phases ?? [])].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.phaseOrder - b.phaseOrder);
+  const phaseOrder = new Map(phases.map((phase, index) => [phase.phaseOrder, index + 1]));
+  const milestones = [...(schedule.milestones ?? [])];
+  if (!schedule.milestonesEdited) milestones.sort((a, b) => a.targetDate.localeCompare(b.targetDate));
+  const selected = milestones.map((m, index) => m.isPostcardMilestone ? index : -1).filter(index => index >= 0);
+  // Preserve every goal and its date, including the final celebration, when AI exceeds the limit.
+  const celebrations = new Set(selected.length > MAX_CELEBRATION_MILESTONES
+    ? [...selected.slice(0, MAX_CELEBRATION_MILESTONES - 1), selected[selected.length - 1]]
+    : selected);
+  return ({
   ...schedule,
+  phases: phases.map((phase, index) => ({ ...phase, phaseOrder: index + 1 })),
+  milestones: milestones.map((milestone, index) => ({ ...milestone, phaseOrder: phaseOrder.get(milestone.phaseOrder) ?? milestone.phaseOrder, isPostcardMilestone: celebrations.has(index) })),
   rituals: Array.isArray(schedule.rituals)
     ? schedule.rituals.map((ritual, index) =>
       normalizeJourneyRitualResponse(ritual as JourneyRitualResponse, index)
     )
     : [],
-});
+  });
+};
+
+// Only local drafts may contain approved edits. Model output supplies proposals.
+function normalizePlannerResponse(response: JourneySchedule) {
+  const { milestonesEdited: _edited, ...schedule } = response;
+  return normalizeJourneySchedule({ ...schedule, milestones: (schedule.milestones ?? []).map(({rule: _rule, ...milestone}) => milestone) });
+}
 
 interface GenerateScheduleParams {
+  starterPlan?: boolean;
   goal: string;
   deadline: string;
   clarificationAnswers?: Record<string, string | number | undefined>;
@@ -127,6 +157,7 @@ interface GenerateScheduleParams {
 }
 
 interface AdjustScheduleParams {
+  starterPlan?: boolean;
   goal: string;
   deadline: string;
   adjustmentRequest: string;
@@ -149,16 +180,17 @@ export function useJourneySchedule() {
     try {
       const { data, error: fnError } = await supabase.functions.invoke('generate-journey-schedule', {
         body: params,
+        signal: AbortSignal.timeout(55_000),
       });
 
       if (fnError) throw fnError;
       if (data?.error) throw new Error(data.error);
 
-      const generatedSchedule = normalizeJourneySchedule(data as JourneySchedule);
+      const generatedSchedule = normalizePlannerResponse(data as JourneySchedule);
       setSchedule(generatedSchedule);
       return generatedSchedule;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to build schedule';
+      const message = (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) ? err.message : 'Failed to build schedule';
       setError(message);
       console.error('Failed to generate schedule:', err);
       return null;
@@ -174,25 +206,40 @@ export function useJourneySchedule() {
     try {
       const { data, error: fnError } = await supabase.functions.invoke('generate-journey-schedule', {
         body: params,
+        signal: AbortSignal.timeout(55_000),
       });
 
       if (fnError) throw fnError;
       if (data?.error) throw new Error(data.error);
 
-      const adjustedSchedule = normalizeJourneySchedule(data as JourneySchedule);
+      const adjustedSchedule = normalizePlannerResponse(data as JourneySchedule);
+      if (schedule?.milestonesEdited) {
+        // The user approved these targets. A refinement may change the cadence.
+        // Reject recycled ritual IDs if the activity behind a protected link changed.
+        const protectedIds = new Set(schedule.milestones.flatMap(m => [...(m.rule?.ritualIds ?? (m.timing?.ritualId ? [m.timing.ritualId] : [])), ...(m.rule?.helperIds ?? m.helperRitualIds ?? [])]));
+        for (const id of protectedIds) {
+          const prior = schedule.rituals.find(r => r.id === id);
+          const next = adjustedSchedule.rituals.find(r => r.id === id);
+          if (prior && (!next || next.title !== prior.title)) {
+            throw new Error("This change would replace a ritual linked to your milestones. Edit the ritual or its milestone link directly.");
+          }
+        }
+        adjustedSchedule.milestones = schedule.milestones;
+        adjustedSchedule.milestonesEdited = true;
+      }
       setSchedule(adjustedSchedule);
       return adjustedSchedule;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to adjust schedule';
+      const message = (err instanceof Error || (typeof DOMException !== 'undefined' && err instanceof DOMException)) ? err.message : 'Failed to adjust schedule';
       setError(message);
       console.error('Failed to adjust schedule:', err);
       return null;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [schedule]);
 
-  const MAX_POSTCARDS = 7;
+  const MAX_POSTCARDS = MAX_CELEBRATION_MILESTONES;
 
   const postcardCount = useMemo(() => {
     return schedule?.milestones.filter(m => m.isPostcardMilestone).length ?? 0;
@@ -273,16 +320,29 @@ export function useJourneySchedule() {
     setIsLoading(false);
   }, []);
 
+  const setMilestones = useCallback((milestones: JourneyMilestone[]) => {
+    setSchedule(prev => {
+      if (!prev) return prev;
+      return { ...prev, milestonesEdited: true, milestones: milestones.map((m,index) => {
+        const phase = prev.phases.find(p => p.startDate <= m.targetDate && p.endDate >= m.targetDate);
+        return { ...m, phaseOrder: phase?.phaseOrder ?? m.phaseOrder, phaseName: phase?.name ?? m.phaseName,
+          milestonePercent: Math.round((index + 1) / milestones.length * 100) };
+      }) };
+    });
+  }, []);
   const updateMilestoneDate = useCallback((milestoneId: string, newDate: string) => {
     setSchedule(prev => {
       if (!prev) return prev;
+      const phase = prev.phases.find(p => p.startDate <= newDate && p.endDate >= newDate);
       return {
         ...prev,
-        milestones: prev.milestones.map(m => 
-          m.id === milestoneId 
-            ? { ...m, targetDate: newDate }
-            : m
-        ),
+        milestonesEdited: true,
+        milestones: prev.milestones.map(m => m.id !== milestoneId ? m : {
+          ...m,
+          targetDate: newDate,
+          phaseName: phase?.name ?? m.phaseName,
+          phaseOrder: phase?.phaseOrder ?? m.phaseOrder,
+        }),
       };
     });
   }, []);
@@ -306,6 +366,7 @@ export function useJourneySchedule() {
     setRituals,
     hydrateSchedule,
     updateMilestoneDate,
+    setMilestones,
     reset,
     postcardCount,
     maxPostcards: MAX_POSTCARDS,

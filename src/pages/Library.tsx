@@ -1,3 +1,4 @@
+import { COSMIQ_PEP_TALK_CACHE_VERSION } from "@/lib/pepTalkContent";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -93,7 +94,7 @@ export default function Library() {
 
   // Fetch pep talk favorites with details
   const { data: favoritePepTalks } = useQuery({
-    queryKey: ["favorite-pep-talks", favorites],
+    queryKey: ["favorite-pep-talks", COSMIQ_PEP_TALK_CACHE_VERSION, favorites],
     enabled: !!favorites && favorites.filter(f => f.content_type === "pep_talk").length > 0,
     queryFn: async () => {
       const pepTalkIds = favorites?.filter(f => f.content_type === "pep_talk").map(f => f.content_id) || [];
@@ -102,6 +103,8 @@ export default function Library() {
       const { data, error } = await supabase
         .from("pep_talks")
         .select("*")
+        .eq("product_mode", "cosmiq")
+        .eq("content_status", "active")
         .in("id", pepTalkIds);
 
       if (error) throw error;

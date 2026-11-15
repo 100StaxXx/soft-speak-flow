@@ -1,4 +1,5 @@
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT } from "@/utils/guidedTutorial";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -100,7 +101,7 @@ describe("useAccessStatus", () => {
     expect(result.current.error).toBe(true);
   });
 
-  it("does not trigger the pre-trial gate from bare tutorial completion", () => {
+  it("shows checkout for completed tutorials even without legacy closeout markers", () => {
     mocks.profile = createProfile({
       onboarding_data: {
         guided_tutorial: { completed: true },
@@ -109,8 +110,8 @@ describe("useAccessStatus", () => {
 
     const { result } = renderHook(() => useAccessStatus());
 
-    expect(result.current.hasAccess).toBe(true);
-    expect(result.current.gateReason).toBe("none");
+    expect(result.current.hasAccess).toBe(false);
+    expect(result.current.gateReason).toBe("pre_trial_signup");
   });
 
   it("does not sell a subscription when access verification failed", () => {
@@ -250,7 +251,7 @@ describe("useAccessStatus", () => {
     expect(result.current.gateReason).toBe("pre_trial_signup");
   });
 
-  it("does not trigger the pre-trial gate from bare local tutorial completion", () => {
+  it("shows checkout from local completion before the profile catches up", () => {
     mocks.profile = createProfile({
       onboarding_data: {
         guided_tutorial: { completed: false },
@@ -263,11 +264,11 @@ describe("useAccessStatus", () => {
 
     const { result } = renderHook(() => useAccessStatus());
 
-    expect(result.current.hasAccess).toBe(true);
-    expect(result.current.gateReason).toBe("none");
+    expect(result.current.hasAccess).toBe(false);
+    expect(result.current.gateReason).toBe("pre_trial_signup");
   });
 
-  it("does not trigger the pre-trial gate when the tutorial was dismissed instead of completed", () => {
+  it("shows checkout when the user skips the tutorial", () => {
     mocks.profile = createProfile({
       onboarding_data: {
         guided_tutorial: { completed: false, dismissed: true },
@@ -276,7 +277,45 @@ describe("useAccessStatus", () => {
 
     const { result } = renderHook(() => useAccessStatus());
 
+    expect(result.current.hasAccess).toBe(false);
+    expect(result.current.gateReason).toBe("pre_trial_signup");
+  });
+
+  it("limits free preview to an active tutorial without calling it an entitlement", () => {
+    mocks.profile = createProfile({ onboarding_completed: true, onboarding_data: {
+      walkthrough_completed: true,
+      guided_tutorial: { version: 2, eligible: true, completed: false },
+    } });
+    const { result } = renderHook(() => useAccessStatus());
     expect(result.current.hasAccess).toBe(true);
+    expect(result.current.hasEntitlement).toBe(false);
+    act(() => {
+      localStorage.setItem("guided_tutorial_progress_user-1", JSON.stringify({ dismissed: true }));
+      window.dispatchEvent(new Event(GUIDED_TUTORIAL_PROGRESS_CHANGED_EVENT));
+    });
+    expect(result.current.hasAccess).toBe(false);
+    expect(result.current.gateReason).toBe("pre_trial_signup");
+  });
+
+  it.each([null, { eligible: false }, { version: 1, eligible: true }])(
+    "does not grant indefinite access to an established account with inactive tutorial progress: %j", (guided_tutorial) => {
+      mocks.profile = createProfile({ onboarding_completed: true, onboarding_data: {
+        walkthrough_completed: true, guided_tutorial,
+      } });
+      const { result } = renderHook(() => useAccessStatus());
+      expect(result.current.hasAccess).toBe(false);
+      expect(result.current.hasEntitlement).toBe(false);
+    },
+  );
+  it("opens completed onboarding with a server manual entitlement", () => {
+    mocks.profile = createProfile({ onboarding_completed: true,
+      onboarding_data: { walkthrough_completed: true, guided_tutorial: { completed: true } } });
+    mocks.accessState = { has_access: true, access_source: "manual", subscribed: true, trial_ends_at: null };
+    const { result } = renderHook(() => useAccessStatus());
+    expect(result.current.hasAccess).toBe(true);
+    expect(result.current.hasEntitlement).toBe(true);
+    expect(result.current.accessSource).toBe("manual");
     expect(result.current.gateReason).toBe("none");
   });
+
 });

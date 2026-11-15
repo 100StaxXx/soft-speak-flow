@@ -16,7 +16,7 @@ export function GoalsActivity() {
   const { profile } = useProfile();
   const missionDate = getEffectiveMissionDate(profile?.timezone ?? undefined);
   const today = useMemo(() => new Date(`${missionDate}T12:00:00`), [missionDate]);
-  const { completedCount, totalCount } = useTasksQuery(today);
+  const { tasks, completedCount, totalCount } = useTasksQuery(today);
   const { currentStreak } = useStreakMultiplier();
   const { inboxTasks, isLoading, toggleInboxTask, deleteInboxTask } = useInboxTasks();
   const [expanded, setExpanded] = useAccountPreference(user?.id, "inbox-expanded", true, [true, false]);
@@ -27,11 +27,21 @@ export function GoalsActivity() {
         <span>{completedCount} of {totalCount} quests complete today</span>
         <span>{currentStreak} day streak</span>
       </section>
+      {!!tasks?.length && <section className="space-y-2" aria-label="Current quests">
+        <h3 className="font-semibold">Current quests</h3>
+        {tasks.slice(0, 6).map(task => <button key={task.id} className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-white/10 p-3 text-left text-sm" onClick={() => navigate(`/journeys?taskId=${encodeURIComponent(task.id)}`)}>
+          <span aria-label={task.completed ? "Complete" : "Open"}>{task.completed ? "✓" : "○"}</span><span className={task.completed ? "text-muted-foreground" : ""}>{task.task_text}</span>
+        </button>)}
+        <button className="text-sm text-primary" onClick={() => navigate("/journeys")}>View today and upcoming quests</button>
+      </section>}
       <QuestInboxSection
         tasks={inboxTasks}
         isLoading={isLoading}
         isExpanded={expanded}
         onExpandedChange={setExpanded}
+        onAddQuest={() => navigate("/journeys", {
+          state: { journeysCreateQuestRequest: { id: crypto.randomUUID(), destination: "inbox" } },
+        })}
         onToggleQuest={(taskId, completed) => toggleInboxTask({ taskId, completed })}
         onEditQuest={(task) => navigate(`/journeys?taskId=${encodeURIComponent(task.id)}`)}
         onDeleteQuest={(taskId) => { deleteInboxTask(taskId); }}

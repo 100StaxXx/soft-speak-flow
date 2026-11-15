@@ -1,0 +1,20 @@
+/* One slowly moving wallpaper layer, never the page content. No per-frame JS. */
+.cinematic-companion-drift {
+  position: absolute;
+  inset: 0;
+  animation: cinematic-companion-breathe 18s ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+.cinematic-companion-drift[data-active="true"] {
+  animation-play-state: running;
+}
+@keyframes cinematic-companion-breathe {
+  from { transform: translate3d(-0.3%, 0.2%, 0) scale(1.015); }
+  to { transform: translate3d(0.3%, -0.2%, 0) scale(1.04); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-companion-drift {
+    animation: none !important;
+    transform: none !important;
+  }
+}

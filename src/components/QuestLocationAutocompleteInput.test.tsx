@@ -61,6 +61,46 @@ describe("QuestLocationAutocompleteInput", () => {
     vi.restoreAllMocks();
   });
 
+  it("commits an Apple suggestion immediately and ignores late resolution after editing", async () => {
+    mocks.nativePlatform = true;
+    mocks.platform = "ios";
+    mocks.nativePlacesAutocomplete.isAvailable.mockResolvedValue({ available: true });
+    mocks.nativePlacesAutocomplete.fetchSuggestions.mockResolvedValue({ provider: "apple", suggestions: [
+      { placeId: "apple-1", primaryText: "Ferry Building", fullText: "Ferry Building, San Francisco, CA" },
+    ] });
+    let finishResolve!: (value: { location: string }) => void;
+    mocks.nativePlacesAutocomplete.resolveSuggestion.mockImplementation(() => new Promise(resolve => { finishResolve = resolve; }));
+    const onChange = vi.fn();
+    render(<QuestLocationAutocompleteInput value="" onChange={onChange} />);
+    const input = screen.getByRole("textbox", { name: "Location" });
+    fireEvent.change(input, { target: { value: "Ferry" } });
+    await screen.findByText("Results from Apple Maps");
+    fireEvent.click(screen.getByRole("button", { name: "Use Ferry Building, San Francisco, CA" }));
+    expect(onChange).toHaveBeenLastCalledWith("Ferry Building, San Francisco, CA");
+    fireEvent.change(input, { target: { value: "New address" } });
+    await act(async () => finishResolve({ location: "Old resolved address" }));
+    expect(onChange).toHaveBeenLastCalledWith("New address");
+  });
+
+  it("discards stale native search results and clears old choices while searching", async () => {
+    mocks.nativePlatform = true;
+    mocks.platform = "ios";
+    mocks.nativePlacesAutocomplete.isAvailable.mockResolvedValue({ available: true });
+    let finishOld!: (value: unknown) => void;
+    mocks.nativePlacesAutocomplete.fetchSuggestions.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValueOnce({ suggestions: [{ placeId: "new", primaryText: "New result", fullText: "New result" }] });
+    render(<QuestLocationAutocompleteInput value="" onChange={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Location" });
+    fireEvent.change(input, { target: { value: "Old" } });
+    await waitFor(() => expect(mocks.nativePlacesAutocomplete.fetchSuggestions).toHaveBeenCalledTimes(1));
+    fireEvent.change(input, { target: { value: "New" } });
+    await screen.findByText("New result");
+    await act(async () => finishOld({ suggestions: [{ placeId: "old", primaryText: "Old result", fullText: "Old result" }] }));
+    expect(screen.queryByText("Old result")).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "N" } });
+    expect(screen.queryByText("New result")).not.toBeInTheDocument();
+  });
+
   it("keeps manual location entry working without a Google Maps key", () => {
     const onChange = vi.fn();
 

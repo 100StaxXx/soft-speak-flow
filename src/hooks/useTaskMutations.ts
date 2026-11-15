@@ -1,3 +1,5 @@
+import {deleteQuestSeries as deleteQuestSeriesRemote} from '@/services/deleteQuestSeries';
+import { canonicalScheduleChange, projectQuest } from '@/utils/zonedQuest';
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -101,6 +103,10 @@ function detectCategory(taskText: string, providedCategory?: string): TaskCatego
 }
 
 export interface AddTaskParams {
+  showAddedToast?: boolean;
+  creationId?: string;
+  trackCompanionCreation?: boolean;
+  epicId?: string | null;
   taskText: string;
   difficulty: 'easy' | 'medium' | 'hard';
   source?: QuestCreationSource | string | null;
@@ -108,6 +114,7 @@ export interface AddTaskParams {
   isMainQuest?: boolean;
   scheduledTime?: string | null;
   estimatedDuration?: number | null;
+  keepTimeFixed?: boolean;
   recurrencePattern?: string | null;
   recurrenceDays?: number[] | null;
   recurrenceMonthDays?: number[] | null;
@@ -180,6 +187,8 @@ interface ToggleTaskVariables {
 
 type ToggleTaskRemoteState = {
   completed_at: string | null;
+  estimated_duration: number | null;
+  schedule_timezone: string | null;
   task_text: string;
   habit_source_id: string | null;
   task_date: string | null;
@@ -205,7 +214,7 @@ type ToggleTaskRemoteState = {
 };
 
 const TOGGLE_TASK_REMOTE_STATE_SELECT = `
-  completed_at, task_text, habit_source_id, task_date, difficulty, scheduled_time, category,
+  completed_at, task_text, habit_source_id, task_date, difficulty, scheduled_time, estimated_duration, schedule_timezone, category,
   is_main_quest, xp_reward, epic_id,
   epics(title, progress_percentage, target_days, status),
   contact_id, auto_log_interaction,
@@ -213,6 +222,8 @@ const TOGGLE_TASK_REMOTE_STATE_SELECT = `
 `;
 
 interface TaskUpdateInput {
+  schedule_timezone?: string | null;
+  flexibility?: "fixed" | "preferred" | "flexible";
   task_text?: string;
   task_date?: string | null;
   difficulty?: string;
@@ -234,6 +245,15 @@ interface TaskUpdateInput {
 }
 
 interface TaskUpdateVariables {
+  expectedOccurrence?: {
+    parentId: string | null;
+    date: string;
+    time: string;
+    title: string;
+    duration: number | null;
+    timezone: string | null;
+    end: string | null;
+  };
   taskId: string;
   updates: TaskUpdateInput;
 }
@@ -919,18 +939,29 @@ export const useTaskMutations = (taskDate: string) => {
     if (!user?.id) return;
 
     if (completed) {
-      const { error } = await supabase
-        .from("habit_completions")
-        .upsert({
-          user_id: user.id,
-          habit_id: habitId,
-          date,
-        }, { onConflict: "user_id,habit_id,date" });
-
-      if (error) {
+      try {
+        const { error } = await supabase
+          .from("habit_completions")
+          .upsert({
+            user_id: user.id,
+            habit_id: habitId,
+            date,
+          }, { onConflict: "user_id,habit_id,date" });
+        if (error) throw error;
+        const { error: rewardError } = await supabase.rpc("reconcile_planner_completion_xp", {
+          p_habit_id: habitId,
+          p_date: date,
+        });
+        if (rewardError) throw rewardError;
+        void queryClient.invalidateQueries({ queryKey: ["companion", user.id] });
+      } catch (error) {
         console.error("[Task Toggle] Failed to sync habit completion:", error);
-      } else {
-        console.log("[Task Toggle] Synced habit completion for habit:", habitId);
+        await queueAction({
+          actionKind: "HABIT_COMPLETION_SET",
+          entityType: "habit_completion",
+          entityId: habitId,
+          payload: { habitId, date, completed: true },
+        });
       }
 
       return;
@@ -1033,7 +1064,7 @@ export const useTaskMutations = (taskDate: string) => {
     mutationFn: async (params: AddTaskParams) => withTaskSyncLock(async () => {
       if (addInProgress.current) throw new Error('Please wait...');
       addInProgress.current = true;
-
+      try {
       const normalizedScheduling = normalizeTaskSchedulingState({
         task_date: params.taskDate !== undefined ? params.taskDate : taskDate,
         scheduled_time: params.scheduledTime || null,
@@ -1073,12 +1104,9 @@ export const useTaskMutations = (taskDate: string) => {
         .map((title) => title.trim())
         .filter((title) => title.length > 0);
 
-      const localExistingTasks = normalizedScheduling.task_date === null
-        ? []
-        : await getLocalTasksByDate<DailyTask>(user.id, normalizedScheduling.task_date);
-      const questPosition = (localExistingTasks?.length || 0) + 1;
-      const xpReward = getEffectiveQuestXP(params.difficulty, questPosition);
-      const localTaskId = normalizeUuidLikeId(createOfflinePlannerId("task"));
+      // Store the base reward. The server applies completion order and daily limits.
+      const xpReward = getEffectiveQuestXP(params.difficulty, 1);
+      const localTaskId = normalizeUuidLikeId(params.creationId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params.creationId) ? params.creationId : createOfflinePlannerId("task"));
 
       const localTaskRow: DailyTask = {
         id: localTaskId,
@@ -1097,6 +1125,9 @@ export const useTaskMutations = (taskDate: string) => {
         recurrence_month_days: (recurrenceWrite.fields.recurrence_month_days as number[] | null | undefined) ?? null,
         recurrence_custom_period: (recurrenceWrite.fields.recurrence_custom_period as "week" | "month" | null | undefined) ?? null,
         recurrence_end_date: (recurrenceWrite.fields.recurrence_end_date as string | null | undefined) ?? null,
+        schedule_timezone: params.keepTimeFixed ? Intl.DateTimeFormat().resolvedOptions().timeZone : null,
+        flexibility: params.keepTimeFixed ? "fixed" : "preferred",
+        must_calendar_block: params.keepTimeFixed === true,
         is_recurring: recurrenceWrite.hasRecurrence,
         reminder_enabled: reminderEnabled,
         reminder_minutes_before: reminderMinutesBefore,
@@ -1114,7 +1145,7 @@ export const useTaskMutations = (taskDate: string) => {
         context_id: null,
         source: resolveQuestSource(params.source, normalizedScheduling),
         habit_source_id: null,
-        epic_id: null,
+        epic_id: params.epicId || null,
         sort_order: 0,
         contact_id: params.contactId || null,
         auto_log_interaction: params.autoLogInteraction ?? true,
@@ -1139,14 +1170,19 @@ export const useTaskMutations = (taskDate: string) => {
       };
 
       const queuedCreatePayload = {
+        ...(params.trackCompanionCreation ? {companion_creation_operation:localTaskId} : {}),
         id: localTaskId,
         task_text: params.taskText,
+          epic_id: params.epicId || null,
         difficulty: params.difficulty,
         xp_reward: xpReward,
         task_date: normalizedScheduling.task_date,
         is_main_quest: params.isMainQuest ?? false,
         scheduled_time: normalizedScheduling.scheduled_time,
         estimated_duration: params.estimatedDuration || null,
+        schedule_timezone: params.keepTimeFixed ? Intl.DateTimeFormat().resolvedOptions().timeZone : null,
+        flexibility: params.keepTimeFixed ? "fixed" : "preferred",
+        must_calendar_block: params.keepTimeFixed === true,
         ...recurrenceWrite.fields,
         is_recurring: recurrenceWrite.hasRecurrence,
         reminder_enabled: reminderEnabled,
@@ -1232,15 +1268,20 @@ export const useTaskMutations = (taskDate: string) => {
         }
 
         const insertPayload = {
+          ...(params.trackCompanionCreation ? {companion_creation_operation:getRemoteTaskId(localTaskId)} : {}),
           id: getRemoteTaskId(localTaskId),
           user_id: user.id,
           task_text: params.taskText,
+          epic_id: params.epicId || null,
           difficulty: params.difficulty,
           xp_reward: xpReward,
           task_date: normalizedScheduling.task_date,
           is_main_quest: params.isMainQuest ?? false,
           scheduled_time: normalizedScheduling.scheduled_time,
           estimated_duration: params.estimatedDuration || null,
+          schedule_timezone: params.keepTimeFixed ? Intl.DateTimeFormat().resolvedOptions().timeZone : null,
+        flexibility: params.keepTimeFixed ? "fixed" : "preferred",
+          must_calendar_block: params.keepTimeFixed === true,
           ...recurrenceWrite.fields,
           is_recurring: recurrenceWrite.hasRecurrence,
           reminder_enabled: reminderEnabled,
@@ -1404,7 +1445,9 @@ export const useTaskMutations = (taskDate: string) => {
           existenceCheckMs,
         });
         throw error;
+      }
       } finally {
+        // Includes validation and local reads, not only the remote insert.
         addInProgress.current = false;
       }
     }),
@@ -1506,10 +1549,12 @@ export const useTaskMutations = (taskDate: string) => {
       // Refetch to sync with server
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
       queryClient.invalidateQueries({ queryKey: ['inbox-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['inbox-count'] });
     },
-    onSuccess: (data) => {
+    onSuccess: (data, params) => {
       const createdTask = data as TaskCreateMutationResult | undefined;
       emitTaskAddedEvent(createdTask);
 
@@ -1520,7 +1565,7 @@ export const useTaskMutations = (taskDate: string) => {
         toast(queuedToast);
         return;
       }
-      toast({ title: "Quest added!" });
+      if (params.showAddedToast !== false) toast({ title: "Quest added!" });
       const warningToast = getTaskCreateWarningToast(createdTask?.postCreateWarnings ?? []);
       if (warningToast) {
         toast(warningToast);
@@ -1614,6 +1659,8 @@ export const useTaskMutations = (taskDate: string) => {
         : xpReward;
       const taskDifficulty = existingTask?.difficulty || localTask?.difficulty || 'medium';
       const taskScheduledTime = existingTask?.scheduled_time || localTask?.scheduled_time || null;
+      const taskEstimatedDuration = existingTask?.estimated_duration ?? localTask?.estimated_duration ?? null;
+      const taskScheduleTimezone = existingTask?.schedule_timezone ?? localTask?.schedule_timezone ?? null;
       const taskCategory = existingTask?.category || localTask?.category || null;
       const contactId = existingTask?.contact_id ?? localTask?.contact_id ?? null;
       const autoLogInteraction = existingTask?.auto_log_interaction ?? localTask?.auto_log_interaction ?? true;
@@ -1651,6 +1698,13 @@ export const useTaskMutations = (taskDate: string) => {
         }
 
         await syncHabitCompletionState(resolvedHabitSourceId, resolvedTaskDate, true);
+        // The state write may have succeeded while the XP request was interrupted.
+        // Reconcile the saved completion rather than permanently losing its award.
+        const { error: rewardError } = await supabase.rpc("reconcile_planner_completion_xp", {
+          p_task_id: remoteTaskId,
+        });
+        if (rewardError) throw rewardError;
+        void queryClient.invalidateQueries({ queryKey: ["companion", user.id] });
 
         return {
           taskId,
@@ -1698,7 +1752,7 @@ export const useTaskMutations = (taskDate: string) => {
 
         // Deduct the XP that was awarded
         if (normalizedTaskXP > 0) {
-          await awardCustomXP(-normalizedTaskXP, 'task_undo', 'Quest undone', { task_id: taskId });
+          await awardCustomXP(-normalizedTaskXP, 'task_undo', 'Quest undone', { task_id: remoteTaskId });
         }
 
         // If this was a habit-sourced task, remove the habit completion
@@ -1763,7 +1817,7 @@ export const useTaskMutations = (taskDate: string) => {
         });
       }
 
-      const awardResult = await awardCustomXP(totalXP, 'task_complete', toastReason, { task_id: taskId });
+      const awardResult = await awardCustomXP(totalXP, 'task_complete', toastReason, { task_id: remoteTaskId });
       const awardedXP = awardResult?.xpAwarded ?? 0;
 
       // If this is a habit-sourced task, sync with habit_completions
@@ -1782,6 +1836,8 @@ export const useTaskMutations = (taskDate: string) => {
         taskDate: taskDateValue,
         taskDifficulty,
         taskScheduledTime,
+        taskEstimatedDuration,
+        taskScheduleTimezone,
         taskCategory,
         epicId,
         epicTitle,
@@ -1805,6 +1861,8 @@ export const useTaskMutations = (taskDate: string) => {
         taskDate,
         taskDifficulty,
         taskScheduledTime,
+        taskEstimatedDuration,
+        taskScheduleTimezone,
         taskCategory,
         epicId,
         epicTitle,
@@ -1815,7 +1873,15 @@ export const useTaskMutations = (taskDate: string) => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
 
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
+      if (epicId && !habitSourceId) {
+        void queryClient.invalidateQueries({queryKey: ['milestones',epicId]});
+        queryClient.invalidateQueries({ queryKey: ['epics'] });
+      }
       if (habitSourceId) {
+        queryClient.invalidateQueries({ queryKey: ['milestones'] });
+        queryClient.invalidateQueries({ queryKey: ['ritual-history'] });
         queryClient.invalidateQueries({ queryKey: ['habit-completions'] });
         queryClient.invalidateQueries({ queryKey: ['habits'] });
         queryClient.invalidateQueries({ queryKey: ['habit-surfacing'] });
@@ -1838,6 +1904,7 @@ export const useTaskMutations = (taskDate: string) => {
       }
 
       // Handle undo success
+      queryClient.invalidateQueries({ queryKey: ['companion-daily-celebration'] });
       if (isUndo) {
         if (typeof taskId === "string") {
           tasksAwaitingRedoFeedbackSuppression.current.add(taskId);
@@ -1853,14 +1920,16 @@ export const useTaskMutations = (taskDate: string) => {
         if (xpAwarded > 0) {
           showXPToast(xpAwarded, toastReason || 'Quest Complete!');
         }
-        const now = new Date();
-        const wasOnTime = isTaskCompletionOnTime(taskScheduledTime, now);
+        const now = completedAt ? new Date(completedAt) : new Date();
+        const wasOnTime = isTaskCompletionOnTime(taskScheduledTime, now, {taskDate, estimatedDuration:taskEstimatedDuration, scheduleTimezone:taskScheduleTimezone});
         const disciplineAward = getTaskCompletionDisciplineAward({
           taskId,
           taskDate: taskDate || format(now, "yyyy-MM-dd"),
           habitSourceId: habitSourceId ?? null,
           scheduledTime: taskScheduledTime ?? null,
           completedAt: now,
+          estimatedDuration: taskEstimatedDuration,
+          scheduleTimezone: taskScheduleTimezone,
         });
 
         if (companion?.id && disciplineAward) {
@@ -2137,6 +2206,9 @@ export const useTaskMutations = (taskDate: string) => {
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
+      queryClient.invalidateQueries({ queryKey: ['epics'] });
       if ((result as { queued?: boolean } | undefined)?.queued) {
         toast({
           title: "Quest deletion queued",
@@ -2160,6 +2232,19 @@ export const useTaskMutations = (taskDate: string) => {
       reportApiFailure(error, { source: "task_delete_onError_nonqueueable" });
       toast({ title: "Failed to delete quest", description: error.message, variant: "destructive" });
     },
+  });
+
+  const deleteSeries = useMutation({
+    mutationFn: async (taskId:string) => withTaskSyncLock(async()=>{
+      if(shouldQueueWrites)throw new Error("Connect and let your changes sync before deleting an entire series.");
+      const ids=await deleteQuestSeriesRemote(getRemoteTaskId(taskId));
+      // Clear every affected local day only after the server commits the deletion.
+      for(const id of ids){const subtasks=await getLocalSubtasksForAnyTaskId<{id:string}>(id);if(subtasks.length)await removePlannerRecords("subtasks",subtasks.map(s=>s.id));}
+      await removePlannerRecords("daily_tasks",ids);
+      await forgetDeletedPlannerEntities({userId:getRequiredUserId(),source:"task_delete",entities:ids.map(id=>({entityType:"task" as const,entityId:id}))});
+      return ids;
+    }),
+    onSuccess:()=>{for(const key of ['daily-tasks','calendar-tasks','manual-campaign-tasks','campaign-milestone-activity','epics','quest-planner-snapshot'])void queryClient.invalidateQueries({queryKey:[key]});},
   });
 
   // Restore a deleted task (for undo functionality)
@@ -2296,6 +2381,9 @@ export const useTaskMutations = (taskDate: string) => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
+      queryClient.invalidateQueries({ queryKey: ['epics'] });
     },
     onError: (error: Error) => {
       toast({ title: "Failed to restore quest", description: error.message, variant: "destructive" });
@@ -2374,10 +2462,42 @@ export const useTaskMutations = (taskDate: string) => {
   });
 
   const updateTask = useMutation({
-    mutationFn: async ({ taskId, updates }: TaskUpdateVariables) => withTaskSyncLock(async () => {
+    mutationFn: async ({ taskId, updates, expectedOccurrence }: TaskUpdateVariables) => withTaskSyncLock(async () => {
       if (!user?.id) throw new Error('User not authenticated');
       const remoteTaskId = getRemoteTaskId(taskId);
       const localTask = await getLocalTaskRecord(taskId);
+      if (expectedOccurrence) {
+        if (shouldQueueWrites) throw new Error('Reconnect so I can check this occurrence again.');
+        if (!updates.scheduled_time || Object.keys(updates).length !== 1 || remoteTaskId === expectedOccurrence.parentId)
+          throw new Error('Choose an individual occurrence to move.');
+        // Compare and update the dated child in one write. Never replay this as an unscoped offline update.
+        const expected = expectedOccurrence;
+        let query = supabase.from('daily_tasks')
+          .update({ scheduled_time: updates.scheduled_time, ...(expected.parentId ? {recurrence_override: true} : {}) })
+          .eq('id', remoteTaskId)
+          .eq('user_id', user.id)
+          .is('excluded_from_planner_at', null)
+          .is('session_outcome', null)
+          .eq('is_recurring', false)
+          .is('habit_source_id', null)
+          .eq('completed', false)
+          .eq('task_date', expected.date)
+          .eq('scheduled_time', expected.time)
+          .eq('task_text', expected.title);
+        query = expected.parentId === null ? query.is('parent_template_id', null) : query.eq('parent_template_id', expected.parentId);
+        query = expected.duration === null ? query.is('estimated_duration', null) : query.eq('estimated_duration', expected.duration);
+        query = expected.timezone === null ? query.is('schedule_timezone', null) : query.eq('schedule_timezone', expected.timezone);
+        query = expected.end === null ? query.is('schedule_end_time', null) : query.eq('schedule_end_time', expected.end);
+        const { data, error } = await query.select('id,scheduled_time,schedule_end_time,recurrence_override').maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('This occurrence changed before the move. Ask me to check it again.');
+        if (localTask) await persistLocalTaskRow({ ...localTask, ...data });
+        return {
+          normalizedToInbox: false, strippedScheduledTime: false, movedFromInboxToScheduled: false,
+          attachmentsSkippedDueToSchema: false, queued: false,
+        };
+      }
+      updates = canonicalScheduleChange(localTask, updates);
       let normalizedToInbox = false;
       let strippedScheduledTime = false;
       let movedFromInboxToScheduled = false;
@@ -2394,6 +2514,8 @@ export const useTaskMutations = (taskDate: string) => {
 
       // Build update object with only provided fields
       const updateData: Record<string, unknown> = {};
+      if (updates.schedule_timezone !== undefined) updateData.schedule_timezone = updates.schedule_timezone;
+      if (updates.flexibility !== undefined) {updateData.flexibility=updates.flexibility; updateData.must_calendar_block=updates.flexibility === "fixed";}
       
       if (updates.task_text !== undefined) {
         updateData.task_text = updates.task_text;
@@ -2626,6 +2748,8 @@ export const useTaskMutations = (taskDate: string) => {
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
 
       if (data?.queued) {
         toast({
@@ -2668,7 +2792,7 @@ export const useTaskMutations = (taskDate: string) => {
       }
     },
     onError: (error: Error, variables: TaskUpdateVariables) => {
-      if (isQueueableWriteError(error)) {
+      if (!variables.expectedOccurrence && isQueueableWriteError(error)) {
         reportApiFailure(error, { source: "task_update_onError" });
         void queueTaskAction("UPDATE_TASK", buildQueuedTaskUpdatePayload(variables.taskId, variables.updates));
 
@@ -2790,6 +2914,8 @@ export const useTaskMutations = (taskDate: string) => {
       // Sync with server after mutation settles
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
     },
   });
 
@@ -2813,9 +2939,9 @@ export const useTaskMutations = (taskDate: string) => {
 
       const newTime = sectionTimeMap[targetSection];
       const existingScheduling = await fetchTaskSchedulingState(taskId);
-      const normalizedScheduling = normalizeTaskSchedulingUpdate(existingScheduling, {
+      const normalizedScheduling = normalizeTaskSchedulingUpdate(existingScheduling, canonicalScheduleChange(localTask, {
         scheduled_time: newTime,
-      });
+      }));
 
       const updateData: Record<string, unknown> = {
         task_date: normalizedScheduling.task_date,
@@ -2860,6 +2986,8 @@ export const useTaskMutations = (taskDate: string) => {
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
       if (data?.queued) {
         toast({
           title: "Quest move queued",
@@ -2888,9 +3016,9 @@ export const useTaskMutations = (taskDate: string) => {
       const remoteTaskId = getRemoteTaskId(taskId);
       const localTask = await getLocalTaskRecord(taskId);
       const existingScheduling = await fetchTaskSchedulingState(taskId);
-      const normalizedScheduling = normalizeTaskSchedulingUpdate(existingScheduling, {
-        task_date: targetDate,
-      });
+      const normalizedScheduling = normalizeTaskSchedulingUpdate(existingScheduling, canonicalScheduleChange(localTask, {
+        task_date: targetDate, scheduled_time: localTask ? projectQuest(localTask).scheduled_time : existingScheduling.scheduled_time,
+      }));
 
       const updateData: Record<string, unknown> = {
         task_date: normalizedScheduling.task_date,
@@ -2985,13 +3113,17 @@ export const useTaskMutations = (taskDate: string) => {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['daily-tasks'] });
       queryClient.invalidateQueries({ queryKey: ['calendar-tasks'] });
+      queryClient.invalidateQueries({ queryKey: ['manual-campaign-tasks'] });
+      void queryClient.invalidateQueries({queryKey: ['campaign-milestone-activity']});
     },
   });
 
   return {
     addTask: addTask.mutateAsync,
     toggleTask: toggleTask.mutate,
+    toggleTaskAsync: toggleTask.mutateAsync,
     deleteTask: deleteTask.mutateAsync,
+    deleteQuestSeries: deleteSeries.mutateAsync,
     restoreTask: restoreTask.mutateAsync,
     setMainQuest: setMainQuest.mutate,
     updateTask: updateTask.mutateAsync,
@@ -3001,7 +3133,7 @@ export const useTaskMutations = (taskDate: string) => {
     moveTaskToDateAsync: moveTaskToDate.mutateAsync,
     isAdding: addTask.isPending,
     isToggling: toggleTask.isPending,
-    isDeleting: deleteTask.isPending,
+    isDeleting: deleteTask.isPending || deleteSeries.isPending,
     isRestoring: restoreTask.isPending,
     isUpdating: updateTask.isPending,
     isReordering: reorderTasks.isPending,

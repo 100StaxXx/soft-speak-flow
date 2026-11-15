@@ -8,10 +8,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, outerShellCardClassName } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Check, Sparkles, Image, Frame, Wand2, Gem, Lock } from "lucide-react";
+import { Check, Sparkles, Image, Frame, Wand2, Gem } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEpicRewards } from "@/hooks/useEpicRewards";
-import type { UserEpicReward, RewardType, RewardRarity } from "@/types/epicRewards";
+import type { UserEpicReward, RewardType } from "@/types/epicRewards";
+import { Button } from "@/components/ui/button";
 import { RARITY_CONFIG } from "@/types/epicRewards";
 import type { CompanionLayoutMode } from "@/hooks/useCompanionLayoutMode";
 
@@ -48,7 +49,7 @@ const rewardPreviewLocalUrls = Object.fromEntries(
 ) as Record<string, string>;
 
 export const RewardInventory = memo(({ className, layoutMode = "mobile" }: RewardInventoryProps) => {
-  const { allRewards, userRewards, equipReward, isEquipping, isLoading } = useEpicRewards();
+  const { userRewards, equipReward, isEquipping, isLoading, isError, retry } = useEpicRewards();
   const [activeTab, setActiveTab] = useState<RewardType>('background');
   const isDesktop = layoutMode === "desktop";
 
@@ -62,14 +63,11 @@ export const RewardInventory = memo(({ className, layoutMode = "mobile" }: Rewar
     return acc;
   }, {} as Record<RewardType, UserEpicReward[]>);
 
-  // Get all possible rewards for showing locked items
-  const allRewardsByType = allRewards.reduce((acc, reward) => {
-    if (!acc[reward.reward_type]) acc[reward.reward_type] = [];
-    acc[reward.reward_type].push(reward);
-    return acc;
-  }, {} as Record<RewardType, typeof allRewards>);
+  const populatedTypes = (Object.keys(REWARD_TYPE_LABELS) as RewardType[]).filter(type => groupedRewards[type]?.length);
+  const selectedTab = populatedTypes.includes(activeTab) ? activeTab : populatedTypes[0];
 
   const handleToggleEquip = (userReward: UserEpicReward) => {
+    if (isEquipping || userReward.epic_rewards?.reward_type === 'artifact') return;
     equipReward({ 
       rewardId: userReward.reward_id, 
       equip: !userReward.is_equipped 
@@ -86,27 +84,37 @@ export const RewardInventory = memo(({ className, layoutMode = "mobile" }: Rewar
     );
   }
 
+  if (isError) return <Card className={cn("p-6", outerShellCardClassName, className)} role="alert">
+    <p>We couldn't load your keepsakes. Your collection is still saved.</p>
+    <Button variant="outline" onClick={() => void retry()}>Try again</Button>
+  </Card>;
+
   return (
     <Card className={cn("overflow-hidden", outerShellCardClassName, className)}>
-      <div className="p-4 border-b border-border/50">
+      <div className="p-5 border-b border-white/10 bg-gradient-to-br from-primary/10 via-transparent to-amber-200/5">
         <div className="flex items-center gap-2">
           <Sparkles className="w-5 h-5 text-primary" />
-          <h3 className="font-bold text-lg">Reward Collection</h3>
+          <h3 className="font-semibold text-lg">Keepsakes</h3>
         </div>
         <p className="text-sm text-muted-foreground mt-1">
-          {userRewards.length} / {allRewards.length} rewards collected
+          {userRewards.length > 0 ? `${userRewards.length} collected along the way` : 'Little reminders of how far you have come.'}
         </p>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as RewardType)}>
+      {populatedTypes.length === 0 ? <div className="p-8 text-center text-sm text-muted-foreground">
+        <Gem aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-amber-200/60" />
+        <p>Keepsakes are occasional surprises, not another checklist.</p>
+        <p className="mt-2">Your collection will grow as you go.</p>
+      </div> : <Tabs value={selectedTab} onValueChange={(v) => setActiveTab(v as RewardType)}>
         <TabsList className="w-full justify-start rounded-none border-b border-border/50 bg-transparent p-0">
-          {(Object.keys(REWARD_TYPE_LABELS) as RewardType[]).map((type) => {
+          {populatedTypes.map((type) => {
             const Icon = REWARD_TYPE_ICONS[type];
             const count = groupedRewards[type]?.length || 0;
             return (
               <TabsTrigger
                 key={type}
                 value={type}
+                aria-label={REWARD_TYPE_LABELS[type]}
                 className="flex-1 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent py-3"
               >
                 <Icon className="w-4 h-4 mr-1.5" />
@@ -121,7 +129,7 @@ export const RewardInventory = memo(({ className, layoutMode = "mobile" }: Rewar
           })}
         </TabsList>
 
-        {(Object.keys(REWARD_TYPE_LABELS) as RewardType[]).map((type) => (
+        {populatedTypes.map((type) => (
           <TabsContent key={type} value={type} className="p-4 mt-0">
             <div className={cn("grid gap-3", isDesktop ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-2 sm:grid-cols-3")}>
               <AnimatePresence mode="popLayout">
@@ -136,23 +144,12 @@ export const RewardInventory = memo(({ className, layoutMode = "mobile" }: Rewar
                   />
                 ))}
                 
-                {/* Locked rewards (silhouettes) */}
-                {allRewardsByType[type]
-                  ?.filter(reward => !userRewards.some(ur => ur.reward_id === reward.id))
-                  .map((reward) => (
-                    <LockedRewardCard key={reward.id} reward={reward} />
-                  ))}
               </AnimatePresence>
             </div>
 
-            {!groupedRewards[type]?.length && !allRewardsByType[type]?.length && (
-              <div className="text-center py-8 text-muted-foreground">
-                <p>No {REWARD_TYPE_LABELS[type].toLowerCase()} available yet</p>
-              </div>
-            )}
           </TabsContent>
         ))}
-      </Tabs>
+      </Tabs>}
     </Card>
   );
 });
@@ -167,12 +164,14 @@ interface RewardCardProps {
 }
 
 const RewardCard = ({ userReward, isEquipped, onToggleEquip, isEquipping }: RewardCardProps) => {
+  const [previewFailed, setPreviewFailed] = useState(false);
   const reward = userReward.epic_rewards;
   if (!reward) return null;
 
   const rarityConfig = RARITY_CONFIG[reward.rarity];
   // Local bundled preview is fastest (no network). Remote URL remains fallback.
   const previewUrl = rewardPreviewLocalUrls[reward.id] || reward.image_url || null;
+  const canEquip = reward.reward_type !== 'artifact';
 
   return (
     <motion.div
@@ -181,15 +180,13 @@ const RewardCard = ({ userReward, isEquipped, onToggleEquip, isEquipping }: Rewa
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.9 }}
     >
-      <Card 
+      <Card
         className={cn(
-          "relative p-3 cursor-pointer transition-all hover:scale-105",
-          "border-2",
+          "relative rounded-2xl p-3 transition-colors border",
           isEquipped 
-            ? "border-primary bg-primary/10" 
-            : "border-border/50 hover:border-primary/50"
+            ? "border-amber-200/40 bg-amber-200/5"
+            : "border-white/10 bg-black/10"
         )}
-        onClick={onToggleEquip}
       >
         {/* Equipped indicator */}
         {isEquipped && (
@@ -205,17 +202,15 @@ const RewardCard = ({ userReward, isEquipped, onToggleEquip, isEquipping }: Rewa
             "bg-gradient-to-br",
             rarityConfig.bgClass
           )}
-          style={{
-            boxShadow: isEquipped ? `0 0 20px ${rarityConfig.color}40` : undefined,
-          }}
         >
-          {previewUrl ? (
+          {previewUrl && !previewFailed ? (
             <img
               src={previewUrl}
               alt={reward.name}
               className="h-full w-full rounded-lg object-cover"
               loading="lazy"
               decoding="async"
+              onError={() => setPreviewFailed(true)}
             />
           ) : reward.reward_type === 'artifact' && reward.css_effect?.icon ? (
             <span className="text-4xl">{reward.css_effect.icon}</span>
@@ -236,43 +231,22 @@ const RewardCard = ({ userReward, isEquipped, onToggleEquip, isEquipping }: Rewa
           {rarityConfig.label}
         </p>
 
+        {canEquip ? <Button
+          type="button"
+          variant="outline"
+          className="mt-3 w-full rounded-xl"
+          aria-label={`${isEquipped ? 'Unequip' : 'Equip'} ${reward.name}`}
+          aria-pressed={isEquipped}
+          disabled={isEquipping}
+          onClick={onToggleEquip}
+        >{isEquipped ? 'Unequip' : 'Equip'}</Button> :
+          <p className="mt-3 text-xs text-muted-foreground">Collectible keepsake</p>}
+
         {isEquipping && (
           <div className="absolute inset-0 bg-background/50 flex items-center justify-center rounded-lg">
             <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-primary" />
           </div>
         )}
-      </Card>
-    </motion.div>
-  );
-};
-
-interface LockedRewardCardProps {
-  reward: { id: string; name: string; rarity: RewardRarity; reward_type: RewardType };
-}
-
-const LockedRewardCard = ({ reward: _reward }: LockedRewardCardProps) => {
-  return (
-    <motion.div
-      layout
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-    >
-      <Card className="relative p-3 border-2 border-dashed border-border/30 bg-muted/20">
-        {/* Locked indicator */}
-        <div className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-muted flex items-center justify-center">
-          <Lock className="w-3 h-3 text-muted-foreground" />
-        </div>
-
-        {/* Silhouette preview */}
-        <div className="aspect-square rounded-lg mb-2 flex items-center justify-center bg-muted/50">
-          <Sparkles className="w-8 h-8 text-muted-foreground/30" />
-        </div>
-
-        {/* Reward info */}
-        <p className="font-medium text-sm truncate text-muted-foreground">???</p>
-        <p className="text-xs text-muted-foreground/50">
-          Complete campaigns to unlock
-        </p>
       </Card>
     </motion.div>
   );

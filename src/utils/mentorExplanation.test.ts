@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateMentorExplanation } from "./mentorExplanation";
+import { generateMentorExplanation, getMentorExplanationAnswers } from "./mentorExplanation";
 
 const mentor = {
   id: "mentor-1",
@@ -34,8 +34,29 @@ describe("generateMentorExplanation", () => {
     expect(result.paragraph).toContain("prefer straightforward guidance");
   });
 
+  it("handles catalog descriptions containing complete sentences", () => {
+    const result = generateMentorExplanation({
+      ...mentor,
+      tone_description: "Precise, controlled, and execution-focused. Turns chaos into structure without drama.",
+      target_user: "Users who want tighter systems.",
+    }, { focus_area: "discipline", guidance_tone: "supportive" });
+    expect(result.paragraph).toContain("The Sage is precise, controlled, and execution-focused. A good fit for users who want tighter systems.");
+    expect(result.paragraph).not.toContain("..");
+    expect(result.paragraph).not.toContain(". and");
+  });
+
   it("falls back when growth/guidance tags are missing", () => {
     const result = generateMentorExplanation(mentor, {});
     expect(result.paragraph).toContain("The Sage is direct and calm and is best for users who need structure.");
   });
+});
+
+it('explains every chosen focus instead of only the first tag', () => {
+  const answers = getMentorExplanationAnswers([
+    {questionId:'focus_area',optionId:'clarity_mindset',optionIds:['clarity_mindset','discipline_performance'],tags:['calm','discipline','momentum']},
+    {questionId:'guidance_tone',tags:['supportive']},
+  ]);
+  const result = generateMentorExplanation(mentor, answers);
+  expect(result.paragraph).toContain('clarity and mindset');
+  expect(result.paragraph).toContain('discipline and performance');
 });

@@ -1,3 +1,4 @@
+import { safeLocalStorage } from "@/utils/storage";
 import {
   COMPANION_PLANNER_SURFACE_ACTIONS,
   type CompanionPlannerSurfaceAction,
@@ -20,43 +21,15 @@ export interface JourneysCompanionLauncherTemplate {
   starterIntent: CompanionPlannerStarterIntent;
 }
 
-const FREE_TALK_GREETINGS = [
-  "What's good, friend?",
-  "What's good, buddy?",
-  "What's good, guy?",
-  "What's good, dude?",
-  "What's good, amigo?",
-  "What's good, boss?",
-  "What's good, fam?",
-  "What's good, chief?",
-  "What's good, captain?",
-  "What's good, partner?",
-  "What's good, legend?",
-  "What's good, mon ami?",
-  "What's good, pal?",
-  "What's good, champ?",
-  "What's good, homie?",
-  "What's good today?",
-] as const;
+export const FREE_TALK_GREETINGS = [
+  "Hello!", "Hi!", "Hey!", "Hola!", "What’s up?", "Hi there!",
+  "Hey there!", "Howdy!", "Ahoy!", "Hey, friend!", "Hello there!", "Hiya!",
+  "Good to see you!", "How’s it going?", "Hey, pal!", "Greetings!",
+  "What’s new?", "Hello, friend!", "How goes it?", "Hey, hey!",
+  "Bonjour!", "Ciao!", "Aloha!", "Halló!",
+];
 
-const getPlannerDayKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hour = String(date.getHours()).padStart(2, "0");
-  return `${year}-${month}-${day}:${hour}`;
-};
-
-const getStableIndex = (seed: string, length: number) => {
-  let hash = 0;
-
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash << 5) - hash + seed.charCodeAt(index);
-    hash |= 0;
-  }
-
-  return Math.abs(hash) % length;
-};
+const recentByUser = new Map<string, string[]>();
 
 const JOURNEYS_LAUNCHER_ACTION_IDS = [
   "plan-day",
@@ -82,24 +55,32 @@ const isJourneysCompanionLauncherAction = (
   JOURNEYS_LAUNCHER_ACTION_ID_SET.has(action.id);
 
 export const getJourneysCompanionLauncherGreeting = ({
-  date = new Date(),
   userId = null,
-}: {
-  date?: Date;
-  userId?: string | null;
-} = {}) => {
-  const seed = `${getPlannerDayKey(date)}:${userId ?? "anonymous"}:journeys-launcher-greeting`;
-  return FREE_TALK_GREETINGS[getStableIndex(seed, FREE_TALK_GREETINGS.length)] ?? FREE_TALK_GREETINGS[0];
+}: { userId?: string | null } = {}) => {
+  const key = `agenda-talk-greetings:${userId ?? "anonymous"}`;
+  let recent = recentByUser.get(key) ?? [];
+  if (!recentByUser.has(key)) {
+    try {
+      const saved: unknown = JSON.parse(safeLocalStorage.getItem(key) ?? "[]");
+      if (Array.isArray(saved)) recent = saved.filter(text => FREE_TALK_GREETINGS.includes(text));
+    } catch { /* Start a fresh round if the stored greetings cannot be read. */ }
+  }
+  let choices = FREE_TALK_GREETINGS.filter(text => !recent.includes(text));
+  if (!choices.length) {
+    choices = FREE_TALK_GREETINGS.filter(text => text !== recent.at(-1));
+    recent = [];
+  }
+  const greeting = choices[Math.floor(Math.random() * choices.length)];
+  const updated = [...recent, greeting];
+  recentByUser.set(key, updated);
+  safeLocalStorage.setItem(key, JSON.stringify(updated));
+  return greeting;
 };
 
-export const getJourneysCompanionLauncherTemplates = ({
-  date = new Date(),
-  userId = null,
-}: {
-  date?: Date;
-  userId?: string | null;
-} = {}): JourneysCompanionLauncherTemplate[] => {
-  const greeting = getJourneysCompanionLauncherGreeting({ date, userId });
+export const getJourneysCompanionLauncherTemplates = (
+  { userId }: { userId?: string | null; date?: Date } = {},
+): JourneysCompanionLauncherTemplate[] => {
+  const greeting = getJourneysCompanionLauncherGreeting({ userId });
   const launcherActions = COMPANION_PLANNER_SURFACE_ACTIONS.filter(
     isJourneysCompanionLauncherAction,
   );

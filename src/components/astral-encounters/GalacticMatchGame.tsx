@@ -1,8 +1,14 @@
+import { BoardCompleteCelebration } from './BoardCompleteCelebration';
+import { defeatedResult } from './gameLifecycle';
+import { gradeRound, roundTarget } from './roundScoring';
+import { useRoundTimer } from './useRoundTimer';
+import { useGameDefeat, useGameState, withGameSession, useGameSession } from "./GameSession";
 import { useState, useEffect, useCallback, useMemo, memo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MiniGameResult } from '@/types/astralEncounters';
 import { triggerHaptic } from './gameUtils';
 import { playHabitComplete, playMissionComplete } from '@/utils/soundEffects';
+import { CountdownOverlay } from './GameHUD';
 import { Heart } from 'lucide-react';
 import { useMountedRef, useSingleCompletion, useTimerRegistry } from './gameLifecycle';
 import { useMaxAspectRect } from './useMaxAspectRect';
@@ -46,31 +52,24 @@ const MAX_LIVES_BY_DIFFICULTY: Record<ArcadeDifficulty, number> = {
   master: 1,
 };
 
-const SESSION_LEVEL_TARGET: Record<ArcadeDifficulty, number> = {
-  beginner: 2,
-  easy: 2,
-  medium: 3,
-  hard: 3,
-  master: 4,
-};
 
 // Cosmic symbols with colors
 const COSMIC_SYMBOLS = [
-  { emoji: '⭐', name: 'Star', color: 'hsl(45, 93%, 58%)' },
-  { emoji: '🌙', name: 'Moon', color: 'hsl(210, 20%, 75%)' },
-  { emoji: '☀️', name: 'Sun', color: 'hsl(35, 100%, 55%)' },
-  { emoji: '🪐', name: 'Planet', color: 'hsl(271, 60%, 55%)' },
-  { emoji: '🌊', name: 'Nebula', color: 'hsl(190, 90%, 55%)' },
-  { emoji: '💫', name: 'Comet', color: 'hsl(330, 80%, 65%)' },
-  { emoji: '🔮', name: 'Crystal', color: 'hsl(270, 70%, 60%)' },
-  { emoji: '⚡', name: 'Energy', color: 'hsl(50, 100%, 50%)' },
-  { emoji: '🌟', name: 'Supernova', color: 'hsl(40, 100%, 65%)' },
-  { emoji: '🌀', name: 'Vortex', color: 'hsl(200, 80%, 55%)' },
-  { emoji: '🔥', name: 'Flame', color: 'hsl(15, 90%, 55%)' },
-  { emoji: '❄️', name: 'Frost', color: 'hsl(195, 80%, 70%)' },
-  { emoji: '🌸', name: 'Blossom', color: 'hsl(330, 70%, 70%)' },
-  { emoji: '💎', name: 'Diamond', color: 'hsl(195, 100%, 75%)' },
-  { emoji: '🍀', name: 'Clover', color: 'hsl(120, 60%, 50%)' },
+  { emoji: '⭐', name: 'Star', color: '#f8c630' },
+  { emoji: '🌙', name: 'Moon', color: '#b3bfcc' },
+  { emoji: '☀️', name: 'Sun', color: '#ff9f1a' },
+  { emoji: '🪐', name: 'Planet', color: '#8f47d1' },
+  { emoji: '🌊', name: 'Nebula', color: '#25d1f4' },
+  { emoji: '💫', name: 'Comet', color: '#ed5ea6' },
+  { emoji: '🔮', name: 'Crystal', color: '#9952e0' },
+  { emoji: '⚡', name: 'Energy', color: '#ffd400' },
+  { emoji: '🌟', name: 'Supernova', color: '#ffc34d' },
+  { emoji: '🌀', name: 'Vortex', color: '#30abe8' },
+  { emoji: '🔥', name: 'Flame', color: '#f45925' },
+  { emoji: '❄️', name: 'Frost', color: '#75d1f0' },
+  { emoji: '🌸', name: 'Blossom', color: '#e87db3' },
+  { emoji: '💎', name: 'Diamond', color: '#80dfff' },
+  { emoji: '🍀', name: 'Clover', color: '#33cc33' },
 ];
 
 const MAX_XP = 150;
@@ -78,7 +77,7 @@ const MAX_XP = 150;
 // Get level configuration
 // Before 3 pairs: 1 puzzle each
 // At 3+ pairs: 2 puzzles each (round 1 and round 2)
-const getLevelConfig = (level: number, _round: number = 1, startPairs: number = 2, revealTimeMultiplier: number = 1.0) => {
+export const getGalacticLevelConfig = (level: number, _round: number = 1, startPairs: number = 2, revealTimeMultiplier: number = 1.0) => {
   // Calculate pairs based on level progression:
   // Level 1 = startPairs (e.g., 2)
   // Level 2 = startPairs + 1 (e.g., 3) - this is where 2 rounds start if startPairs < 3
@@ -120,33 +119,16 @@ const getLevelConfig = (level: number, _round: number = 1, startPairs: number = 
   
   // Reveal time scales with cards: 3s base + 0.5s per pair, max 10s, modified by difficulty
   const baseRevealTime = Math.min(3 + (pairs - 2) * 0.5, 10);
-  const revealTime = baseRevealTime * revealTimeMultiplier;
+  const revealTime = Math.max(1, Math.ceil(baseRevealTime * revealTimeMultiplier) - 1);
   
   return { pairs, cols, rows, revealTime, totalCards };
 };
 
 // Memoized card back component
 const CardBack = memo(() => (
-  <div className="absolute inset-0 rounded-xl bg-gradient-to-br from-purple-900 via-indigo-900 to-blue-900 border-2 border-purple-500/50 overflow-hidden">
-    <div className="absolute inset-0 opacity-30">
-      {[...Array(5)].map((_, i) => (
-        <div
-          key={i}
-          className="absolute w-1 h-1 bg-white rounded-full animate-pulse"
-          style={{
-            left: `${20 + i * 15}%`,
-            top: `${30 + (i % 2) * 40}%`,
-            animationDelay: `${i * 0.2}s`,
-          }}
-        />
-      ))}
-    </div>
-    <div className="absolute inset-0 flex items-center justify-center">
-      <div className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-400/30 to-cyan-400/30 flex items-center justify-center">
-        <span className="text-xl opacity-50">✦</span>
-      </div>
-    </div>
-    <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent animate-pulse" />
+  <div className="cosmiq-memory-back absolute inset-0 rounded-xl overflow-hidden">
+    <svg viewBox="0 0 100 130" aria-hidden="true"><path d="M50 17L82 65L50 113L18 65Z"/><path d="M50 33L72 65L50 97L28 65Z"/><circle cx="50" cy="65" r="18"/><path className="memory-star" d="M50 47L54 61L68 65L54 69L50 83L46 69L32 65L46 61Z"/></svg>
+    <span aria-hidden="true" className="memory-corner">✦</span><span aria-hidden="true" className="memory-corner memory-corner-end">✦</span>
   </div>
 ));
 CardBack.displayName = 'CardBack';
@@ -156,11 +138,11 @@ const CardFace = memo(({ symbolIndex, symbolFontSize }: { symbolIndex: number; s
   const symbol = COSMIC_SYMBOLS[symbolIndex];
   return (
     <div 
-      className="absolute inset-0 rounded-xl border-2 overflow-hidden flex items-center justify-center"
+      className="cosmiq-memory-face absolute inset-0 rounded-xl border-2 overflow-hidden flex items-center justify-center"
       style={{ 
-        background: `radial-gradient(circle at center, ${symbol.color}20, hsl(var(--background)))`,
+        background: `radial-gradient(circle at 40% 25%, ${symbol.color}35, #10192e 75%)`,
         borderColor: `${symbol.color}60`,
-        boxShadow: `0 0 20px ${symbol.color}30, inset 0 0 20px ${symbol.color}10`,
+        boxShadow: `0 4px 12px #00000030, inset 0 0 0 1px ${symbol.color}30`,
       }}
     >
       <span className="filter drop-shadow-lg leading-none" style={{ fontSize: symbolFontSize }}>{symbol.emoji}</span>
@@ -200,7 +182,7 @@ const MatchEffect = memo(({ color }: { color: string }) => (
 ));
 MatchEffect.displayName = 'MatchEffect';
 
-type GamePhase = 'countdown' | 'revealing' | 'hiding' | 'playing' | 'levelComplete' | 'secondWind';
+type GamePhase = 'complete' | 'countdown' | 'revealing' | 'hiding' | 'playing' | 'levelComplete';
 
 interface LevelCompleteSnapshot {
   token: number;
@@ -211,14 +193,14 @@ interface LevelCompleteSnapshot {
   scoreWithBonus: number;
 }
 
-export const GalacticMatchGame = ({
+const GalacticMatchGameContent = ({
   companionStats: _companionStats,
   onComplete,
   onDamage,
   tierAttackDamage = 15,
   difficulty = 'medium',
   questIntervalScale: _questIntervalScale = 0,
-  maxTimer: _maxTimer,
+  maxTimer,
   isPractice = false,
   compact = false,
 }: GalacticMatchGameProps) => {
@@ -230,26 +212,38 @@ export const GalacticMatchGame = ({
   const [level, setLevel] = useState(1);
   const [round, setRound] = useState(1); // Track round within pair count (1 or 2)
   const [lives, setLives] = useState(diffConfig.startLives);
-  const [phase, setPhase] = useState<GamePhase>('countdown');
+  const [phase, setPhase] = useGameState<GamePhase | 'paused'>('countdown');
   const [cards, setCards] = useState<Card[]>([]);
   const [flippedCards, setFlippedCards] = useState<string[]>([]);
   const [matchedPairs, setMatchedPairs] = useState(0);
   const [combo, setCombo] = useState(0);
   const [score, setScore] = useState(0);
   const [isLocked, setIsLocked] = useState(false);
+  const lockedRef = useRef(false);
+  const flippedRef = useRef<string[]>([]);
+  const matchedCardIds = useRef(new Set<string>());
+  const pointerStart = useRef<{ id: string; x: number; y: number; pointer: number } | null>(null);
+  const lastPointerTap = useRef<{ id: string; at: number } | null>(null);
+  const setBoardLocked = useCallback((locked: boolean) => { lockedRef.current=locked; setIsLocked(locked); }, []);
   const [matchEffects, setMatchEffects] = useState<{ id: string; color: string }[]>([]);
-  const [countdown, setCountdown] = useState(3);
   const [revealCountdown, setRevealCountdown] = useState(0);
   const [mistakesThisLevel, setMistakesThisLevel] = useState(0);
   const [wrongMatchesTotal, setWrongMatchesTotal] = useState(0);
-  const [secondWinds, setSecondWinds] = useState(0);
+  const [totalPairs, setTotalPairs] = useState(0);
   const [bestCombo, setBestCombo] = useState(0);
-  const phaseRef = useRef<GamePhase>('countdown');
+  const phaseRef = useRef<GamePhase | 'paused'>('countdown');
   const levelCompleteTokenRef = useRef(0);
   const pendingLevelCompleteRef = useRef<LevelCompleteSnapshot | null>(null);
-  const sessionLevelTarget = isPractice ? 2 : SESSION_LEVEL_TARGET[difficulty];
   
-  const config = useMemo(() => getLevelConfig(level, round, diffConfig.startPairs, diffConfig.revealTimeMultiplier), [level, round, diffConfig]);
+  useRoundTimer(phase, () => {
+    setPhase('complete');
+    const { accuracy, result } = gradeRound(totalPairs, roundTarget('pairs', difficulty, maxTimer), 0,
+      totalPairs + wrongMatchesTotal > 0 ? totalPairs / (totalPairs + wrongMatchesTotal) : 0);
+    completeOnce({ success: result !== 'fail', accuracy, result, highScoreValue: level,
+      gameStats: { level, score, maxCombo: bestCombo } });
+  }, maxTimer, isPractice);
+
+  const config = useMemo(() => getGalacticLevelConfig(level, round, diffConfig.startPairs, diffConfig.revealTimeMultiplier), [level, round, diffConfig]);
   const { hostRef: boardHostRef, rect: boardRect } = useMaxAspectRect(config.cols, config.rows);
 
   const symbolFontSize = useMemo(() => {
@@ -268,6 +262,7 @@ export const GalacticMatchGame = ({
 
   // Initialize/shuffle cards for current level
   const initializeCards = useCallback((startFlipped: boolean = false) => {
+    matchedCardIds.current.clear(); flippedRef.current = [];
     const symbolIndices = Array.from({ length: config.pairs }, (_, i) => i % COSMIC_SYMBOLS.length);
     const cardPairs = [...symbolIndices, ...symbolIndices];
     
@@ -289,7 +284,8 @@ export const GalacticMatchGame = ({
   }, [config.pairs, level]);
 
   const resetTransientBoardState = useCallback(() => {
-    setIsLocked(false);
+    setBoardLocked(false);
+    flippedRef.current = [];
     setFlippedCards([]);
     setMatchEffects([]);
   }, []);
@@ -304,49 +300,18 @@ export const GalacticMatchGame = ({
     pendingLevelCompleteRef.current = null;
     resetTransientBoardState();
 
-    // In practice mode, end after completing 2 levels
-    if (snapshot.level >= sessionLevelTarget) {
-      const accuracy = Math.max(
-        0,
-        Math.min(
-          100,
-          Math.round(
-            100
-            - wrongMatchesTotal * 8
-            - secondWinds * 12
-            + Math.min(snapshot.scoreWithBonus / 25, 10)
-            + Math.min(bestCombo * 2, 10),
-          ),
-        ),
-      );
-      const result: 'perfect' | 'good' | 'fail' =
-        accuracy >= 90 ? 'perfect' : accuracy >= 50 ? 'good' : 'fail';
-
-      completeOnce({
-        success: result !== 'fail',
-        accuracy,
-        result,
-        highScoreValue: snapshot.level,
-        gameStats: {
-          level: snapshot.level,
-          score: snapshot.scoreWithBonus,
-          maxCombo: bestCombo,
-        },
-      });
-      return;
-    }
-
     // Determine if we should repeat this pair count or advance
     const shouldRepeat = snapshot.pairs >= 3 && snapshot.round === 1;
     const nextLevel = snapshot.level + 1;
     const nextRound = shouldRepeat ? 2 : 1;
-    const nextConfig = getLevelConfig(
+    const nextConfig = getGalacticLevelConfig(
       nextLevel,
       nextRound,
       diffConfig.startPairs,
       diffConfig.revealTimeMultiplier,
     );
 
+    matchedCardIds.current.clear();
     // Generate new shuffled cards for next level, starting flipped for memorization
     const symbolIndices = Array.from({ length: nextConfig.pairs }, (_, i) => i % COSMIC_SYMBOLS.length);
     const cardPairs = [...symbolIndices, ...symbolIndices];
@@ -371,15 +336,10 @@ export const GalacticMatchGame = ({
     setPhase('revealing');
     setRevealCountdown(Math.ceil(nextConfig.revealTime));
   }, [
-    bestCombo,
-    completeOnce,
     diffConfig.revealTimeMultiplier,
     diffConfig.startPairs,
     mountedRef,
     resetTransientBoardState,
-    secondWinds,
-    sessionLevelTarget,
-    wrongMatchesTotal,
   ]);
 
   const handleContinueFromLevelComplete = useCallback(() => {
@@ -395,23 +355,11 @@ export const GalacticMatchGame = ({
     }
   }, []);
 
-  // Countdown timer (initial 3-2-1)
-  useEffect(() => {
-    if (phase !== 'countdown') return;
-    
-    if (countdown > 0) {
-      const timer = registerTimeout(() => {
-        if (!mountedRef.current || phaseRef.current !== 'countdown') return;
-        setCountdown(countdown - 1);
-      }, 1000);
-      return () => clearTimer(timer);
-    } else {
-      // Start reveal phase - initialize cards with flipped state
-      initializeCards(true);
-      setPhase('revealing');
-      setRevealCountdown(Math.ceil(config.revealTime));
-    }
-  }, [countdown, phase, config.revealTime, initializeCards, registerTimeout, clearTimer, mountedRef]);
+  const handleCountdownComplete = useCallback(() => {
+    initializeCards(true);
+    setPhase('revealing');
+    setRevealCountdown(Math.ceil(config.revealTime));
+  }, [initializeCards, setPhase, config.revealTime]);
 
   // Reveal countdown
   useEffect(() => {
@@ -475,36 +423,29 @@ export const GalacticMatchGame = ({
       // Move to next level/round after delay
       registerTimeout(() => {
         advanceFromLevelComplete(snapshot);
-      }, 1500);
+      }, 3000);
     }
-  }, [matchedPairs, config.pairs, phase, level, round, mistakesThisLevel, onDamage, score, combo, registerTimeout, advanceFromLevelComplete]);
+  }, [matchedPairs, config.pairs, phase, level, round, mistakesThisLevel, onDamage, score, combo, registerTimeout, advanceFromLevelComplete, isPractice, totalPairs, wrongMatchesTotal, bestCombo, completeOnce, setPhase]);
 
-  // Recover from a faux game-over with a fresh set of lives.
-  useEffect(() => {
-    if (phase !== 'secondWind') return;
+  const finishRun = useCallback((defeated = false) => {
+    if (phaseRef.current === 'complete' || (!defeated && (phaseRef.current === 'countdown' || phaseRef.current === 'paused'))) return;
+    phaseRef.current = 'complete'; pendingLevelCompleteRef.current = null;
+    setPhase('complete');
+    const grade = gradeRound(totalPairs, Math.max(1, totalPairs), 0,
+      totalPairs / Math.max(1, totalPairs + wrongMatchesTotal));
+    const outcome = { ...grade, highScoreValue: score, gameStats: { level, score, maxCombo: bestCombo } };
+    completeOnce(defeated ? defeatedResult(outcome) : outcome);
+  }, [totalPairs, wrongMatchesTotal, score, level, bestCombo, setPhase, completeOnce]);
 
-    const timer = registerTimeout(() => {
-      if (!mountedRef.current || phaseRef.current !== 'secondWind') return;
+  useGameDefeat(() => finishRun(true));
 
-      resetTransientBoardState();
-      setLives(maxLives);
-      setCards(prev => prev.map(c => ({ ...c, isFlipped: true })));
-
-      const unmatchedCount = cards.filter(c => !c.isMatched).length;
-      const revealTime = Math.min(1.5 + (unmatchedCount / 4) * 0.5, 3);
-      setRevealCountdown(Math.ceil(revealTime));
-      setPhase('revealing');
-    }, 1200);
-
-    return () => clearTimer(timer);
-  }, [cards, clearTimer, maxLives, mountedRef, phase, registerTimeout, resetTransientBoardState]);
-
-  // Handle card click
+  // Keep selection synchronous so rapid taps cannot race React renders.
+  useEffect(() => { flippedRef.current = flippedCards; }, [flippedCards]);
   const handleCardClick = useCallback((cardId: string) => {
-    if (isLocked || phase !== 'playing') return;
+    if (lockedRef.current || phaseRef.current !== 'playing' || flippedRef.current.length >= 2 || flippedRef.current.includes(cardId)) return;
     
     const card = cards.find(c => c.id === cardId);
-    if (!card || card.isFlipped || card.isMatched) return;
+    if (!card || card.isFlipped || card.isMatched || matchedCardIds.current.has(cardId)) return;
 
     triggerHaptic('light');
 
@@ -513,12 +454,13 @@ export const GalacticMatchGame = ({
       c.id === cardId ? { ...c, isFlipped: true } : c
     ));
 
-    const newFlipped = [...flippedCards, cardId];
+    const newFlipped = [...flippedRef.current, cardId];
+    flippedRef.current = newFlipped;
     setFlippedCards(newFlipped);
 
     // Check for match when 2 cards are flipped
     if (newFlipped.length === 2) {
-      setIsLocked(true);
+      setBoardLocked(true);
       
       const [firstId, secondId] = newFlipped;
       const firstCard = cards.find(c => c.id === firstId)!;
@@ -538,21 +480,18 @@ export const GalacticMatchGame = ({
         setBestCombo(prev => Math.max(prev, newCombo));
         setScore(prev => prev + points);
         setMatchedPairs(prev => prev + 1);
+        setTotalPairs(prev => prev + 1);
 
         // Add match effect
         const color = COSMIC_SYMBOLS[firstCard.symbolIndex].color;
         setMatchEffects(prev => [...prev, { id: firstId, color }, { id: secondId, color }]);
 
+        // Commit a correct pair immediately; its visual effect must not block the next tap.
+        matchedCardIds.current.add(firstId); matchedCardIds.current.add(secondId);
+        setCards(prev => prev.map(c => c.id === firstId || c.id === secondId ? { ...c, isMatched: true } : c));
+        flippedRef.current = []; setFlippedCards([]); setBoardLocked(false);
         registerTimeout(() => {
-          if (!mountedRef.current || phaseRef.current !== 'playing') return;
-          setCards(prev => prev.map(c => 
-            c.id === firstId || c.id === secondId 
-              ? { ...c, isMatched: true } 
-              : c
-          ));
-          setMatchEffects(prev => prev.filter(e => e.id !== firstId && e.id !== secondId));
-          setFlippedCards([]);
-          setIsLocked(false);
+          if (mountedRef.current) setMatchEffects(prev => prev.filter(e => e.id !== firstId && e.id !== secondId));
         }, 400);
       } else {
         // No match - lose a life and show all cards again!
@@ -568,13 +507,7 @@ export const GalacticMatchGame = ({
 
         // Check for game over first
         if (newLives <= 0) {
-          setSecondWinds(prev => prev + 1);
-          registerTimeout(() => {
-            if (!mountedRef.current || phaseRef.current !== 'playing') return;
-            setFlippedCards([]);
-            setIsLocked(false);
-            setPhase('secondWind');
-          }, 800);
+          finishRun(true);
         } else {
           // Show all unmatched cards again for re-memorization
           registerTimeout(() => {
@@ -584,20 +517,20 @@ export const GalacticMatchGame = ({
               ...c,
               isFlipped: c.isMatched || true, // Show all cards
             })));
-            setFlippedCards([]);
+            flippedRef.current = []; setFlippedCards([]);
             
             // Calculate reveal time based on remaining cards
             const unmatchedCount = cards.filter(c => !c.isMatched).length;
-            const revealTime = Math.min(1.5 + (unmatchedCount / 4) * 0.5, 3); // 1.5-3 seconds
+            const revealTime = Math.max(1, Math.ceil(Math.min(1.5 + (unmatchedCount / 4) * 0.5, 3)) - 1); // 1.5-3 seconds
             
             setRevealCountdown(Math.ceil(revealTime));
             setPhase('revealing');
-            setIsLocked(false);
+            setBoardLocked(false);
           }, 800);
         }
       }
     }
-  }, [cards, flippedCards, isLocked, phase, combo, lives, level, onDamage, tierAttackDamage, registerTimeout, mountedRef]);
+  }, [cards, flippedCards, isLocked, phase, combo, lives, level, onDamage, tierAttackDamage, registerTimeout, mountedRef, finishRun]);
 
   // Grid style
   const gridStyle = useMemo(() => ({
@@ -608,26 +541,20 @@ export const GalacticMatchGame = ({
   return (
     <div
       data-testid="galactic-match-root"
-      className={`w-full h-full flex flex-col items-center flex-1 min-h-0 ${compact ? 'gap-1 p-1' : 'gap-2 p-3'} select-none touch-none`}
+      className={`w-full h-full flex flex-col items-center flex-1 min-h-0 ${compact ? 'gap-1 p-1' : 'gap-2 p-3'} select-none`}
     >
       {/* Header with level, lives, and score - compact mode support */}
-      <div className="w-full flex items-center justify-between text-xs">
+      <div className="cosmiq-memory-status w-full flex items-center justify-between text-xs">
         <div className="flex items-center gap-1">
-          {!compact && <span className="text-muted-foreground text-[10px]">Level</span>}
           <motion.span 
             key={`${level}-${round}`}
             initial={{ scale: 1.5, color: 'hsl(var(--primary))' }}
             animate={{ scale: 1, color: 'hsl(var(--foreground))' }}
             className={`font-bold ${compact ? 'text-sm' : 'text-base'}`}
           >
-            {compact ? `Lv${level}` : level}
+            {`Board ${level}`}
           </motion.span>
-          {/* Show round indicator when there are 2 rounds per pair count (3+ pairs) */}
-          {config.pairs >= 3 && (
-            <span className="text-muted-foreground text-[10px] ml-0.5">
-              ({round}/2)
-            </span>
-          )}
+
         </div>
 
         {/* Lives - compact */}
@@ -703,39 +630,19 @@ export const GalacticMatchGame = ({
               animate={{ scale: [1, 1.05, 1] }}
               transition={{ duration: 0.5, repeat: Infinity }}
             >
-              MEMORIZE! {revealCountdown}s
+              MEMORIZE!
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Card grid */}
-      <div ref={boardHostRef} className="w-full flex-1 min-h-0 flex items-center justify-center px-2 pb-2">
+      <div ref={boardHostRef} className="w-full flex-1 min-h-0 overflow-y-auto overscroll-contain flex items-start justify-center px-2 pb-2">
         <div 
-          className="relative w-full mx-auto"
-          style={{ width: boardRect.width, height: boardRect.height }}
+          className="relative w-full mx-auto my-auto shrink-0"
+          style={{ maxWidth: Math.max(boardRect.width, config.cols * 44 + (config.cols - 1) * 4), height: Math.max(boardRect.height, config.rows * 44 + (config.rows - 1) * 4) }}
         >
-        {/* Initial Countdown overlay */}
-        <AnimatePresence>
-          {phase === 'countdown' && countdown > 0 && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 z-20 flex items-center justify-center bg-background/80 backdrop-blur-sm rounded-xl"
-            >
-              <motion.span
-                key={countdown}
-                initial={{ scale: 0, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 2, opacity: 0 }}
-                className="text-6xl font-bold text-primary"
-              >
-                {countdown}
-              </motion.span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {phase === 'countdown' && <CountdownOverlay title="Galactic Match" hint="Remember the symbols. Find each pair." count={3} onComplete={handleCountdownComplete} />}
 
         {/* Hiding transition */}
         <AnimatePresence>
@@ -744,7 +651,7 @@ export const GalacticMatchGame = ({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 z-20 flex items-center justify-center"
+              className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none"
             >
               <motion.div
                 initial={{ scale: 0.5, opacity: 0 }}
@@ -761,126 +668,14 @@ export const GalacticMatchGame = ({
         {/* Level complete overlay */}
         <AnimatePresence>
           {phase === 'levelComplete' && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 z-20 flex items-center justify-center bg-background/80 backdrop-blur-sm rounded-xl"
-            >
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                className="text-center"
-              >
-                <motion.div 
-                  className="text-5xl mb-2"
-                  animate={{ rotate: [0, -10, 10, 0] }}
-                  transition={{ duration: 0.5 }}
-                >
-                  🎉
-                </motion.div>
-                <div className="text-2xl font-bold text-primary">Level {level} Complete!</div>
-                <div className="text-sm text-muted-foreground mt-1">+{15 * level} bonus points</div>
-                <button
-                  type="button"
-                  onClick={handleContinueFromLevelComplete}
-                  className="mt-4 px-4 py-1.5 text-sm font-semibold rounded-full bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-                >
-                  Continue
-                </button>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Second wind overlay */}
-        <AnimatePresence>
-          {phase === 'secondWind' && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="absolute inset-0 z-20 flex items-center justify-center rounded-xl overflow-hidden"
-              style={{
-                background: 'radial-gradient(ellipse at center, rgba(30, 20, 50, 0.95) 0%, rgba(15, 10, 30, 0.98) 100%)',
-              }}
-            >
-              {/* Falling ember particles */}
-              <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                {Array.from({ length: 8 }).map((_, i) => (
-                  <motion.div
-                    key={i}
-                    className="absolute w-1.5 h-1.5 rounded-full"
-                    style={{
-                      left: `${10 + i * 12}%`,
-                      top: '-5%',
-                      background: 'radial-gradient(circle, rgba(168, 85, 247, 0.8), rgba(100, 50, 150, 0.4))',
-                      boxShadow: '0 0 4px rgba(168, 85, 247, 0.5)',
-                    }}
-                    animate={{
-                      y: ['0%', '120%'],
-                      opacity: [0, 0.7, 0],
-                    }}
-                    transition={{
-                      duration: 3 + i * 0.3,
-                      delay: i * 0.4,
-                      repeat: Infinity,
-                      ease: 'linear',
-                    }}
-                  />
-                ))}
-              </div>
-              
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                className="text-center px-4 relative z-10"
-              >
-                {/* Icon with glow */}
-                <motion.div 
-                  className="relative inline-block mb-3"
-                  animate={{ scale: [1, 1.05, 1] }}
-                  transition={{ duration: 2, repeat: Infinity }}
-                >
-                  <div className="absolute inset-0 blur-xl bg-purple-500/30 rounded-full" />
-                  <div className="text-4xl relative z-10">{level >= 3 ? '🌟' : '💫'}</div>
-                </motion.div>
-                
-                {/* Title with gradient */}
-                <motion.h3 
-                  className="text-xl font-black bg-gradient-to-r from-slate-300 via-purple-300 to-slate-400 bg-clip-text text-transparent mb-1"
-                  initial={{ y: 10, opacity: 0 }}
-                  animate={{ y: 0, opacity: 1 }}
-                  transition={{ delay: 0.2 }}
-                >
-                  Second Wind
-                </motion.h3>
-                
-                {/* Encouraging message */}
-                <motion.p 
-                  className="text-sm text-purple-300/70 mb-3 italic"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.4 }}
-                >
-                  The cards reset, but your run keeps going
-                </motion.p>
-                
-                {/* Stats */}
-                <motion.div 
-                  className="space-y-1"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.3 }}
-                >
-                  <div className="text-lg font-bold text-purple-400">
-                    Hearts restored
-                  </div>
-                  <div className="text-sm text-slate-400">
-                    Score holds at {Math.min(score, MAX_XP)}
-                  </div>
-                </motion.div>
-              </motion.div>
-            </motion.div>
+            <BoardCompleteCelebration
+              level={level}
+              pairs={config.pairs}
+              bonus={15 * level}
+              score={score}
+              perfect={mistakesThisLevel === 0}
+              onContinue={handleContinueFromLevelComplete}
+            />
           )}
         </AnimatePresence>
 
@@ -889,17 +684,35 @@ export const GalacticMatchGame = ({
           className="grid gap-1 sm:gap-1.5 w-full h-full"
           style={gridStyle}
         >
-          {cards.map((card) => (
+          {cards.map((card, index) => (
             <motion.button
               key={card.id}
-              onClick={() => handleCardClick(card.id)}
+              type="button"
+              onPointerDown={event => {
+                if (event.button !== 0 || event.isPrimary === false) return;
+                pointerStart.current = { id: card.id, x: event.clientX, y: event.clientY, pointer: event.pointerId };
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+              }}
+              onPointerCancel={event => { if(pointerStart.current?.pointer !== event.pointerId)return; pointerStart.current = null; lastPointerTap.current = { id: card.id, at: performance.now() }; }}
+              onPointerUp={event => {
+                const start = pointerStart.current;
+                if (!start || start.id !== card.id || start.pointer !== event.pointerId) return;
+                pointerStart.current = null;
+                lastPointerTap.current = { id: card.id, at: performance.now() };
+                if (Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 18) handleCardClick(card.id);
+              }}
+              onClick={event => {
+                const last = lastPointerTap.current;
+                if (event.detail === 0 || !last || last.id !== card.id || performance.now() - last.at > 600) handleCardClick(card.id);
+              }}
+              aria-label={card.isFlipped || card.isMatched ? `Card ${index + 1}: ${COSMIC_SYMBOLS[card.symbolIndex].emoji}${card.isMatched ? ", matched" : ""}` : `Reveal card ${index + 1}`}
               disabled={card.isFlipped || card.isMatched || isLocked || phase !== 'playing'}
-              className="relative w-full h-full"
+              className="relative w-full h-full min-h-11 min-w-11 touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
               style={{ perspective: '1000px' }}
               whileTap={phase === 'playing' ? { scale: 0.95 } : undefined}
             >
               <motion.div
-                className="absolute inset-0 preserve-3d"
+                className="absolute inset-0 preserve-3d pointer-events-none"
                 initial={false}
                 animate={{ 
                   rotateY: card.isFlipped || card.isMatched ? 180 : 0,
@@ -938,6 +751,7 @@ export const GalacticMatchGame = ({
         </div>
       </div>
 
+      {!isPractice && <button type="button" onClick={() => finishRun()} disabled={phase === 'countdown' || phase === 'complete'} className="cosmiq-finish-run min-h-11 w-full shrink-0 rounded-xl border border-cyan-200/25 bg-cyan-300/10 text-sm font-semibold text-cyan-100 disabled:opacity-40">Finish run &amp; see scores</button>}
       {/* Practice indicator - hidden in compact */}
       {isPractice && !compact && (
         <div className="text-xs text-muted-foreground">
@@ -947,5 +761,9 @@ export const GalacticMatchGame = ({
     </div>
   );
 };
+
+
+
+export const GalacticMatchGame = withGameSession(GalacticMatchGameContent, "galactic_match");
 
 export default GalacticMatchGame;

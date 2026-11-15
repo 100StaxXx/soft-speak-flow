@@ -1,4 +1,16 @@
+import {GoalQuestSuggestion} from '@/features/quests/GoalQuestSuggestion';
+import { confirmQuestMove, revealQuestCard } from "@/components/calendar/agendaFeedback";
+import { MovePlannerSessionDialog } from "@/components/MovePlannerSessionDialog";
+import { movePlannerSession } from "@/services/movePlannerSession";
+import { isSeriesTask } from "@/shared/taskItems";
+import { upsertPlannerRecords } from "@/utils/plannerLocalStore";
+import { canSyncPlannerFromRemote, getPlannerRemoteSyncEpoch, withPlannerRemoteSnapshotApply, withPlannerRemoteSyncLock, syncLocalHabitsFromRemote } from "@/utils/plannerSync";
+import {DeleteQuestConfirmation,isRecurringQuest,type QuestDeletionScope} from '@/features/quests/components/DeleteQuestConfirmation';
+import { reportTutorialQuestResult } from '@/features/storybook/tutorialQuest';
+import { canonicalQuest } from '@/utils/zonedQuest';
 import { useState, useMemo, useEffect, useRef, useCallback, useLayoutEffect } from "react";
+import { useWeekSwipe } from "@/hooks/useWeekSwipe";
+import { useQuestScheduleGuard } from "@/hooks/useQuestScheduleGuard";
 import { format, addDays, isSameDay, parseISO, eachDayOfInterval, startOfMonth, endOfMonth, startOfWeek, endOfWeek } from "date-fns";
 import { motion, useReducedMotion } from "framer-motion";
 import { CalendarDays, Compass } from "lucide-react";
@@ -8,6 +20,7 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageTransition } from "@/components/PageTransition";
 import { CinematicPageBackground } from "@/components/CinematicPageBackground";
+import { AgendaSessionCheckin } from "@/features/campaign-plan/AgendaSessionCheckin";
 import { TodaysAgenda } from "@/components/TodaysAgenda";
 import { DesktopWeekPlanner } from "@/components/DesktopWeekPlanner";
 import { cn } from "@/lib/utils";
@@ -15,6 +28,8 @@ import { cn } from "@/lib/utils";
 import { CalendarToolbar, type CalendarView } from "@/components/calendar/CalendarToolbar";
 import { CalendarAlternateViews } from "@/components/calendar/CalendarAlternateViews";
 import { QuestSummary, type QuestSummaryTask } from "@/components/calendar/QuestSummary";
+import { readSecondSession, secondSessionAction, persistSecondSession } from '@/features/quest-planner/agendaQuestProposal';
+import { recordChange } from '@/features/quest-planner/agendaChangeHistory';
 import { AddQuestSheet, AddQuestData } from "@/components/AddQuestSheet";
 import type { QuestAttachmentInput } from "@/types/questAttachments";
 import { PageInfoButton } from "@/components/PageInfoButton";
@@ -69,6 +84,7 @@ import {
   type JourneysQuestProposalEditHandoff,
   type JourneysQuestProposalEditResult,
 } from "@/components/journeys/JourneysCompanionPlannerModal";
+import { AgendaConversation } from "@/features/quest-planner/AgendaConversation";
 import { DraggableFAB } from "@/components/DraggableFAB";
 import { usePostOnboardingMentorGuidance } from "@/hooks/usePostOnboardingMentorGuidance";
 import { JOURNEYS_RESET_TO_TODAY_EVENT, JOURNEYS_ROUTE } from "@/pages/journeysDateSync";
@@ -89,6 +105,7 @@ import {
 } from "@/features/quests/utils/voiceQuestPrefill";
 import { resolveCampaignBuilderInitialGoal } from "@/shared/bigGoalIntent";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { VoiceInputFeedback } from "@/components/voice/VoiceInputFeedback";
 import type { CompanionPlannerLaunchIntent, CompanionPlannerProposal } from "@/types/companionPlanner";
 import {
   clearCampaignBuilderDraftSnapshot,
@@ -98,7 +115,7 @@ import {
   type CampaignBuilderDraftSnapshot,
   writeCreationPopupMarker,
 } from "@/utils/creationPopupPersistence";
-import { getEffectiveMissionDate } from "@/utils/timezone";
+import { useLocalDay } from "@/hooks/useLocalDay";
 import { createPlanDayCompanionLaunchIntent } from "@/utils/companionPlannerLaunchContext";
 import {
   externalCalendarEventKey,
@@ -112,6 +129,10 @@ const DATE_INPUT_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const toEditableQuestTask = (
   task: Pick<DailyTask, "id" | "task_text"> & Partial<EditableQuestTask>,
 ): EditableQuestTask => ({
+  schedule_timezone: task.schedule_timezone,
+  flexibility: task.flexibility,
+  parent_template_id: task.parent_template_id,
+  recurrence_end_date: task.recurrence_end_date,
   id: task.id,
   task_text: task.task_text,
   task_date: task.task_date ?? null,
@@ -137,10 +158,15 @@ const toEditableQuestTask = (
 interface CreatedCampaignData {
   title: string;
   habits: Array<{ title: string }>;
+  manual?: boolean;
 }
 
 type EditableQuestTask = Pick<
   DailyTask,
+  | "schedule_timezone"
+  | "flexibility"
+  | "parent_template_id"
+  | "recurrence_end_date"
   | "id"
   | "task_text"
   | "task_date"
@@ -232,7 +258,8 @@ const Journeys = () => {
   const isDesktopLayout = journeysLayoutMode === "desktop";
   const isMacHostedIOSApp = useMemo(() => isMacDesignedForIPadIOSApp(), []);
   const isMacDesktopSession = useMemo(() => isMacSession(), []);
-  const { favoriteColor: companionFavoriteColor } = useJourneysCompanionVisual();
+  const companionVisual = useJourneysCompanionVisual();
+  const companionFavoriteColor = companionVisual.favoriteColor;
   const companionFrostedThemeStyle = useMemo(
     () => getCompanionFrostedThemeStyle(companionFavoriteColor),
     [companionFavoriteColor],
@@ -240,14 +267,22 @@ const Journeys = () => {
   const macTimedTaskDurationFallbackMinutes = isMacDesktopSession
     ? MAC_TIMED_TASK_DURATION_FALLBACK_MINUTES
     : undefined;
+  const effectiveTodayDateKey = useLocalDay();
   const [selectedDate, setSelectedDate] = useState<Date>(() =>
-    parseDateKeyAtNoon(getEffectiveMissionDate()),
+    parseDateKeyAtNoon(effectiveTodayDateKey),
   );
   const [datePillCenterRequestKey, setDatePillCenterRequestKey] = useState(0);
   const [agendaCenterNowRequestKey, setAgendaCenterNowRequestKey] = useState(0);
   const [datePillCenterRequestDateKey, setDatePillCenterRequestDateKey] = useState(() =>
-    getEffectiveMissionDate(),
+    effectiveTodayDateKey,
   );
+  const [askSchedule, setAskSchedule] = useState<"chat"|"talk"|null>(null);
+  const conversationDay = useRef("");
+  const selectedDayKey = format(selectedDate, "yyyy-MM-dd");
+  const openAgendaConversation = (mode: "chat" | "talk") => {
+    conversationDay.current = selectedDayKey;
+    setAskSchedule(mode);
+  };
   const [showPageInfo, setShowPageInfo] = useState(false);
   const [showAddSheet, setShowAddSheet] = useState(false);
   const [isCompanionPlannerPinned, setIsCompanionPlannerPinned] = useState(false);
@@ -287,6 +322,7 @@ const Journeys = () => {
   const inboxSectionRef = useRef<HTMLDivElement | null>(null);
   const notificationTaskProcessedRef = useRef<string | null>(null);
   const notificationTaskDatePinnedRef = useRef(false);
+  const plannerDatePinnedRef = useRef(false);
   const plannerQuestEditResolverRef = useRef<
     ((result: JourneysQuestProposalEditResult) => void) | null
   >(null);
@@ -318,10 +354,6 @@ const Journeys = () => {
   const queryClient = useQueryClient();
   const { queueAction, shouldQueueWrites, retryNow } = useResilience();
   const { profile, loading: profileLoading } = useProfile();
-  const effectiveTodayDateKey = useMemo(
-    () => getEffectiveMissionDate(profile?.timezone ?? undefined),
-    [profile?.timezone],
-  );
   const effectiveTodayDate = useMemo(
     () => parseDateKeyAtNoon(effectiveTodayDateKey),
     [effectiveTodayDateKey],
@@ -346,6 +378,14 @@ const Journeys = () => {
     notificationTaskDatePinnedRef.current = false;
     setEditingRitual(null);
   }, []);
+
+  const tutorialQuestRequestRef = useRef<string | null>(null);
+  const finishTutorialQuest = useCallback((saved: boolean) => {
+    const id = tutorialQuestRequestRef.current;
+    tutorialQuestRequestRef.current = null;
+    if (id) reportTutorialQuestResult(id, saved);
+  }, []);
+  useEffect(() => () => finishTutorialQuest(false), [finishTutorialQuest]);
 
   const setAddQuestSheetOpen = useCallback((nextOpen: boolean) => {
     showAddSheetRef.current = nextOpen;
@@ -374,13 +414,14 @@ const Journeys = () => {
   const handleAddQuestSheetOpenChange = useCallback((nextOpen: boolean) => {
     setAddQuestSheetOpen(nextOpen);
     if (!nextOpen) {
+      finishTutorialQuest(false);
       finishPlannerQuestEditHandoff({ saved: false });
       clearQuestCreationPopupState();
       setPrefilledTime(null);
       setQuestSheetPrefillDraft(null);
       setQuestSheetPrefillKey(null);
     }
-  }, [clearQuestCreationPopupState, finishPlannerQuestEditHandoff, setAddQuestSheetOpen]);
+  }, [clearQuestCreationPopupState, finishPlannerQuestEditHandoff, finishTutorialQuest, setAddQuestSheetOpen]);
 
   const openAddQuestSheet = useCallback((options?: {
     date?: Date;
@@ -437,16 +478,21 @@ const Journeys = () => {
         openCampaignBuilder(resolveCampaignBuilderInitialGoal(intent.message, undefined));
         return;
       }
+      if (intent.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(intent.selectedDate)) {
+        const launchDate = new Date(`${intent.selectedDate}T00:00:00`);
+        if (!Number.isNaN(launchDate.getTime())) {
+          plannerDatePinnedRef.current = true;
+          hasUserDateInteractionRef.current = true;
+          pendingSelectedDateResetRef.current = false;
+          setSelectedDate(launchDate);
+        }
+      }
       setPlannerLaunchIntent(intent);
     }
     setIsCompanionPlannerPinned(true);
   }, [openCampaignBuilder]);
 
-  const {
-    isRecording: isVoiceAddRecording,
-    isSupported: isVoiceAddSupported,
-    toggleRecording: toggleVoiceAddRecording,
-  } = useVoiceInput({
+  const voiceAdd = useVoiceInput({
     onFinalResult: (transcript) => {
       const cleanedTranscript = transcript.trim();
       if (!cleanedTranscript) return;
@@ -472,6 +518,8 @@ const Journeys = () => {
     language: "en-US",
     autoStopOnSilence: true,
   });
+  const { isRecording: isVoiceAddRecording, isSupported: isVoiceAddSupported, toggleRecording: toggleVoiceAddRecording } = voiceAdd;
+
 
   const openCampaignBuilderFromAssistant = useCallback((message: string) => {
     const parsed = parseNaturalLanguage(message);
@@ -581,7 +629,7 @@ const Journeys = () => {
       return;
     }
 
-    if (notificationTaskDatePinnedRef.current) {
+    if (notificationTaskDatePinnedRef.current || plannerDatePinnedRef.current) {
       return;
     }
 
@@ -622,10 +670,14 @@ const Journeys = () => {
   }, [effectiveTodayDateKey, isJourneysRouteActive, resetSelectedDateToToday]);
 
   const handleUserDateSelect = useCallback((date: Date) => {
+    plannerDatePinnedRef.current = false;
     notificationTaskDatePinnedRef.current = false;
     hasUserDateInteractionRef.current = true;
     setSelectedDate(date);
   }, []);
+  const daySwipe = useWeekSwipe(direction => handleUserDateSelect(addDays(selectedDate, direction)), {
+    enabled: !isDesktopLayout && calendarView !== "month" && !showAddSheet && !showPathfinder && !isCompanionPlannerPinned,
+  });
 
   const requestTaskActivityDateSnap = useCallback(() => {
     if (!isJourneysRouteActive || hasUserDateInteractionRef.current) return;
@@ -633,6 +685,7 @@ const Journeys = () => {
   }, [isJourneysRouteActive, resetSelectedDateToToday]);
 
   useLayoutEffect(() => {
+    if (!isJourneysRouteActive) plannerDatePinnedRef.current = false;
     const shouldResetForRouteEntry =
       isJourneysRouteActive &&
       (
@@ -761,6 +814,9 @@ const Journeys = () => {
   const {
     connections: calendarConnections,
     defaultProvider: calendarDefaultProvider,
+    settings: calendarSettings,
+    isLoading: calendarIntegrationsLoading,
+    hasLoadError: calendarIntegrationsFailed, reloadScheduleSources,
   } = useCalendarIntegrations({ enabled: isTabActive });
   const {
     events: fetchedExternalCalendarEvents,
@@ -816,6 +872,7 @@ const Journeys = () => {
     toggleTask,
     updateTask,
     deleteTask,
+    deleteQuestSeries,
     restoreTask,
     moveTaskToDateAsync,
     completedCount,
@@ -902,6 +959,24 @@ const Journeys = () => {
   );
   const { tasks: allCalendarTasks } = useCalendarTasks(selectedDate, "month", { enabled: isTabActive });
   const { tasks: weekCalendarTasks } = useCalendarTasks(selectedDate, "week", { enabled: isTabActive });
+  const suggestionSchedule = {
+    userId: user?.id ?? "",
+    scopeKey: `${location.pathname}:${isTabActive}`,
+    connections: calendarConnections,
+    visibleCalendars: calendarSettings?.visible_calendars,
+    calendarsLoading: calendarIntegrationsLoading || calendarIntegrationsFailed,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    cachedTasks: [...allCalendarTasks, ...weekCalendarTasks, ...dailyTasks],
+    cachedEvents: fetchedExternalCalendarEvents,
+    excludedEventKeys: new Set<string>(),
+    linkedEvents: [
+      ...calendarLinks.map(link => ({ taskId: link.task_id, eventKey: externalCalendarEventKey({ provider: link.provider,
+        id: link.external_event_id, connectionId: link.connection_id, calendarId: link.external_calendar_id }) })),
+      ...importedCalendarLinks.filter(link => link.resource_kind === "event").map(link => ({ taskId: link.task_id,
+        eventKey: externalCalendarEventKey({ provider: link.provider, id: link.external_id, connectionId: link.connection_id, calendarId: link.calendar_id }) })),
+    ],
+  };
+  const { checkSchedule, conflictDialog } = useQuestScheduleGuard(suggestionSchedule);
   const calendarTasksWithExternalEvents = useMemo(
     () => [
       ...allCalendarTasks,
@@ -939,6 +1014,10 @@ const Journeys = () => {
   );
 
   useEffect(() => {
+    if (!showJourneysPlannerFab || conversationDay.current !== selectedDayKey) setAskSchedule(null);
+  }, [showJourneysPlannerFab, selectedDayKey]);
+
+  useEffect(() => {
     if (hasInitializedInboxVisibilityRef.current) return;
     if (inboxLoading && !isInboxRequested && inboxCount === 0) return;
 
@@ -964,16 +1043,22 @@ const Journeys = () => {
       companionPlannerLaunchIntent?: CompanionPlannerLaunchIntent | null;
       journeysCreateQuestRequest?: {
         id?: string | null;
+        destination?: "inbox";
+        tutorial?: boolean;
         prefill?: { title: string; durationMinutes: number; category?: "mind" | "body" | "soul" };
         missionDate?: string;
       } | null;
     } | null) ?? null;
     const nextCreateQuestRequest = routeState?.journeysCreateQuestRequest ?? null;
     if (nextCreateQuestRequest?.id) {
+      tutorialQuestRequestRef.current = nextCreateQuestRequest.tutorial ? nextCreateQuestRequest.id : null;
       setPlannerLaunchIntent(null);
       setIsCompanionPlannerPinned(false);
       const prefill = nextCreateQuestRequest.prefill;
-      openAddQuestSheet(prefill ? {
+      openAddQuestSheet(nextCreateQuestRequest.destination === "inbox" ? {
+        prefillDraft: { text: "", creationSource: "inbox" },
+        prefillKey: nextCreateQuestRequest.id,
+      } : prefill ? {
         date: nextCreateQuestRequest.missionDate
           ? parseDateKeyAtNoon(nextCreateQuestRequest.missionDate) : undefined,
         prefillDraft: {
@@ -1195,7 +1280,7 @@ const Journeys = () => {
       });
     } else {
       // Regular quest - use the standard edit dialog
-      setEditingTask(toEditableQuestTask(task));
+      setEditingTask(toEditableQuestTask(canonicalQuest(task)));
     }
   }, []);
 
@@ -1523,15 +1608,30 @@ const Journeys = () => {
       ? null
       : (data.taskDate ?? format(selectedDate, 'yyyy-MM-dd'));
 
+    const companionOperation=questSheetPrefillKey?.startsWith("companion:") ? questSheetPrefillKey.slice(10) : undefined;
+    const proposal=companionOperation && user?.id ? readSecondSession(user.id) : undefined;
+    if (companionOperation) {
+      if (!proposal || proposal.operation!==companionOperation) throw new Error('This proposal changed. Open it again from your companion.');
+      const state=await secondSessionAction(proposal,'status');
+      if (state==='saved' || state==='edited') {setAddQuestSheetOpen(false);return;}
+      if (state!=='reviewing') throw new Error('This proposal is closed. Ask your companion to check Agenda.');
+    }
+    const schedule = await checkSchedule({ id: "new-quest", task_text: data.text, task_date: taskDate,
+      scheduled_time: data.sendToInbox ? null : data.scheduledTime, estimated_duration: data.estimatedDuration,
+      recurrence_pattern: data.recurrencePattern, recurrence_days: data.recurrenceDays,
+      recurrence_month_days: data.recurrenceMonthDays, recurrence_custom_period: data.recurrenceCustomPeriod });
+    if (!schedule) return false;
     const createdTask = await addTask({
+      ...(companionOperation ? {creationId:companionOperation,trackCompanionCreation:true} : {}),
       taskText: data.text,
       category: data.category,
       difficulty: data.difficulty,
       source: data.creationSource,
       taskDate: taskDate,
       isMainQuest: false,
-      scheduledTime: data.scheduledTime,
+      scheduledTime: schedule.scheduled_time,
       estimatedDuration: data.estimatedDuration,
+      keepTimeFixed: data.keepTimeFixed,
       recurrencePattern: data.recurrencePattern,
       recurrenceDays: data.recurrenceDays,
       reminderEnabled: data.reminderEnabled,
@@ -1548,9 +1648,18 @@ const Journeys = () => {
       attachments: data.attachments,
     });
 
+    if (proposal && user?.id && createdTask?.id && !createdTask.queued) {
+      const state=await secondSessionAction(proposal,'status');
+      if (state==='saved' || state==='edited') {
+        const final={...proposal,phase:state};
+        persistSecondSession(user.id,final);
+        if (state==='saved') recordChange(user.id,{kind:'second',key:proposal.operation,proposal:final});
+      }
+    }
     setAddQuestSheetOpen(false);
     clearQuestCreationPopupState();
     finishPlannerQuestEditHandoff({ saved: true, savedTitle: data.text });
+    finishTutorialQuest(!!createdTask?.id);
 
     if (SEND_TO_CALENDAR_ENABLED && data.sendToCalendar && createdTask?.id) {
       const calendarSendStartedAt = Date.now();
@@ -1568,10 +1677,14 @@ const Journeys = () => {
       });
     }
   }, [
+    questSheetPrefillKey,
+    user?.id,
     selectedDate,
     addTask,
+    checkSchedule,
     clearQuestCreationPopupState,
     finishPlannerQuestEditHandoff,
+    finishTutorialQuest,
     handleSendTaskToCalendar,
     setAddQuestSheetOpen,
   ]);
@@ -1631,6 +1744,10 @@ const Journeys = () => {
     subtasks?: string[];
   }) => {
     const { subtasks: nextSubtasks, ...taskUpdates } = updates;
+    const existingTask = [...dailyTasks, ...weekCalendarTasks, ...allCalendarTasks].find(task => task.id === taskId);
+    const schedule = await checkSchedule({ ...(existingTask ? canonicalQuest(existingTask) : {}), id: taskId, ...taskUpdates });
+    if (!schedule) return false;
+    taskUpdates.scheduled_time = schedule.scheduled_time ?? null;
     await updateTask({ taskId, updates: taskUpdates });
     if (Array.isArray(nextSubtasks) && user?.id) {
       await applySubtaskTitlePlan({
@@ -1664,6 +1781,10 @@ const Journeys = () => {
   }, [
     hasLinkedEvent,
     queryClient,
+    checkSchedule,
+    dailyTasks,
+    weekCalendarTasks,
+    allCalendarTasks,
     queueAction,
     retryNow,
     shouldQueueWrites,
@@ -1672,12 +1793,34 @@ const Journeys = () => {
     user?.id,
   ]);
 
-  const handleTimelineScheduledTimeUpdate = useCallback((taskId: string, newTime: string) => {
+  const [revealId, setRevealId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealId) return;
+    const reveal = () => { if (revealQuestCard(revealId)) setRevealId(null); };
+    const frame = requestAnimationFrame(reveal);
+    const observer = new MutationObserver(reveal);
+    observer.observe(document.body, { childList: true, subtree: true });
+    const timeout = window.setTimeout(() => setRevealId(null), 5000);
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); clearTimeout(timeout); };
+  }, [revealId]);
+  const latestTasks = useRef(dailyTasks);
+  latestTasks.current = [...dailyTasks, ...weekCalendarTasks, ...allCalendarTasks];
+  const handleTimelineScheduledTimeUpdate = useCallback(function move(taskId: string, newTime: string, undoFrom?: string) {
     const previousTaskUpdate = scheduledTimeUpdateQueueRef.current.get(taskId) ?? Promise.resolve();
     const nextTaskUpdate = previousTaskUpdate
       .catch(() => undefined)
       .then(async () => {
-        const result = await updateTask({ taskId, updates: { scheduled_time: newTime } });
+        const task = latestTasks.current.find(item => item.id === taskId);
+        if (undoFrom && task?.scheduled_time?.slice(0,5) !== undoFrom.slice(0,5)) { toast.info("This quest moved again. Check its current time in Agenda."); return; }
+        if (!task) { toast.error("Couldn’t check this quest. Open it and try again."); return; }
+        const schedule = await checkSchedule({ ...task, scheduled_time: newTime, checkRecurrence: false });
+        if (!schedule) return;
+        const result = await updateTask({ taskId, updates: { scheduled_time: schedule.scheduled_time } });
+        const from = task.scheduled_time, to = schedule.scheduled_time;
+        if (from && to && from.slice(0,5) !== to.slice(0,5)) {
+          confirmQuestMove(task.task_text, from, to, !!result?.queued, undoFrom ? undefined : () => move(taskId, from, to));
+          setRevealId(taskId);
+        }
         if (!result?.queued && hasLinkedEvent(taskId)) {
           try {
             await syncLinkedTask.mutateAsync({ taskId });
@@ -1701,7 +1844,23 @@ const Journeys = () => {
       });
 
     scheduledTimeUpdateQueueRef.current.set(taskId, nextTaskUpdate);
-  }, [hasLinkedEvent, syncLinkedTask, updateTask]);
+  }, [allCalendarTasks, checkSchedule, dailyTasks, hasLinkedEvent, syncLinkedTask, updateTask, weekCalendarTasks]);
+
+  const [sessionToMove, setSessionToMove] = useState<DailyTask | null>(null);
+  const [recurringDeleteTask,setRecurringDeleteTask]=useState<DailyTask|null>(null);
+  const handleDeleteRecurringSeries=useCallback(async(taskId:string)=>{
+    if(!user?.id)throw new Error('Sign in before deleting a series.');
+    if(shouldQueueWrites)throw new Error('Connect and let your changes sync before deleting an entire series.');
+    // Discover the whole series for external calendar cleanup before removing its rows.
+    const {data:root,error:rootError}=await supabase.from('daily_tasks').select('id,parent_template_id').eq('id',taskId).eq('user_id',user.id).single();
+    if(rootError)throw rootError;
+    const templateId=root.parent_template_id||root.id;
+    const {data:members,error}=await supabase.from('daily_tasks').select('id').eq('user_id',user.id).or(`id.eq.${templateId},parent_template_id.eq.${templateId}`);
+    if(error)throw error;
+    for(const member of members??[]){if(hasLinkedEvent(member.id))await removeTaskFromCalendars.mutateAsync({taskId:member.id});}
+    await deleteQuestSeries(taskId);
+    toast.success('Recurring series deleted');setEditingTask(null);
+  },[user?.id,shouldQueueWrites,deleteQuestSeries,hasLinkedEvent,removeTaskFromCalendars]);
 
   const handleDeleteQuest = useCallback(async (taskId: string, isAIGenerated?: boolean) => {
     // Track deletion for AI learning
@@ -1751,7 +1910,9 @@ const Journeys = () => {
     source: task.source,
   }), []);
 
-  const handleDeleteQuestFromWeekPlanner = useCallback(async (task: DailyTask) => {
+  const handleDeleteQuestFromWeekPlanner = useCallback(async (task: DailyTask, scope?: QuestDeletionScope) => {
+    if(isRecurringQuest(task)&&!scope){setRecurringDeleteTask(task);return;}
+    if(scope==='series'){await handleDeleteRecurringSeries(task.id);return;}
     const taskData = createRestorableTaskData(task);
     const linkedProviders = Array.from(new Set([
       ...calendarLinks.filter((link) => link.task_id === task.id).map((link) => link.provider),
@@ -1810,6 +1971,7 @@ const Journeys = () => {
     calendarLinks,
     createRestorableTaskData,
     deleteTask,
+    handleDeleteRecurringSeries,
     outlookTaskLinks,
     removeTaskFromCalendars,
     restoreTask,
@@ -1818,7 +1980,8 @@ const Journeys = () => {
   ]);
 
   const handleMoveQuestToNextDayFromWeekPlanner = useCallback(async (task: DailyTask) => {
-    if (!task.task_date) return;
+    if (!task.task_date || task.completed) return;
+    if (isSeriesTask(task)) { setSessionToMove(task); return; }
 
     try {
       await Haptics.impact({ style: ImpactStyle.Light });
@@ -1858,6 +2021,31 @@ const Journeys = () => {
     });
   }, [hasLinkedEvent, moveTaskToDateAsync, syncLinkedTask]);
 
+  const moveSelectedSession = async (date: string) => {
+    if (!sessionToMove || !user) throw new Error("This session is unavailable.");
+    const task = sessionToMove;
+    if (!await canSyncPlannerFromRemote(user.id)) throw new Error("Connect and let your planner finish syncing before moving a session.");
+    await withPlannerRemoteSyncLock(user.id, () => movePlannerSession(task, date));
+    const epoch = getPlannerRemoteSyncEpoch(user.id);
+    try {
+      const ids = [task.id, ...(task.parent_template_id ? [task.parent_template_id] : [])];
+      const rows = await Promise.all(ids.map(id => fetchDailyTaskByIdRemote(user.id, id)));
+      await withPlannerRemoteSnapshotApply(user.id, epoch, () =>
+        upsertPlannerRecords("daily_tasks", rows.filter((row): row is DailyTask => row !== null)));
+      if (task.habit_source_id) await syncLocalHabitsFromRemote(user.id, date);
+    } catch {
+      toast.info("Session moved. Refresh to see the latest schedule.");
+    }
+    for (const key of ["daily-tasks", "tasks", "calendar-tasks", "habits", "habit-surfacing", "recurring-templates", "manual-campaign-tasks"]) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+    if (hasLinkedEvent(task.id)) {
+      try { await syncLinkedTask.mutateAsync({ taskId: task.id }); }
+      catch { toast.error("Session moved, but its linked calendar item could not be updated."); }
+    }
+    toast.success(`Moved to ${format(new Date(date + "T12:00:00"), "EEEE, MMM d")}`);
+  };
+
   const handleToggleInboxQuest = useCallback((taskId: string, completed: boolean) => {
     toggleInboxTask({ taskId, completed }, {
       onSuccess: () => {
@@ -1873,14 +2061,15 @@ const Journeys = () => {
     setEditingTask((currentTask) => (currentTask?.id === taskId ? null : currentTask));
   }, [deleteInboxTask]);
 
-  const handleDeleteEditingQuest = useCallback(async (taskId: string) => {
+  const handleDeleteEditingQuest = useCallback(async (taskId: string, scope?: QuestDeletionScope) => {
+    if(scope==='series'){await handleDeleteRecurringSeries(taskId);return;}
     if (editingTask?.task_date == null) {
       await handleDeleteInboxQuest(taskId);
       return;
     }
 
     await handleDeleteQuest(taskId);
-  }, [editingTask?.task_date, handleDeleteInboxQuest, handleDeleteQuest]);
+  }, [editingTask?.task_date, handleDeleteInboxQuest, handleDeleteQuest, handleDeleteRecurringSeries]);
 
   const handleDeleteRitual = useCallback(async (habitId: string) => {
     if (!user?.id) return;
@@ -2021,6 +2210,7 @@ const Journeys = () => {
             onViewChange={setCalendarView}
             onDateSelect={handleUserDateSelect}
             onToday={() => {
+              plannerDatePinnedRef.current = false;
               notificationTaskDatePinnedRef.current = false;
               resetSelectedDateToToday();
             }}
@@ -2034,10 +2224,15 @@ const Journeys = () => {
             tasksPerDay={tasksPerDay}
           />}
 
+        {user && isJourneysRouteActive && isSelectedDateToday && !tutorialActive && <AgendaSessionCheckin key={user.id + effectiveTodayDateKey} userId={user.id} today={effectiveTodayDateKey}/>}
+        <VoiceInputFeedback {...voiceAdd} onStop={voiceAdd.stopRecording} onCancel={voiceAdd.cancelRecording}/>
         <QuestsErrorBoundary>
           {/* Main Content Area */}
           <motion.div
             className={!isDesktopLayout ? "min-h-0 flex-1 overflow-hidden" : undefined}
+            {...daySwipe}
+            data-testid="journeys-calendar-swipe-surface"
+            style={!isDesktopLayout ? { touchAction: "pan-y" } : undefined}
             initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: prefersReducedMotion ? 0 : 0.1, duration: prefersReducedMotion ? 0 : 0.2 }}
@@ -2082,6 +2277,7 @@ const Journeys = () => {
                 onOpenMonthView={() => setShowMonthView(true)}
                 onUndoToggle={handleUndoToggle}
                 onEditQuest={handleEditQuest}
+                onStartFocus={(task) => navigate(`/companion?tab=focus&quest=${encodeURIComponent(task.id)}`)}
                 onDeleteQuest={handleDeleteQuestFromWeekPlanner}
                 onSendToCalendar={SEND_TO_CALENDAR_ENABLED ? handleSendTaskToCalendar : undefined}
                 hasCalendarLink={hasLinkedEvent}
@@ -2093,6 +2289,7 @@ const Journeys = () => {
                 calendarOnly
                 compactCalendar={!isDesktopLayout}
                 tasks={dailyTasks}
+                conflictTasks={allCalendarTasks}
                 externalEvents={selectedDateExternalCalendarEvents}
                 connectedCalendarCount={connectedExternalCalendarCount}
                 isExternalCalendarSyncing={isExternalCalendarSyncing}
@@ -2124,6 +2321,7 @@ const Journeys = () => {
                 useMacDurationSizedDesktopTimelineRows={isMacDesktopSession}
                 onUndoToggle={handleUndoToggle}
                 onEditQuest={handleEditQuest}
+                onStartFocus={(task) => navigate(`/companion?tab=focus&quest=${encodeURIComponent(task.id)}`)}
                 weekTasks={weekCalendarTasks}
                 activeEpics={activeEpics}
                 isCampaignsLoading={epicsLoading}
@@ -2146,10 +2344,17 @@ const Journeys = () => {
 
         </QuestsErrorBoundary>
 
+
         <JourneysCompanionPlannerModal
           open={showCompanionPlanner}
+          onViewInAgenda={(id, day) => {
+            setIsCompanionPlannerPinned(false);
+            handleUserDateSelect(new Date(day + "T12:00:00"));
+            setCalendarView("day");
+            setRevealId(id);
+          }}
           onOpenChange={setIsCompanionPlannerPinned}
-          presentation={isDesktopLayout || isMacHostedIOSApp ? "dialog" : "drawer"}
+          presentation={isDesktopLayout || isMacHostedIOSApp || Capacitor.getPlatform() === "ios" ? "dialog" : "drawer"}
           selectedDate={selectedDate}
           launchIntent={plannerLaunchIntent}
           onLaunchIntentConsumed={(intentId) => {
@@ -2163,15 +2368,36 @@ const Journeys = () => {
 
         {showJourneysPlannerFab ? (
           <DraggableFAB
-            openChatDirectly
+            onAskSchedule={openAgendaConversation}
+            onDismissTalk={askSchedule ? () => setAskSchedule(null) : undefined}
             onOpenCompanionPlanner={openCompanionPlanner}
             onCreateQuest={() => openAddQuestSheet()}
+            onStartFocus={() => navigate("/companion?tab=focus")}
+            onStartResist={() => navigate("/companion?tab=focus&mode=resist")}
             createPlanDayLaunchIntent={createFabPlanDayLaunchIntent}
             planDayLabel={fabPlanDayLabel}
-          />
+          >
+            {askSchedule && conversationDay.current === selectedDayKey && user && <AgendaConversation companion={companionVisual} mode={askSchedule} key={user.id + format(selectedDate,"yyyy-MM-dd")} date={format(selectedDate,"yyyy-MM-dd")} options={suggestionSchedule} refreshSources={reloadScheduleSources} onReviewOpenTime={slot => {
+              setAskSchedule(null);
+              openAddQuestSheet({date: parseDateKeyAtNoon(slot.date), prefillKey: slot.proposalId ? "companion:"+slot.proposalId : crypto.randomUUID(), prefillDraft: {
+                text: slot.activity, taskDate: slot.date, scheduledTime: slot.time, estimatedDuration: slot.duration,
+              }});
+            }} onPlan={(message,preview)=>{setAskSchedule(null);openCompanionPlanner({id:crypto.randomUUID(),target:"planner",starterIntent:"goal_breakdown",agendaPreview:preview,selectedDate:preview?.date ?? format(selectedDate,"yyyy-MM-dd"),message:message.slice(-1900)});}} onClose={()=>setAskSchedule(null)} />}
+          </DraggableFAB>
         ) : null}
 
         {/* Add Quest Sheet */}
+        {conflictDialog}
+        {isTabActive && user && (!!profile?.quest_suggestion_limit || new URLSearchParams(location.search).has('questOffer')) &&
+          <GoalQuestSuggestion key={new URLSearchParams(location.search).get('questOffer')??'load'}
+            id={new URLSearchParams(location.search).get('questOffer')} options={suggestionSchedule}
+            recordLoad={!!profile?.quest_suggestion_limit}
+            onClose={()=>{const params=new URLSearchParams(location.search);params.delete('questOffer');navigate({pathname:location.pathname,search:params.toString()},{replace:true});}}
+            onReview={async(id,day,time,minutes)=>{
+              const {data,error}=await supabase.from('daily_tasks').select('*').eq('id',id).eq('user_id',user.id).is('scheduled_time',null).eq('completed',false).single();
+              if(error || !data)throw new Error('Quest unavailable');
+              setEditingTask(toEditableQuestTask({...data as DailyTask,task_date:day,scheduled_time:time,estimated_duration:minutes}));
+            }}/>}
         <AddQuestSheet
           open={showAddSheet}
           onOpenChange={handleAddQuestSheetOpenChange}
@@ -2195,8 +2421,13 @@ const Journeys = () => {
         }} />}
 
         {/* Edit Quest Dialog (for regular quests) */}
+        {sessionToMove?.task_date && <MovePlannerSessionDialog key={sessionToMove.id}
+          title={sessionToMove.task_text} from={sessionToMove.task_date}
+          onClose={() => setSessionToMove(null)} onMove={moveSelectedSession} />}
+        <DeleteQuestConfirmation task={recurringDeleteTask} open={!!recurringDeleteTask} onOpenChange={open=>{if(!open)setRecurringDeleteTask(null);}} onDelete={async scope=>{if(recurringDeleteTask)await handleDeleteQuestFromWeekPlanner(recurringDeleteTask,scope);}} style={companionFrostedThemeStyle}/>
         <EditQuestDialog
           task={editingTask}
+          onEditSeries={async id => { if(!user?.id)return; const {data,error}=await supabase.from("daily_tasks").select("*").eq("id",id).eq("user_id",user.id).single(); if(error){toast.error("Could not load this recurring quest.");return;} setEditingTask(toEditableQuestTask(data as DailyTask)); }}
           open={!!editingTask && !editingTask.habit_source_id}
           onOpenChange={handleEditQuestDialogOpenChange}
           onSave={handleSaveEdit}
@@ -2213,6 +2444,12 @@ const Journeys = () => {
         {/* Edit Ritual Sheet (for habits/rituals with two-way sync) */}
         <EditRitualSheet
           ritual={editingRitual}
+          reviewSchedule={async ({ title, time, duration, habitId, ...recurrence }) => {
+            const schedule = await checkSchedule({ ...recurrence, id: editingRitual?.taskId ?? habitId,
+              excludeHabitId: habitId, task_text: title, task_date: format(effectiveTodayDate, "yyyy-MM-dd"),
+              scheduled_time: time, estimated_duration: duration });
+            return schedule ? { time: schedule.scheduled_time ?? null } : null;
+          }}
           open={!!editingRitual}
           onOpenChange={(open) => !open && closeEditingRitual()}
           onDelete={handleDeleteRitual}
@@ -2278,6 +2515,11 @@ const Journeys = () => {
           open={showPathfinder}
           onOpenChange={handlePathfinderOpenChange}
           onCreateEpic={handleCreateCampaign}
+          onManualCreated={(title, tasks) => {
+            setPathfinderInitialGoal("");
+            setCreatedCampaignData({ title, habits: tasks, manual: true });
+            setShowCreatedAnimation(true);
+          }}
           isCreating={isCreatingCampaign}
           initialGoal={pathfinderInitialGoal}
           resumeDraft={pathfinderResumeDraft}
@@ -2293,6 +2535,7 @@ const Journeys = () => {
           isVisible={showCreatedAnimation}
           campaignTitle={createdCampaignData?.title || ''}
           habits={createdCampaignData?.habits || []}
+          itemLabel={createdCampaignData?.manual ? "quest" : "ritual"}
           onComplete={handleAnimationComplete}
         />
       </div>

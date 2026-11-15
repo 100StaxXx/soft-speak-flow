@@ -1,5 +1,16 @@
+import { ResistCheckIn } from './ResistCheckIn';
+import './encounterMenus.css';
+import { availableEncounterGame } from '@/types/astralEncounters';
+import { GameHighScoreScreen } from './GameHighScoreScreen';
+import { gameScore, queueGameScore, type GameScoreRun } from '@/services/encounterHighScores';
+import { createClientUuid } from '@/utils/offlineId';
+import { readCompletionDrafts, saveCompletionDraft, removeCompletionDraft } from '@/services/encounterCompletionDrafts';
+import type { EncounterCompletionInput } from '@/services/encounterCompletion';
+import { GameSessionProvider } from './GameSession';
+import { EncounterGamePicker } from './EncounterGamePicker';
+import type { ActiveGame } from './GameSession';
 import { useState, useCallback, useEffect, lazy, Suspense, useRef, useMemo } from 'react';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,7 +24,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Adversary, AstralEncounter, MiniGameResult, MiniGameType } from '@/types/astralEncounters';
-import { DamageEvent, TIER_BATTLE_DURATION } from '@/types/battleSystem';
+import { DamageEvent } from '@/types/battleSystem';
 import { BattleVSScreen } from './BattleVSScreen';
 import { EncounterResultScreen } from './EncounterResult';
 import { GameInstructionsOverlay } from './GameInstructionsOverlay';
@@ -34,6 +45,9 @@ import { resolveCompanionVisualAssetUrl } from '@/lib/companionAssetResolver';
 import { getBundledCompanionImageFocalPoint } from '@/lib/companionImageFocal';
 
 // Lazy load mini-games for bundle optimization
+const WordRushGame = lazy(() => import('./WordGames').then(m => ({ default: m.WordRushGame })));
+const WordConnectGame = lazy(() => import('./WordGames').then(m => ({ default: m.WordConnectGame })));
+const NumberMergeGame = lazy(() => import('./NumberMergeGame').then(m => ({ default: m.NumberMergeGame })));
 const EnergyBeamGame = lazy(() => import('./EnergyBeamGame').then(m => ({ default: m.EnergyBeamGame })));
 const TapSequenceGame = lazy(() => import('./TapSequenceGame').then(m => ({ default: m.TapSequenceGame })));
 const AstralFrequencyGame = lazy(() => import('./AstralFrequencyGame').then(m => ({ default: m.AstralFrequencyGame })));
@@ -64,8 +78,11 @@ interface AstralEncounterModalProps {
     accuracy: number;
     phasesCompleted: number;
     usedTiltControls: boolean;
+    resisted?: boolean;
   }) => Promise<{
     persisted: boolean;
+    result?: 'perfect' | 'good' | 'fail';
+    resisted?: boolean | null;
     xpAwarded: number;
     xpCapApplied: boolean;
   }>;
@@ -76,7 +93,7 @@ interface AstralEncounterModalProps {
   onBossBattleCancel?: () => void;
 }
 
-type Phase = 'boss_intro' | 'reveal' | 'instructions' | 'practice' | 'battle' | 'result';
+type Phase = 'boss_intro' | 'reveal' | 'instructions' | 'practice' | 'battle' | 'checkin' | 'saving' | 'result' | 'game_select' | 'scores';
 
 const normalizeCompanionName = (value: string | null | undefined) => {
   if (typeof value !== 'string') return null;
@@ -96,7 +113,19 @@ export const AstralEncounterModal = ({
   bossBattleContext,
   onBossBattleCancel,
 }: AstralEncounterModalProps) => {
+  const [pendingCompletion, setPendingCompletion] = useState<EncounterCompletionInput | null>(null);
+  const [savedOnDevice, setSavedOnDevice] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('reveal');
+  const [scoreRun, setScoreRun] = useState<{ run: GameScoreRun; savedLocally: boolean } | null>(null);
+  const [scoreFollowup, setScoreFollowup] = useState<'instructions' | 'checkin' | 'save' | 'game_select'>('checkin');
+  const scoredRounds = useRef(new Set<string>());
+  const [extraGame, setExtraGame] = useState<ActiveGame | null>(null);
+  const [extraRound, setExtraRound] = useState(0);
+  const [lastExtraResult, setLastExtraResult] = useState<{ game: ActiveGame; result: MiniGameResult } | null>(null);
+  const extraRoundEnded = useRef(false);
   const [currentPhaseIndex, setCurrentPhaseIndex] = useState(0);
   const [phaseResults, setPhaseResults] = useState<MiniGameResult[]>([]);
   const [usedTiltControls, setUsedTiltControls] = useState(false);
@@ -106,10 +135,9 @@ export const AstralEncounterModal = ({
     xpEarned: number;
     xpCapApplied: boolean;
     tiltBonus?: boolean;
+    resisted?: boolean;
   } | null>(null);
   const [showScreenShake, setShowScreenShake] = useState(false);
-  const [battleTimeLeft, setBattleTimeLeft] = useState(0);
-  const [battleTimeTotal, setBattleTimeTotal] = useState(0);
   const [isExitConfirmOpen, setIsExitConfirmOpen] = useState(false);
   const [isPassingEncounter, setIsPassingEncounter] = useState(false);
   const { companion, refetch: refetchCompanion } = useCompanion();
@@ -170,105 +198,54 @@ export const AstralEncounterModal = ({
     damageEvents,
   } = useBattleState({
     tier: (adversary?.tier as AdversaryTier) || 'common',
-    onAdversaryDefeated: () => {
-      if (battleEndedRef.current) return;
-      battleEndedRef.current = true;
-      handleBattleEnd('victory');
-    },
     onDamageDealt: (event) => {
       if (event.target === 'player') {
         setShowScreenShake(true);
         setTimeout(() => setShowScreenShake(false), 300);
       }
     },
-    playerFloorHP: 1,
+    playerFloorHP: 0,
   });
 
-  const getBattleAccuracy = useCallback((outcome: 'victory' | 'timeout') => {
-    const pressureAccuracy = 100 - battleState.adversaryHPPercent;
-    const resilienceAccuracy = battleState.playerHPPercent;
-    const phaseAccuracy = phaseResults.length > 0
-      ? phaseResults.reduce((total, item) => total + item.accuracy, 0) / phaseResults.length
-      : pressureAccuracy;
-
-    const rawAccuracy = Math.round(
-      phaseAccuracy * 0.5
-      + pressureAccuracy * 0.3
-      + resilienceAccuracy * 0.2,
-    );
-
-    const floorAccuracy = outcome === 'victory' ? 50 : 0;
-    return Math.max(floorAccuracy, Math.min(100, rawAccuracy));
-  }, [battleState.adversaryHPPercent, battleState.playerHPPercent, phaseResults]);
-
-  // Handle battle end (victory or timeout)
-  const handleBattleEnd = useCallback(async (outcome: 'victory' | 'timeout') => {
-    if (!adversary || !encounter) return;
-
-    const accuracy = getBattleAccuracy(outcome);
-    const result = getEncounterResultFromAccuracy(accuracy);
-    const completion = await onComplete({
-      encounterId: encounter.id,
-      accuracy,
-      phasesCompleted: outcome === 'victory'
-        ? adversary.phases
-        : Math.max(currentPhaseIndex + 1, phaseResults.length, 1),
-      usedTiltControls,
-    });
-
-    if (!completion.persisted) {
-      onOpenChange(false);
-      return;
-    }
-
-    setFinalResult({
-      result,
-      accuracy,
-      xpEarned: completion.xpAwarded,
-      xpCapApplied: completion.xpCapApplied,
-      tiltBonus: usedTiltControls,
-    });
-
-    setPhase('result');
-  }, [adversary, encounter, getBattleAccuracy, onComplete, currentPhaseIndex, usedTiltControls, onOpenChange, phaseResults]);
+  const saveCompletion = useCallback(async (params: EncounterCompletionInput) => {
+    if (savingRef.current) return;
+    savingRef.current = true; setSaving(true); setSaveError(false); setPendingCompletion(params);
+    setPhase('saving');
+    setSavedOnDevice(encounter ? saveCompletionDraft(encounter.user_id, params) : false);
+    try {
+      const completion = await onComplete(params);
+      if (!completion.persisted) { setSaveError(true); return; }
+      if (encounter) removeCompletionDraft(encounter.user_id, params.encounterId);
+      const resisted = encounter?.trigger_type === 'urge_resist'
+        ? completion.resisted ?? params.resisted
+        : undefined;
+      setFinalResult({
+        result: typeof resisted === 'boolean' ? (resisted ? 'good' : 'fail') : completion.result ?? getEncounterResultFromAccuracy(params.accuracy),
+        resisted, accuracy: params.accuracy, xpEarned: completion.xpAwarded,
+        xpCapApplied: completion.xpCapApplied, tiltBonus: typeof resisted !== 'boolean' && params.usedTiltControls,
+      });
+      setPhase('result');
+    } catch { setSaveError(true); }
+    finally { savingRef.current = false; setSaving(false); }
+  }, [onComplete, encounter]);
 
   // Reset phase when modal opens - set to boss_intro for boss battles
   useEffect(() => {
     if (open) {
       setPhase(isBossBattle ? 'boss_intro' : 'reveal');
+      setScoreRun(null); scoredRounds.current.clear();
+      setExtraGame(null); setExtraRound(0); setLastExtraResult(null); extraRoundEnded.current = false;
+      const draft = encounter ? readCompletionDrafts(encounter.user_id).find(d => d.encounterId === encounter.id) : undefined;
+      setPendingCompletion(draft ?? null); setSaveError(!!draft); setSavedOnDevice(!!draft);
+      if (draft) setPhase('saving');
       setCurrentPhaseIndex(0);
       setPhaseResults([]);
       setFinalResult(null);
       setUsedTiltControls(false);
       battleEndedRef.current = false;
       resetBattle();
-      // Initialize battle timer based on adversary tier
-      const tier = (adversary?.tier as AdversaryTier) || 'common';
-      const duration = TIER_BATTLE_DURATION[tier];
-      setBattleTimeLeft(duration);
-      setBattleTimeTotal(duration);
     }
-  }, [open, isBossBattle, resetBattle, adversary?.tier]);
-
-  // Battle countdown timer
-  useEffect(() => {
-    if (phase !== 'battle' || battleEndedRef.current) return;
-    
-    if (battleTimeLeft <= 0) {
-      // Time expired - auto-resolve based on HP comparison
-      if (!battleEndedRef.current) {
-        battleEndedRef.current = true;
-        handleBattleEnd('timeout');
-      }
-      return;
-    }
-    
-    const timer = setInterval(() => {
-      setBattleTimeLeft(prev => Math.max(0, prev - 1));
-    }, 1000);
-    
-    return () => clearInterval(timer);
-  }, [phase, battleTimeLeft, handleBattleEnd]);
+  }, [open, isBossBattle, resetBattle, adversary?.tier, encounter?.id, encounter?.user_id]);
 
   // Fetch cached adversary image immediately; top up variants asynchronously in background.
   const { imageUrl: adversaryImageUrl } = useAdversaryImage({
@@ -276,6 +253,7 @@ export const AstralEncounterModal = ({
     tier: adversary?.tier || '',
     name: adversary?.name || '',
     selectionSeed: encounter?.id,
+    selectionScope: encounter?.user_id,
     targetVariants: 5,
     enabled: !!adversary && open,
   });
@@ -289,29 +267,37 @@ export const AstralEncounterModal = ({
 
   // Get current mini-game type for instructions.
   const getCurrentGameType = useCallback((): MiniGameType => {
+    if (extraGame) return extraGame;
     if (!adversary) return 'energy_beam';
     
     const themeGameMap: Record<string, MiniGameType[]> = {
-      mind: ['tap_sequence', 'galactic_match', 'orb_match'],
+      mind: ['tap_sequence', 'galactic_match', 'word_connect'],
       body: ['energy_beam'],
-      soul: ['orb_match', 'galactic_match'], // Fallback to mind games for soul
+      soul: ['number_merge', 'galactic_match'], // Fallback to mind games for soul
     };
     
     const themeGames = themeGameMap[adversary.statType] || ['energy_beam', 'tap_sequence'];
-    return adversary.phases === 1 
-      ? adversary.miniGameType 
+    return adversary.phases === 1 || currentPhaseIndex === 0
+      ? availableEncounterGame(adversary.miniGameType)
       : themeGames[currentPhaseIndex % themeGames.length];
-  }, [adversary, currentPhaseIndex]);
+  }, [adversary, currentPhaseIndex, extraGame]);
 
   const handleClose = useCallback(() => {
     onOpenChange(false);
     // State reset now happens in useEffect when open changes
   }, [onOpenChange]);
 
+  const continueAfterScores = useCallback(() => {
+    if (scoreFollowup === 'save' && pendingCompletion) void saveCompletion(pendingCompletion);
+    else setPhase(scoreFollowup === 'save' ? 'checkin' : scoreFollowup);
+  }, [scoreFollowup, pendingCompletion, saveCompletion]);
+
   const requestExitEncounter = useCallback(() => {
-    if (!open || phase === 'result' || isPassingEncounter) return;
+    if (!open || phase === 'result' || phase === 'saving' || isPassingEncounter) return;
+    if (phase === 'scores') { continueAfterScores(); return; }
+    if (phase === 'game_select') { setExtraGame(null); setPhase(finalResult ? 'result' : 'checkin'); return; }
     setIsExitConfirmOpen(true);
-  }, [open, phase, isPassingEncounter]);
+  }, [open, phase, isPassingEncounter, finalResult, continueAfterScores]);
 
   useEffect(() => {
     if (!open || phase === 'result' || isPassingEncounter || isExitConfirmOpen) return;
@@ -328,6 +314,11 @@ export const AstralEncounterModal = ({
 
   const handleConfirmExit = useCallback(async () => {
     if (isPassingEncounter) return;
+    if (extraGame && (phase === 'battle' || phase === 'instructions')) {
+      extraRoundEnded.current = true;
+      setExtraGame(null); setPhase('game_select'); setIsExitConfirmOpen(false);
+      return;
+    }
 
     setIsPassingEncounter(true);
     try {
@@ -346,7 +337,7 @@ export const AstralEncounterModal = ({
       setIsPassingEncounter(false);
       setIsExitConfirmOpen(false);
     }
-  }, [isPassingEncounter, onBossBattleCancel, onOpenChange, onPass, phase]);
+  }, [isPassingEncounter, onBossBattleCancel, onOpenChange, onPass, phase, extraGame]);
 
   const handleDialogOpenChange = useCallback((nextOpen: boolean) => {
     if (!nextOpen) {
@@ -376,13 +367,14 @@ export const AstralEncounterModal = ({
 
   const handleInstructionsReady = useCallback(() => {
     const currentGameType = getCurrentGameType();
+    if (extraGame) { setPhase('battle'); return; }
     // Show practice if user hasn't practiced this game type yet in this session
     if (!practicedGames.has(currentGameType)) {
       setPhase('practice');
     } else {
       setPhase('battle');
     }
-  }, [getCurrentGameType]);
+  }, [getCurrentGameType, extraGame]);
 
   const handlePracticeComplete = useCallback(() => {
     const currentGameType = getCurrentGameType();
@@ -398,11 +390,28 @@ export const AstralEncounterModal = ({
 
   // Handle damage events from mini-games
   const handleDamage = useCallback((event: DamageEvent) => {
-    if (battleEndedRef.current) return;
+    if (extraGame ? extraRoundEnded.current : battleEndedRef.current) return;
     dealDamage(event);
-  }, [dealDamage]);
+  }, [dealDamage, extraGame]);
 
   const handleMiniGameComplete = useCallback((result: MiniGameResult) => {
+    if (!adversary || !encounter) return;
+    const roundKey = `${encounter.id}:${currentPhaseIndex}:${extraGame ?? 'first'}:${extraRound}`;
+    if (scoredRounds.current.has(roundKey) || (extraGame ? extraRoundEnded.current : battleEndedRef.current)) return;
+    scoredRounds.current.add(roundKey);
+    const game = getCurrentGameType() as ActiveGame;
+    const run: GameScoreRun = { id: createClientUuid(), encounterId: encounter.id, game,
+      difficulty: adversary.tier === 'legendary' || adversary.tier === 'epic' ? 'hard' : adversary.tier === 'rare' ? 'medium' : 'easy',
+      score: gameScore(game, result), accuracy: Math.max(0, Math.min(100, Math.round(result.accuracy || 0))) };
+    setScoreRun({ run, savedLocally: queueGameScore(encounter.user_id, run) });
+    setPhase('scores');
+    if (extraGame) {
+      if (extraRoundEnded.current) return;
+      extraRoundEnded.current = true;
+      setLastExtraResult({ game: extraGame, result });
+      setScoreFollowup('game_select');
+      return;
+    }
     if (!adversary || !encounter || battleEndedRef.current) return;
 
     // Track if tilt controls were used
@@ -413,22 +422,28 @@ export const AstralEncounterModal = ({
     const newResults = [...phaseResults, result];
     setPhaseResults(newResults);
 
-    // Check if battle already ended via HP
-    if (battleState.isPlayerDefeated || battleState.isAdversaryDefeated) {
-      return; // Battle end already handled
-    }
-
-    // FIXED: Continue battle until HP is depleted - no auto-win on phase complete
-    if (currentPhaseIndex < adversary.phases - 1) {
-      // More phases available - continue to next phase
+    // One completed round per phase; never send the player through an endless loop.
+    if (result.endReason !== 'defeat' && !battleState.isPlayerDefeated && !battleState.isAdversaryDefeated && currentPhaseIndex < adversary.phases - 1) {
       setCurrentPhaseIndex(prev => prev + 1);
-      setPhase('instructions');
-    } else {
-      // All phases exhausted but adversary still alive - loop back to continue battle
-      setCurrentPhaseIndex(0);
-      setPhase('instructions');
+      setScoreFollowup('instructions');
+      return;
     }
-  }, [adversary, encounter, currentPhaseIndex, phaseResults, battleState.isPlayerDefeated, battleState.isAdversaryDefeated]);
+    battleEndedRef.current = true;
+    const averageAccuracy = Math.round(newResults.reduce((sum, item) => sum + item.accuracy, 0) / newResults.length);
+    const accuracy = result.endReason === 'defeat' || battleState.isPlayerDefeated ? Math.min(49, averageAccuracy) : averageAccuracy;
+    const params: EncounterCompletionInput = {
+      encounterId: encounter.id, accuracy, phasesCompleted: newResults.length,
+      usedTiltControls: usedTiltControls || !!result.usedTiltControls,
+    };
+    setPendingCompletion(params);
+    setScoreFollowup(encounter.trigger_type === 'urge_resist' ? 'checkin' : 'save');
+  }, [adversary, encounter, currentPhaseIndex, phaseResults, battleState.isPlayerDefeated, battleState.isAdversaryDefeated, usedTiltControls, extraGame, extraRound, getCurrentGameType]);
+
+  const selectExtraGame = useCallback((game: ActiveGame) => {
+    resetBattle();
+    setExtraGame(game); setExtraRound(round => round + 1); extraRoundEnded.current = false;
+    setPhase('instructions');
+  }, [resetBattle]);
 
   const renderMiniGame = useCallback(() => {
     if (!adversary) return null;
@@ -455,6 +470,9 @@ export const AstralEncounterModal = ({
 
     const GameComponent = (() => {
       switch (gameType) {
+        case 'word_rush': return WordRushGame;
+        case 'word_connect': return WordConnectGame;
+        case 'number_merge': return NumberMergeGame;
         case 'energy_beam': return EnergyBeamGame;
         case 'tap_sequence': return TapSequenceGame;
         case 'astral_frequency': return AstralFrequencyGame;
@@ -469,16 +487,17 @@ export const AstralEncounterModal = ({
 
     return (
       <Suspense fallback={<MiniGameSkeleton />}>
-        <GameComponent {...props} />
+        <GameSessionProvider key={`${gameType}-${extraRound}-${currentPhaseIndex}`} forcedPaused={isExitConfirmOpen} defeated={battleState.isPlayerDefeated}><GameComponent {...props} /></GameSessionProvider>
       </Suspense>
     );
-  }, [adversary, getCurrentGameType, companionStats, handleMiniGameComplete, questInterval, handleDamage, tierAttackDamage]);
+  }, [adversary, getCurrentGameType, companionStats, handleMiniGameComplete, questInterval, handleDamage, tierAttackDamage, isExitConfirmOpen, extraRound, currentPhaseIndex, battleState.isPlayerDefeated]);
 
   if (!encounter || !adversary) return null;
 
   const currentGameType = getCurrentGameType();
+  const usesEdgeToEdgeViewport = ['eclipse_timing', 'galactic_match', 'soul_serpent', 'word_rush', 'word_connect', 'number_merge', 'starfall_dodge'].includes(currentGameType);
   const needsFullscreen = (phase === 'battle' || phase === 'practice') && isFullscreenEncounterGame(currentGameType);
-  const showPersistentExit = open && phase !== 'result' && !isExitConfirmOpen;
+  const showPersistentExit = open && phase !== 'result' && phase !== 'saving' && !isExitConfirmOpen;
 
   return (
     <>
@@ -503,40 +522,44 @@ export const AstralEncounterModal = ({
       {/* Bounded fullscreen overlay for active encounter game phases */}
       {open && needsFullscreen && (
         <div
-          className="fixed top-0 left-0 right-0 z-[100] overflow-hidden bg-background"
-          style={{ bottom: 'var(--bottom-nav-runtime-offset, var(--bottom-nav-safe-offset))' }}
+          data-testid="encounter-fullscreen-shell"
+          data-game={currentGameType}
+          className="cosmiq-encounter-fullscreen fixed top-0 left-0 right-0 z-[100] overflow-hidden bg-background"
+          style={{ bottom: usesEdgeToEdgeViewport ? 0 : 'var(--bottom-nav-runtime-offset, var(--bottom-nav-safe-offset))', paddingBottom: usesEdgeToEdgeViewport && currentGameType !== 'starfall_dodge' ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
         >
           {/* Practice mode in fullscreen */}
           {phase === 'practice' && (
             <div className="h-full min-h-0">
-              <PracticeRoundWrapper
+              <GameSessionProvider forcedPaused={isExitConfirmOpen}><PracticeRoundWrapper
                 gameType={currentGameType}
                 companionStats={companionStats}
                 onPracticeComplete={handlePracticeComplete}
                 onSkipPractice={handleSkipPractice}
                 isFullscreen
-              />
+              /></GameSessionProvider>
             </div>
           )}
           
           {/* Battle mode in fullscreen */}
           {phase === 'battle' && (
             <div className="relative z-10 flex h-full min-h-0 flex-col">
+              {extraGame && <header className="cosmiq-encounter-replay-heading shrink-0 border-b border-white/10 bg-slate-950 px-4 pr-16 pb-4 text-sm font-medium text-slate-300" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 1rem)', minHeight: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}>
+                Keep playing
+              </header>}
               {/* Battle HP Overlay */}
-              <BattleOverlay
+              {!extraGame && <BattleOverlay
+                compact={usesEdgeToEdgeViewport}
                 battleState={battleState}
                 adversaryImageUrl={adversaryImageUrl || undefined}
                 adversaryName={adversary.name}
                 showScreenShake={showScreenShake}
-                battleTimeLeft={battleTimeLeft}
-                battleTimeTotal={battleTimeTotal}
-              />
+              />}
               
               {/* Floating damage numbers */}
-              <DamageNumberContainer damageEvents={damageEvents} className="z-50" />
+              {!extraGame && <DamageNumberContainer damageEvents={damageEvents} className="z-50" />}
               
               {/* Phase indicators */}
-              {adversary.phases > 1 && (
+              {!extraGame && adversary.phases > 1 && (
                 <div className="fixed top-24 left-1/2 -translate-x-1/2 z-50 flex gap-2">
                   {Array.from({ length: adversary.phases }).map((_, i) => (
                     <div
@@ -566,22 +589,24 @@ export const AstralEncounterModal = ({
       <Dialog open={open && !needsFullscreen} onOpenChange={handleDialogOpenChange}>
         <DialogContent
           hideCloseButton
-          className="sm:max-w-lg p-0 overflow-hidden bg-background border-border"
+          className={`sm:max-w-lg p-0 overflow-hidden ${['instructions', 'scores', 'checkin', 'saving', 'result'].includes(phase) ? 'story-menu encounter-menu-shell' : 'bg-background border-border'}`}
         >
-          <motion.div 
-            className="relative min-h-[500px] max-h-[90dvh] overflow-hidden flex flex-col"
+          <DialogTitle className="sr-only">Cosmiq games</DialogTitle>
+          <DialogDescription className="sr-only">Play your encounter, choose another game, or finish your session.</DialogDescription>
+          <motion.div
+            className={`relative ${(['game_select', 'instructions', 'scores', 'checkin', 'saving', 'result'].includes(phase)) ? 'min-h-0' : 'min-h-[min(500px,85dvh)]'} max-h-[90dvh] overflow-y-auto flex flex-col`}
             style={{ paddingBottom: 'env(safe-area-inset-bottom, 24px)' }}
             animate={showScreenShake ? { x: [0, -4, 4, -2, 2, 0] } : {}}
             transition={{ duration: 0.3 }}
           >
-            <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-background to-accent/5" />
+            {!['instructions', 'scores', 'checkin', 'saving', 'result'].includes(phase) && <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-background to-accent/5" />}
             
             {/* Floating damage numbers for non-fullscreen games */}
-            {phase === 'battle' && !needsFullscreen && (
+            {phase === 'battle' && !needsFullscreen && !extraGame && (
               <DamageNumberContainer damageEvents={damageEvents} className="z-50" />
             )}
             
-            <div className="relative z-10 flex flex-col h-full min-h-[500px]">
+            <div className={`relative z-10 flex flex-col h-full ${(['game_select', 'instructions', 'scores', 'checkin', 'saving', 'result'].includes(phase)) ? 'min-h-0' : 'min-h-[min(500px,85dvh)]'}`}>
               <AnimatePresence mode="wait">
                 {/* Boss Battle Intro Phase */}
                 {phase === 'boss_intro' && isBossBattle && bossBattleContext && (
@@ -641,12 +666,12 @@ export const AstralEncounterModal = ({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.95 }}
                   >
-                    <PracticeRoundWrapper
+                    <GameSessionProvider forcedPaused={isExitConfirmOpen}><PracticeRoundWrapper
                       gameType={getCurrentGameType()}
                       companionStats={companionStats}
                       onPracticeComplete={handlePracticeComplete}
                       onSkipPractice={handleSkipPractice}
-                    />
+                    /></GameSessionProvider>
                   </motion.div>
                 )}
 
@@ -659,15 +684,13 @@ export const AstralEncounterModal = ({
                     className="flex flex-col flex-1 min-h-0"
                   >
                     {/* Battle HP Overlay */}
-                    <BattleOverlay
+                    {!extraGame && <BattleOverlay
                       battleState={battleState}
                       adversaryImageUrl={adversaryImageUrl || undefined}
                       adversaryName={adversary.name}
-                      battleTimeLeft={battleTimeLeft}
-                      battleTimeTotal={battleTimeTotal}
-                    />
+                    />}
 
-                    {adversary.phases > 1 && (
+                    {!extraGame && adversary.phases > 1 && (
                       <div className="flex justify-center gap-2 py-2">
                         {Array.from({ length: adversary.phases }).map((_, i) => (
                           <div
@@ -691,6 +714,21 @@ export const AstralEncounterModal = ({
                   </motion.div>
                 )}
 
+                {phase === 'scores' && scoreRun && <GameHighScoreScreen key={scoreRun.run.id} userId={encounter.user_id} run={scoreRun.run} savedLocally={scoreRun.savedLocally} onContinue={continueAfterScores} />}
+                {phase === 'game_select' && <EncounterGamePicker onSelect={selectExtraGame}
+                  lastResult={lastExtraResult} saved={!!finalResult}
+                  onFinish={() => { setExtraGame(null); if (finalResult) handleClose(); else setPhase('checkin'); }} />}
+                {phase === 'checkin' && pendingCompletion && <ResistCheckIn
+                  onKeepPlaying={() => setPhase('game_select')}
+                  onResisted={() => void saveCompletion({ ...pendingCompletion, resisted: true })}
+                  onNotResisted={() => void saveCompletion({ ...pendingCompletion, resisted: false })}
+                />}
+                {phase === 'saving' && <div className="story-menu encounter-menu space-y-4 p-6 text-center">
+                  <h2 className="story-title text-xl">{saveError ? 'Your progress is waiting to save' : 'Saving your progress…'}</h2>
+                  {saveError && <><p role="alert" className="text-sm text-muted-foreground">Please check your connection and try again. Retrying won't award the same result twice.</p>
+                    <Button className="story-action" disabled={saving} onClick={() => { if (pendingCompletion) void saveCompletion(pendingCompletion); }}>Retry save</Button>
+                    {savedOnDevice && <><p className="text-sm text-muted-foreground">Your result is saved on this device. It will retry when you reconnect or return.</p><Button variant="outline" onClick={() => onOpenChange(false)}>Close for now</Button></>}</>}
+                </div>}
                 {phase === 'result' && finalResult && (
                   <motion.div
                     key="result"
@@ -698,15 +736,17 @@ export const AstralEncounterModal = ({
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0 }}
                   >
+                    <Button variant="outline" className="story-choice mx-6 mt-5 min-h-11 text-xs text-[#e9d7af]" onClick={() => setPhase('game_select')}>Keep playing · choose any game</Button>
                     <EncounterResultScreen
                       adversary={adversary}
                       result={finalResult.result}
+                      resisted={finalResult.resisted}
                       accuracy={finalResult.accuracy}
                       xpEarned={finalResult.xpEarned}
                       xpCapApplied={finalResult.xpCapApplied}
                       onClose={handleClose}
                       retryAvailableAt={
-                        finalResult.result === 'fail' 
+                        finalResult.result === 'fail' && encounter.trigger_type !== 'urge_resist'
                           ? new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString()
                           : undefined
                       }
@@ -734,9 +774,9 @@ export const AstralEncounterModal = ({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Pass this encounter and exit?</AlertDialogTitle>
+            <AlertDialogTitle>{extraGame ? 'Leave this game?' : 'Pass this encounter and exit?'}</AlertDialogTitle>
             <AlertDialogDescription>
-              Leaving now will pass this Astral Encounter. Your current battle progress will be lost.
+              {extraGame ? 'Your first result is kept. You can choose another game or finish your session.' : 'Leaving now will pass this Astral Encounter. Your current battle progress will be lost.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -751,7 +791,7 @@ export const AstralEncounterModal = ({
                 void handleConfirmExit();
               }}
             >
-              {isPassingEncounter ? 'Passing...' : 'Pass & Exit'}
+              {isPassingEncounter ? 'Passing...' : extraGame ? 'Choose another game' : 'Pass & Exit'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
