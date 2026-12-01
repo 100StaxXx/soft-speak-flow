@@ -1,0 +1,34 @@
+name: Creator pilot commission checks
+on:
+  pull_request:
+    paths:
+      - 'scripts/creator-pilot/**'
+      - 'supabase/functions/_shared/creatorPilotFirstPaid.mjs'
+      - 'supabase/migrations/20261201230000_creator_pilot_commissions.sql'
+      - '.github/workflows/creator-pilot-checks.yml'
+permissions:
+  contents: read
+jobs:
+  commission:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test scripts/creator-pilot/first-paid.test.mjs
+      - name: Exercise ledger and dashboard rows on a disposable database
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: local-test
+        run: |
+          psql -v ON_ERROR_STOP=1 -f scripts/creator-pilot/pilot-fixture.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261201230000_creator_pilot_commissions.sql
+          psql -v ON_ERROR_STOP=1 -f scripts/creator-pilot/pilot-assert.sql
