@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.8.0";
+import { Environment, SignedDataVerifier } from "npm:@apple/app-store-server-library@3.1.0";
+import { Buffer } from "node:buffer";
 import { upsertAccountEntitlement } from "../_shared/accountEntitlements.ts";
 import { getCorsHeaders, handleCors } from "../_shared/cors.ts";
 import {
@@ -18,17 +19,20 @@ import {
 import { createOrUpdateWinWinKitUser } from "../_shared/winwinkit.ts";
 
 const defaultAppleBundleId = "com.darrylgraham.revolution";
-const appleWebhookAudiences = [
-  Deno.env.get("APPLE_WEBHOOK_AUDIENCE"),
-  Deno.env.get("APPLE_SERVICE_ID"),
-  Deno.env.get("APPLE_IOS_BUNDLE_ID"),
-].filter((value): value is string => Boolean(value));
-
-if (appleWebhookAudiences.length === 0) {
-  appleWebhookAudiences.push(defaultAppleBundleId);
+function notificationVerifier() {
+  const configured = Deno.env.get("APPLE_NOTIFICATION_ENVIRONMENT");
+  if (configured !== Environment.PRODUCTION && configured !== Environment.SANDBOX) {
+    throw new Error("Configure a dedicated Apple notification environment");
+  }
+  const root = Deno.env.get("APPLE_ROOT_CA_DER_BASE64");
+  if (!root) throw new Error("Apple root certificate is missing");
+  const appId = configured === Environment.PRODUCTION ? Number(Deno.env.get("APPLE_APP_ID")) : undefined;
+  if (configured === Environment.PRODUCTION && (!Number.isSafeInteger(appId) || !appId)) {
+    throw new Error("Production Apple app ID is missing");
+  }
+  return new SignedDataVerifier([Buffer.from(root, "base64")], true, configured,
+    Deno.env.get("APPLE_IOS_BUNDLE_ID") || defaultAppleBundleId, appId);
 }
-
-const appleWebhookJWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/auth/keys"));
 
 /**
  * Apple Server-to-Server Notification Webhook
@@ -46,7 +50,7 @@ const appleWebhookJWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/a
  * 3. Apple will send POST requests for subscription events
  * 
  * SECURITY NOTE: Apple webhooks don't send Origin headers, so CORS is permissive.
- * The security comes from the signed JWT payload, which we now verify with Apple's JWKS.
+ * The handler verifies the App Store notification and its nested transaction.
  */
 
 // Notification types from Apple
@@ -327,61 +331,24 @@ async function syncWinWinKitPremiumStatus(
 
 type AppleJWSPayload = Record<string, unknown>;
 
-async function buildNotificationContext(body: any) {
-  let notificationType = body?.notification_type as NotificationType | undefined;
-  let notificationSubtype = body?.subtype as NotificationSubtype | undefined;
-  let latestReceiptInfo = body?.latest_receipt_info;
-  let autoRenewStatus = body?.auto_renew_status;
-  let transactionInfo: AppleJWSPayload | null = null;
-  let environment = typeof body?.environment === "string" ? body.environment : undefined;
-
-  if (body?.signedPayload) {
-    const rootPayload = await verifyAppleNotification(body.signedPayload, appleWebhookAudiences);
-    notificationType = rootPayload.notificationType as NotificationType;
-    notificationSubtype = rootPayload.subtype as NotificationSubtype | undefined;
-
-    const data = (rootPayload.data ?? {}) as Record<string, unknown>;
-    const bundleAudience = typeof data.bundleId === "string" ? data.bundleId : appleWebhookAudiences;
-    environment = typeof data.environment === "string" ? data.environment : environment;
-
-    if (typeof data.signedTransactionInfo === "string") {
-      transactionInfo = await verifyAppleNotification(data.signedTransactionInfo, bundleAudience);
-    }
-
-    let renewalInfo: AppleJWSPayload | null = null;
-    if (typeof data.signedRenewalInfo === "string") {
-      renewalInfo = await verifyAppleNotification(data.signedRenewalInfo, bundleAudience);
-      if (renewalInfo?.autoRenewStatus !== undefined) {
-        autoRenewStatus = renewalInfo.autoRenewStatus;
-      }
-    }
-
-    if (!latestReceiptInfo && transactionInfo) {
-      latestReceiptInfo = convertTransactionToLegacyShape(transactionInfo);
-    }
-  }
-
-  if (!notificationType) {
-    throw new Error("Apple notification missing type");
-  }
-
-  return { notificationType, notificationSubtype, latestReceiptInfo, autoRenewStatus, transactionInfo, environment };
-}
-
-async function verifyAppleNotification(token: string, audience: string | string[]) {
-  const normalizedAudience = (Array.isArray(audience) ? audience : [audience]).filter(
-    (value): value is string => Boolean(value),
-  );
-
-  if (normalizedAudience.length === 0) {
-    throw new Error("Missing Apple webhook audience configuration");
-  }
-
-  const { payload } = await jwtVerify(token, appleWebhookJWKS, {
-    issuer: "appstoreconnect-v1",
-    audience: normalizedAudience,
-  });
-  return payload as AppleJWSPayload;
+async function buildNotificationContext(body: { signedPayload?: unknown }) {
+  if (typeof body?.signedPayload !== "string") throw new Error("Missing signed Apple notification");
+  const verifier = notificationVerifier();
+  const envelope = await verifier.verifyAndDecodeNotification(body.signedPayload);
+  const data = envelope.data;
+  const transaction = data?.signedTransactionInfo
+    ? await verifier.verifyAndDecodeTransaction(data.signedTransactionInfo) : null;
+  const renewal = data?.signedRenewalInfo
+    ? await verifier.verifyAndDecodeRenewalInfo(data.signedRenewalInfo) : null;
+  const transactionInfo = transaction ? { ...transaction } : null;
+  return {
+    notificationType: envelope.notificationType as NotificationType | undefined,
+    notificationSubtype: envelope.subtype as NotificationSubtype | undefined,
+    latestReceiptInfo: transactionInfo ? convertTransactionToLegacyShape(transactionInfo) : null,
+    autoRenewStatus: renewal?.autoRenewStatus,
+    transactionInfo,
+    environment: data?.environment,
+  };
 }
 
 function convertTransactionToLegacyShape(transactionInfo: AppleJWSPayload) {
