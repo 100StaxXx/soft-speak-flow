@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { firstPaid } from './first-paid.mjs';
+const binding = { accountToken:'account', originalTransactionId:'1', bundleId:'test.bundle', environment:'Sandbox', products:new Map([['m','monthly'],['y','yearly']]) };
+const initial = {bundleId:binding.bundleId, environment:'Sandbox', appAccountToken:'account', originalTransactionId:'1', transactionId:'1', purchaseDate:1, signedDate:1, price:17990,currency:'USD',productId:'m'};
+const renewal = {...initial,transactionId:'2',purchaseDate:2};
+const run = (...events) => firstPaid(events,binding);
+test('first paid month rounds half cents once',()=>assert.equal(run(initial).amountCents,900));
+test('annual uses actual discounted amount',()=>assert.equal(run({...initial,productId:'y',price:69990}).amountCents,1400));
+test('duplicate and later renewal do not add earnings',()=>assert.deepEqual(run(renewal,initial,initial),run(initial)));
+test('trial converts on first paid renewal only',()=>{const trial={...initial,price:0};assert.equal(run(trial),null);assert.equal(run(renewal,trial).transactionId,'2')});
+test('first charge refund reverses credit, even if replayed out of order',()=>assert.equal(run({...initial,revocationDate:3,signedDate:3},renewal,initial).amountCents,0));
+test('renewal refund leaves initial earnings intact',()=>assert.deepEqual(run(initial,{...renewal,revocationDate:3}),run(initial)));
+test('missing purchase, price, unsupported currency and mixed environment fail closed',()=>{for(const events of [[renewal],[{...initial,price:null}],[{...initial,currency:'EUR'}],[{...initial,environment:'Production'}]])assert.throws(()=>run(...events))});

@@ -1,6 +1,8 @@
+import { firstPaid } from "../_shared/creatorPilotFirstPaid.mjs";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.8.0";
+import { AppStoreServerAPIClient, Environment, GetTransactionHistoryVersion, SignedDataVerifier } from "npm:@apple/app-store-server-library@3.1.0";
+import { Buffer } from "node:buffer";
 import { upsertAccountEntitlement } from "../_shared/accountEntitlements.ts";
 import { getCorsHeaders, handleCors } from "../_shared/cors.ts";
 import {
@@ -18,17 +20,20 @@ import {
 import { createOrUpdateWinWinKitUser } from "../_shared/winwinkit.ts";
 
 const defaultAppleBundleId = "com.darrylgraham.revolution";
-const appleWebhookAudiences = [
-  Deno.env.get("APPLE_WEBHOOK_AUDIENCE"),
-  Deno.env.get("APPLE_SERVICE_ID"),
-  Deno.env.get("APPLE_IOS_BUNDLE_ID"),
-].filter((value): value is string => Boolean(value));
-
-if (appleWebhookAudiences.length === 0) {
-  appleWebhookAudiences.push(defaultAppleBundleId);
+function notificationVerifier() {
+  const configured = Deno.env.get("APPLE_NOTIFICATION_ENVIRONMENT");
+  if (configured !== Environment.PRODUCTION && configured !== Environment.SANDBOX) {
+    throw new Error("Configure a dedicated Apple notification environment");
+  }
+  const root = Deno.env.get("APPLE_ROOT_CA_DER_BASE64");
+  if (!root) throw new Error("Apple root certificate is missing");
+  const appId = configured === Environment.PRODUCTION ? Number(Deno.env.get("APPLE_APP_ID")) : undefined;
+  if (configured === Environment.PRODUCTION && (!Number.isSafeInteger(appId) || !appId)) {
+    throw new Error("Production Apple app ID is missing");
+  }
+  return new SignedDataVerifier([Buffer.from(root, "base64")], true, configured,
+    Deno.env.get("APPLE_IOS_BUNDLE_ID") || defaultAppleBundleId, appId);
 }
-
-const appleWebhookJWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/auth/keys"));
 
 /**
  * Apple Server-to-Server Notification Webhook
@@ -46,7 +51,7 @@ const appleWebhookJWKS = createRemoteJWKSet(new URL("https://appleid.apple.com/a
  * 3. Apple will send POST requests for subscription events
  * 
  * SECURITY NOTE: Apple webhooks don't send Origin headers, so CORS is permissive.
- * The security comes from the signed JWT payload, which we now verify with Apple's JWKS.
+ * The handler verifies the App Store notification and its nested transaction.
  */
 
 // Notification types from Apple
@@ -131,15 +136,21 @@ serve(async (req) => {
         originalTransactionId,
         "- waiting for verified app-account restore",
       );
-      // Still return 200 to prevent Apple from retrying
-      return new Response("OK", { 
-        status: 200, 
+      return new Response("Account binding pending", {
+        status: 503, 
         headers: getCorsHeaders(req),
       });
     }
 
     // Determine plan from product ID
     const plan = resolvePlanFromProduct(productId);
+
+    if (binding?.bound_user_id && appAccountToken && binding.bound_user_id !== appAccountToken) {
+      return new Response("Account binding mismatch", { status: 409 });
+    }
+    const pilotEvents = ["INITIAL_BUY", "SUBSCRIBED", "DID_RENEW", "DID_RECOVER", "REFUND", "REFUND_REVERSED"];
+    const pilot = pilotEvents.includes(notificationType ?? "") &&
+      await reconcileCreatorPilot(supabaseClient, userId, originalTransactionId, environment);
 
     // Process notification based on type
     switch (notificationType) {
@@ -159,10 +170,7 @@ serve(async (req) => {
           purchaseDateMs,
           environment,
         );
-        if (
-          notificationType === NotificationType.INITIAL_BUY ||
-          notificationSubtype === NotificationSubtype.INITIAL_BUY
-        ) {
+        if (!pilot && (notificationType === NotificationType.INITIAL_BUY || notificationSubtype === NotificationSubtype.INITIAL_BUY)) {
           await createReferralPayout(
             supabaseClient,
             userId,
@@ -257,9 +265,8 @@ serve(async (req) => {
   } catch (error) {
     console.error("Error processing Apple notification:", error);
     
-    // Still return 200 to prevent Apple from retrying
-    return new Response("OK", {
-      status: 200,
+    return new Response("Retry notification", {
+      status: 503,
       headers: getCorsHeaders(req),
     });
   }
@@ -327,61 +334,24 @@ async function syncWinWinKitPremiumStatus(
 
 type AppleJWSPayload = Record<string, unknown>;
 
-async function buildNotificationContext(body: any) {
-  let notificationType = body?.notification_type as NotificationType | undefined;
-  let notificationSubtype = body?.subtype as NotificationSubtype | undefined;
-  let latestReceiptInfo = body?.latest_receipt_info;
-  let autoRenewStatus = body?.auto_renew_status;
-  let transactionInfo: AppleJWSPayload | null = null;
-  let environment = typeof body?.environment === "string" ? body.environment : undefined;
-
-  if (body?.signedPayload) {
-    const rootPayload = await verifyAppleNotification(body.signedPayload, appleWebhookAudiences);
-    notificationType = rootPayload.notificationType as NotificationType;
-    notificationSubtype = rootPayload.subtype as NotificationSubtype | undefined;
-
-    const data = (rootPayload.data ?? {}) as Record<string, unknown>;
-    const bundleAudience = typeof data.bundleId === "string" ? data.bundleId : appleWebhookAudiences;
-    environment = typeof data.environment === "string" ? data.environment : environment;
-
-    if (typeof data.signedTransactionInfo === "string") {
-      transactionInfo = await verifyAppleNotification(data.signedTransactionInfo, bundleAudience);
-    }
-
-    let renewalInfo: AppleJWSPayload | null = null;
-    if (typeof data.signedRenewalInfo === "string") {
-      renewalInfo = await verifyAppleNotification(data.signedRenewalInfo, bundleAudience);
-      if (renewalInfo?.autoRenewStatus !== undefined) {
-        autoRenewStatus = renewalInfo.autoRenewStatus;
-      }
-    }
-
-    if (!latestReceiptInfo && transactionInfo) {
-      latestReceiptInfo = convertTransactionToLegacyShape(transactionInfo);
-    }
-  }
-
-  if (!notificationType) {
-    throw new Error("Apple notification missing type");
-  }
-
-  return { notificationType, notificationSubtype, latestReceiptInfo, autoRenewStatus, transactionInfo, environment };
-}
-
-async function verifyAppleNotification(token: string, audience: string | string[]) {
-  const normalizedAudience = (Array.isArray(audience) ? audience : [audience]).filter(
-    (value): value is string => Boolean(value),
-  );
-
-  if (normalizedAudience.length === 0) {
-    throw new Error("Missing Apple webhook audience configuration");
-  }
-
-  const { payload } = await jwtVerify(token, appleWebhookJWKS, {
-    issuer: "appstoreconnect-v1",
-    audience: normalizedAudience,
-  });
-  return payload as AppleJWSPayload;
+async function buildNotificationContext(body: { signedPayload?: unknown }) {
+  if (typeof body?.signedPayload !== "string") throw new Error("Missing signed Apple notification");
+  const verifier = notificationVerifier();
+  const envelope = await verifier.verifyAndDecodeNotification(body.signedPayload);
+  const data = envelope.data;
+  const transaction = data?.signedTransactionInfo
+    ? await verifier.verifyAndDecodeTransaction(data.signedTransactionInfo) : null;
+  const renewal = data?.signedRenewalInfo
+    ? await verifier.verifyAndDecodeRenewalInfo(data.signedRenewalInfo) : null;
+  const transactionInfo = transaction ? { ...transaction } : null;
+  return {
+    notificationType: envelope.notificationType as NotificationType | undefined,
+    notificationSubtype: envelope.subtype as NotificationSubtype | undefined,
+    latestReceiptInfo: transactionInfo ? convertTransactionToLegacyShape(transactionInfo) : null,
+    autoRenewStatus: renewal?.autoRenewStatus,
+    transactionInfo,
+    environment: data?.environment,
+  };
 }
 
 function convertTransactionToLegacyShape(transactionInfo: AppleJWSPayload) {
@@ -580,6 +550,64 @@ async function handleRefund(
   await syncWinWinKitPremiumStatus(supabase, userId, false);
 }
 
+async function reconcileCreatorPilot(db: any, userId: string, originalTransactionId: string, env?: string) {
+  const { data: previous, error: priorError } = await db.from("creator_pilot_commissions")
+    .select("code_id").eq("referee_id", userId).maybeSingle();
+  if (priorError) throw priorError;
+  let codeId = previous?.code_id;
+  if (!codeId) {
+    const { data: profile, error } = await db.from("profiles").select("referred_by_code").eq("id", userId).maybeSingle();
+    if (error) throw error;
+    if (!profile?.referred_by_code) return false;
+    const { data: code, error: queryError } = await db.from("referral_codes")
+      .select("id, creator_pilot_codes!inner(code_id)").eq("code", profile.referred_by_code).maybeSingle();
+    if (queryError) throw queryError;
+    if (!code) return false;
+    codeId = code.id;
+  }
+  // Sandbox earnings are only written to a specifically configured staging project.
+  const projectUrl = Deno.env.get("SUPABASE_URL");
+  if (env === Environment.SANDBOX && (!projectUrl || projectUrl !== Deno.env.get("CREATOR_PILOT_SANDBOX_PROJECT_URL"))) return true;
+  if (env !== Environment.SANDBOX && env !== Environment.PRODUCTION) throw new Error("Unknown Apple environment");
+  const required = (name: string) => {
+    const value = Deno.env.get(name);
+    if (!value) throw new Error("Missing " + name);
+    return value;
+  };
+  const bundleId = required("APPLE_IOS_BUNDLE_ID");
+  const api = new AppStoreServerAPIClient(required("APPLE_PRIVATE_KEY"), required("APPLE_KEY_ID"), required("APPLE_ISSUER_ID"), bundleId, env);
+  const verifier = notificationVerifier();
+  const transactions = [];
+  const seen = new Set<string>();
+  let revision: string | null = null;
+  do {
+    const page = await api.getTransactionHistory(originalTransactionId, revision, {}, GetTransactionHistoryVersion.V2);
+    for (const token of page.signedTransactions ?? []) {
+      const tx = await verifier.verifyAndDecodeTransaction(token);
+      if (tx.originalTransactionId === originalTransactionId) transactions.push(tx);
+    }
+    if (!page.hasMore) break;
+    if (!page.revision || seen.has(page.revision)) throw new Error("Incomplete Apple history");
+    revision = page.revision;
+    seen.add(revision);
+  } while (true);
+  const products = new Map([
+    ["cosmiq_premium_monthly","monthly"], ["com.darrylgraham.revolution.monthly","monthly"],
+    ["cosmiq_premium_yearly","yearly"], ["com.darrylgraham.revolution.yearly","yearly"],
+  ]);
+  const award = firstPaid(transactions, { accountToken: userId, originalTransactionId, environment: env, bundleId, products });
+  if (!award) return true;
+  const start = transactions.find(tx => tx.transactionId === originalTransactionId)?.purchaseDate;
+  if (start == null) throw new Error("Missing original purchase date");
+  const { error } = await db.rpc("apply_creator_pilot_commission", {
+    p_user: userId, p_code: codeId, p_tx: award.transactionId, p_plan: award.plan,
+    p_amount_cents: award.grossCommissionCents, p_refunded: award.refunded,
+    p_signed_at: award.signedDate, p_subscription_started_at: new Date(start).toISOString(),
+  });
+  if (error) throw error;
+  return true;
+}
+
 async function createReferralPayout(
   supabase: any,
   userId: string,
@@ -748,3 +776,4 @@ async function autoApprovePayoutsIfThresholdReached(
     console.log(`Total pending $${totalPending.toFixed(2)} for code ${referralCode} - below threshold ($${MINIMUM_PAYOUT_THRESHOLD})`);
   }
 }
+
