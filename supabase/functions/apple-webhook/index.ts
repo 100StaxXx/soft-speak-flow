@@ -1,6 +1,7 @@
+import { firstPaid } from "../_shared/creatorPilotFirstPaid.mjs";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { Environment, SignedDataVerifier } from "npm:@apple/app-store-server-library@3.1.0";
+import { AppStoreServerAPIClient, Environment, GetTransactionHistoryVersion, SignedDataVerifier } from "npm:@apple/app-store-server-library@3.1.0";
 import { Buffer } from "node:buffer";
 import { upsertAccountEntitlement } from "../_shared/accountEntitlements.ts";
 import { getCorsHeaders, handleCors } from "../_shared/cors.ts";
@@ -135,15 +136,21 @@ serve(async (req) => {
         originalTransactionId,
         "- waiting for verified app-account restore",
       );
-      // Still return 200 to prevent Apple from retrying
-      return new Response("OK", { 
-        status: 200, 
+      return new Response("Account binding pending", {
+        status: 503, 
         headers: getCorsHeaders(req),
       });
     }
 
     // Determine plan from product ID
     const plan = resolvePlanFromProduct(productId);
+
+    if (binding?.bound_user_id && appAccountToken && binding.bound_user_id !== appAccountToken) {
+      return new Response("Account binding mismatch", { status: 409 });
+    }
+    const pilotEvents = ["INITIAL_BUY", "SUBSCRIBED", "DID_RENEW", "DID_RECOVER", "REFUND", "REFUND_REVERSED"];
+    const pilot = pilotEvents.includes(notificationType ?? "") &&
+      await reconcileCreatorPilot(supabaseClient, userId, originalTransactionId, environment);
 
     // Process notification based on type
     switch (notificationType) {
@@ -163,10 +170,7 @@ serve(async (req) => {
           purchaseDateMs,
           environment,
         );
-        if (
-          notificationType === NotificationType.INITIAL_BUY ||
-          notificationSubtype === NotificationSubtype.INITIAL_BUY
-        ) {
+        if (!pilot && (notificationType === NotificationType.INITIAL_BUY || notificationSubtype === NotificationSubtype.INITIAL_BUY)) {
           await createReferralPayout(
             supabaseClient,
             userId,
@@ -261,9 +265,8 @@ serve(async (req) => {
   } catch (error) {
     console.error("Error processing Apple notification:", error);
     
-    // Still return 200 to prevent Apple from retrying
-    return new Response("OK", {
-      status: 200,
+    return new Response("Retry notification", {
+      status: 503,
       headers: getCorsHeaders(req),
     });
   }
@@ -547,6 +550,64 @@ async function handleRefund(
   await syncWinWinKitPremiumStatus(supabase, userId, false);
 }
 
+async function reconcileCreatorPilot(db: any, userId: string, originalTransactionId: string, env?: string) {
+  const { data: previous, error: priorError } = await db.from("creator_pilot_commissions")
+    .select("code_id").eq("referee_id", userId).maybeSingle();
+  if (priorError) throw priorError;
+  let codeId = previous?.code_id;
+  if (!codeId) {
+    const { data: profile, error } = await db.from("profiles").select("referred_by_code").eq("id", userId).maybeSingle();
+    if (error) throw error;
+    if (!profile?.referred_by_code) return false;
+    const { data: code, error: queryError } = await db.from("referral_codes")
+      .select("id, creator_pilot_codes!inner(code_id)").eq("code", profile.referred_by_code).maybeSingle();
+    if (queryError) throw queryError;
+    if (!code) return false;
+    codeId = code.id;
+  }
+  // Sandbox earnings are only written to a specifically configured staging project.
+  const projectUrl = Deno.env.get("SUPABASE_URL");
+  if (env === Environment.SANDBOX && (!projectUrl || projectUrl !== Deno.env.get("CREATOR_PILOT_SANDBOX_PROJECT_URL"))) return true;
+  if (env !== Environment.SANDBOX && env !== Environment.PRODUCTION) throw new Error("Unknown Apple environment");
+  const required = (name: string) => {
+    const value = Deno.env.get(name);
+    if (!value) throw new Error("Missing " + name);
+    return value;
+  };
+  const bundleId = required("APPLE_IOS_BUNDLE_ID");
+  const api = new AppStoreServerAPIClient(required("APPLE_PRIVATE_KEY"), required("APPLE_KEY_ID"), required("APPLE_ISSUER_ID"), bundleId, env);
+  const verifier = notificationVerifier();
+  const transactions = [];
+  const seen = new Set<string>();
+  let revision: string | null = null;
+  do {
+    const page = await api.getTransactionHistory(originalTransactionId, revision, {}, GetTransactionHistoryVersion.V2);
+    for (const token of page.signedTransactions ?? []) {
+      const tx = await verifier.verifyAndDecodeTransaction(token);
+      if (tx.originalTransactionId === originalTransactionId) transactions.push(tx);
+    }
+    if (!page.hasMore) break;
+    if (!page.revision || seen.has(page.revision)) throw new Error("Incomplete Apple history");
+    revision = page.revision;
+    seen.add(revision);
+  } while (true);
+  const products = new Map([
+    ["cosmiq_premium_monthly","monthly"], ["com.darrylgraham.revolution.monthly","monthly"],
+    ["cosmiq_premium_yearly","yearly"], ["com.darrylgraham.revolution.yearly","yearly"],
+  ]);
+  const award = firstPaid(transactions, { accountToken: userId, originalTransactionId, environment: env, bundleId, products });
+  if (!award) return true;
+  const start = transactions.find(tx => tx.transactionId === originalTransactionId)?.purchaseDate;
+  if (start == null) throw new Error("Missing original purchase date");
+  const { error } = await db.rpc("apply_creator_pilot_commission", {
+    p_user: userId, p_code: codeId, p_tx: award.transactionId, p_plan: award.plan,
+    p_amount_cents: award.grossCommissionCents, p_refunded: award.refunded,
+    p_signed_at: award.signedDate, p_subscription_started_at: new Date(start).toISOString(),
+  });
+  if (error) throw error;
+  return true;
+}
+
 async function createReferralPayout(
   supabase: any,
   userId: string,
@@ -715,3 +776,4 @@ async function autoApprovePayoutsIfThresholdReached(
     console.log(`Total pending $${totalPending.toFixed(2)} for code ${referralCode} - below threshold ($${MINIMUM_PAYOUT_THRESHOLD})`);
   }
 }
+
