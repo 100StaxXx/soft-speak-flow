@@ -223,6 +223,11 @@ serve(async (req) => {
       return errorResponse(req, "Referral code not found", 400);
     }
 
+    const { data: pilot, error: pilotError } = await supabaseClient
+      .from("creator_pilot_codes").select("code_id").eq("code_id", codeData.id).maybeSingle();
+    if (pilotError) return errorResponse(req, "Unable to check creator program", 503);
+    if (pilot) return jsonResponse(req, { success: true, skipped: true, message: "Apple verifies pilot purchases" });
+
     const isProviderLinkedAffiliate = codeData.affiliate_provider === "winwinkit";
     if (isProviderLinkedAffiliate) {
       console.log(`Skipping local payout creation for WinWinKit-linked code ${referral_code}`);
@@ -339,3 +344,4 @@ serve(async (req) => {
     return errorResponse(req, errorMessage, 500);
   }
 });
+
